@@ -66,6 +66,7 @@ export function FormatPicker() {
             <img
               src={videoInfo.thumbnail}
               alt=""
+              referrerPolicy="no-referrer"
               className="h-16 w-28 rounded-lg object-cover"
             />
           )}

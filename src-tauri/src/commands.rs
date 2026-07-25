@@ -1,6 +1,7 @@
 use crate::config::AppConfig;
 use crate::downloader::{DownloadManager, DownloadTask, VideoInfo};
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub async fn parse_url(
@@ -106,7 +107,7 @@ pub async fn retry_download(
         )
         .await?;
 
-    manager.tasks.lock().await.remove(&task_id);
+    manager.remove_task(&task_id).await?;
     Ok(new_task_id)
 }
 
@@ -123,6 +124,38 @@ pub async fn cancel_download(
 pub async fn get_tasks(manager: State<'_, DownloadManager>) -> Result<Vec<DownloadTask>, String> {
     let tasks = manager.tasks.lock().await;
     Ok(tasks.values().cloned().collect())
+}
+
+#[tauri::command]
+pub async fn open_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let filepath = manager.completed_filepath(&task_id).await?;
+    app.opener()
+        .open_path(filepath.to_string_lossy().to_string(), None::<String>)
+        .map_err(|error| format!("Failed to open downloaded file: {}", error))
+}
+
+#[tauri::command]
+pub async fn reveal_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let filepath = manager.completed_filepath(&task_id).await?;
+    app.opener()
+        .reveal_item_in_dir(filepath)
+        .map_err(|error| format!("Failed to reveal downloaded file: {}", error))
+}
+
+#[tauri::command]
+pub async fn remove_task(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+) -> Result<(), String> {
+    manager.remove_task(&task_id).await
 }
 
 #[tauri::command]

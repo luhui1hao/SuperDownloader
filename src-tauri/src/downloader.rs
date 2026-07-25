@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
@@ -10,6 +11,61 @@ use tokio::sync::{watch, Mutex};
 
 const FILEPATH_MARKER: &str = "__SUPER_DOWNLOADER_FILE__";
 const MAX_ERROR_LINES: usize = 8;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn hidden_command(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+fn hidden_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn task_history_path() -> PathBuf {
+    crate::config::AppConfig::config_path().with_file_name("tasks.json")
+}
+
+fn persist_tasks_to_path(path: &Path, tasks: &HashMap<String, DownloadTask>) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Failed to create task history directory: {}", error))?;
+    }
+    let content = serde_json::to_vec_pretty(tasks)
+        .map_err(|error| format!("Failed to serialize task history: {}", error))?;
+    std::fs::write(path, content).map_err(|error| format!("Failed to save task history: {}", error))
+}
+
+fn load_tasks_from_path(path: &Path) -> HashMap<String, DownloadTask> {
+    let Ok(content) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let Ok(mut tasks) = serde_json::from_slice::<HashMap<String, DownloadTask>>(&content) else {
+        return HashMap::new();
+    };
+
+    for task in tasks.values_mut() {
+        if matches!(
+            task.status,
+            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+        ) {
+            task.status = TaskStatus::Cancelled;
+            task.speed.clear();
+            task.eta.clear();
+        }
+    }
+
+    tasks
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoFormat {
@@ -57,6 +113,7 @@ pub struct DownloadProgress {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub status: TaskStatus,
+    pub filepath: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,6 +218,7 @@ pub struct DownloadManager {
     limiter: Arc<DownloadLimiter>,
     ytdlp_path: PathBuf,
     ffmpeg_path: Option<PathBuf>,
+    history_path: PathBuf,
 }
 
 #[derive(Clone)]
@@ -239,7 +297,7 @@ fn find_ffmpeg() -> Option<PathBuf> {
         }
     }
 
-    let available_on_path = std::process::Command::new("ffmpeg")
+    let available_on_path = hidden_std_command("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -252,14 +310,24 @@ fn find_ffmpeg() -> Option<PathBuf> {
 
 impl DownloadManager {
     pub fn new() -> Self {
+        Self::with_history_path(task_history_path())
+    }
+
+    fn with_history_path(history_path: PathBuf) -> Self {
         let initial_limit = crate::config::AppConfig::load().max_concurrent;
+        let tasks = load_tasks_from_path(&history_path);
+        if !tasks.is_empty() {
+            let _ = persist_tasks_to_path(&history_path, &tasks);
+        }
+
         Self {
-            tasks: Arc::new(Mutex::new(HashMap::new())),
+            tasks: Arc::new(Mutex::new(tasks)),
             active_processes: Arc::new(Mutex::new(HashMap::new())),
             cancel_senders: Arc::new(Mutex::new(HashMap::new())),
             limiter: Arc::new(DownloadLimiter::new(initial_limit)),
             ytdlp_path: find_ytdlp(),
             ffmpeg_path: find_ffmpeg(),
+            history_path,
         }
     }
 
@@ -289,7 +357,7 @@ impl DownloadManager {
         args.push("--".to_string());
         args.push(url.to_string());
 
-        let output = Command::new(&self.ytdlp_path)
+        let output = hidden_command(&self.ytdlp_path)
             .args(&args)
             .output()
             .await
@@ -365,7 +433,14 @@ impl DownloadManager {
         };
 
         let (cancel_sender, cancel_receiver) = watch::channel(false);
-        self.tasks.lock().await.insert(task_id.clone(), task);
+        {
+            let mut tasks = self.tasks.lock().await;
+            tasks.insert(task_id.clone(), task);
+            if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                tasks.remove(&task_id);
+                return Err(error);
+            }
+        }
         self.cancel_senders
             .lock()
             .await
@@ -389,6 +464,7 @@ impl DownloadManager {
             self.limiter.clone(),
             self.ytdlp_path.clone(),
             self.ffmpeg_path.clone(),
+            self.history_path.clone(),
             job,
             cancel_receiver,
         ));
@@ -415,6 +491,7 @@ impl DownloadManager {
             task.status = TaskStatus::Cancelled;
             task.speed.clear();
             task.eta.clear();
+            persist_tasks_to_path(&self.history_path, &tasks)?;
         }
 
         if let Some(pid) = self.active_processes.lock().await.get(task_id).copied() {
@@ -422,7 +499,113 @@ impl DownloadManager {
         }
 
         self.limiter.notify();
-        emit_progress(app, task_id, 0.0, "", "", TaskStatus::Cancelled);
+        emit_progress(app, task_id, 0.0, "", "", TaskStatus::Cancelled, None);
+        Ok(())
+    }
+
+    pub async fn completed_filepath(&self, task_id: &str) -> Result<PathBuf, String> {
+        let task = {
+            let tasks = self.tasks.lock().await;
+            let task = tasks
+                .get(task_id)
+                .ok_or_else(|| "Task not found".to_string())?;
+
+            if task.status != TaskStatus::Completed {
+                return Err("Only completed downloads can be opened".to_string());
+            }
+
+            task.clone()
+        };
+
+        let filepath = match task.filepath.as_deref() {
+            Some(filepath) => PathBuf::from(filepath),
+            None => self.resolve_existing_filepath(&task).await?,
+        };
+        let filepath = std::fs::canonicalize(&filepath)
+            .map_err(|error| format!("Downloaded file is no longer available: {}", error))?;
+
+        if task.filepath.is_none() {
+            let mut tasks = self.tasks.lock().await;
+            if let Some(task) = tasks.get_mut(task_id) {
+                task.filepath = Some(filepath.to_string_lossy().to_string());
+            }
+            persist_tasks_to_path(&self.history_path, &tasks)?;
+        }
+
+        Ok(filepath)
+    }
+
+    async fn resolve_existing_filepath(&self, task: &DownloadTask) -> Result<PathBuf, String> {
+        let config = crate::config::AppConfig::load();
+        if let Some(filepath) = find_file_by_title(&config.download_path, &task.title) {
+            return Ok(filepath);
+        }
+
+        let output_template = PathBuf::from(&config.download_path)
+            .join(&config.filename_template)
+            .to_string_lossy()
+            .to_string();
+        let mut args = vec![
+            "-f".to_string(),
+            resolve_format_selector(&task.format_id, self.ffmpeg_path.is_some()),
+            "-o".to_string(),
+            output_template,
+            "--skip-download".to_string(),
+            "--no-warnings".to_string(),
+            "--print".to_string(),
+            format!("{}%(filename)s", FILEPATH_MARKER),
+            if task.is_playlist {
+                "--yes-playlist".to_string()
+            } else {
+                "--no-playlist".to_string()
+            },
+        ];
+        if !config.proxy.is_empty() {
+            args.push("--proxy".to_string());
+            args.push(config.proxy);
+        }
+        args.push("--".to_string());
+        args.push(task.url.clone());
+
+        let output = hidden_command(&self.ytdlp_path)
+            .args(&args)
+            .output()
+            .await
+            .map_err(|error| format!("Failed to recover downloaded file path: {}", error))?;
+        if !output.status.success() {
+            return Err("Downloaded file path could not be recovered".to_string());
+        }
+
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(extract_reported_filepath)
+            .map(PathBuf::from)
+            .rfind(|path| path.is_file())
+            .ok_or_else(|| {
+                "Downloaded file could not be found in the download directory".to_string()
+            })
+    }
+
+    pub async fn remove_task(&self, task_id: &str) -> Result<(), String> {
+        let mut tasks = self.tasks.lock().await;
+        let task = tasks
+            .get(task_id)
+            .ok_or_else(|| "Task not found".to_string())?;
+
+        if matches!(
+            task.status,
+            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+        ) {
+            return Err("Active downloads cannot be removed".to_string());
+        }
+
+        let removed = tasks
+            .remove(task_id)
+            .ok_or_else(|| "Task not found".to_string())?;
+        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+            tasks.insert(task_id.to_string(), removed);
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -436,12 +619,13 @@ async fn run_download(
     limiter: Arc<DownloadLimiter>,
     ytdlp_path: PathBuf,
     ffmpeg_path: Option<PathBuf>,
+    history_path: PathBuf,
     job: DownloadJob,
     mut cancelled: watch::Receiver<bool>,
 ) {
     if !limiter.acquire(&mut cancelled).await {
-        set_cancelled(&tasks, &job.task_id).await;
-        emit_progress(&app, &job.task_id, 0.0, "", "", TaskStatus::Cancelled);
+        set_cancelled(&tasks, &history_path, &job.task_id).await;
+        emit_progress(&app, &job.task_id, 0.0, "", "", TaskStatus::Cancelled, None);
         cleanup_task_runtime(&active_processes, &cancel_senders, &job.task_id).await;
         return;
     }
@@ -452,7 +636,15 @@ async fn run_download(
         return;
     }
 
-    emit_progress(&app, &job.task_id, 0.0, "", "", TaskStatus::Downloading);
+    emit_progress(
+        &app,
+        &job.task_id,
+        0.0,
+        "",
+        "",
+        TaskStatus::Downloading,
+        None,
+    );
 
     let outcome = execute_download(
         &app,
@@ -476,9 +668,9 @@ async fn run_download(
     let was_cancelled = outcome.cancelled || *cancelled.borrow() || already_cancelled;
     let final_status = resolve_final_status(outcome.success, was_cancelled);
 
-    {
+    let final_filepath = {
         let mut tasks = tasks.lock().await;
-        if let Some(task) = tasks.get_mut(&job.task_id) {
+        let filepath = if let Some(task) = tasks.get_mut(&job.task_id) {
             task.status = final_status.clone();
             task.speed.clear();
             task.eta.clear();
@@ -492,8 +684,13 @@ async fn run_download(
                         .unwrap_or_else(|| "yt-dlp exited with an error".to_string()),
                 );
             }
-        }
-    }
+            task.filepath.clone()
+        } else {
+            None
+        };
+        let _ = persist_tasks_to_path(&history_path, &tasks);
+        filepath
+    };
 
     emit_progress(
         &app,
@@ -506,6 +703,7 @@ async fn run_download(
         "",
         "",
         final_status,
+        final_filepath,
     );
 
     cleanup_task_runtime(&active_processes, &cancel_senders, &job.task_id).await;
@@ -534,6 +732,8 @@ async fn execute_download(
         "--progress-template".to_string(),
         "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s".to_string(),
         "--print".to_string(),
+        format!("before_dl:{}%(filename)s", FILEPATH_MARKER),
+        "--print".to_string(),
         format!("after_move:{}%(filepath)s", FILEPATH_MARKER),
         "--no-simulate".to_string(),
         "--progress".to_string(),
@@ -556,7 +756,7 @@ async fn execute_download(
     args.push("--".to_string());
     args.push(job.url.clone());
 
-    let mut child = match Command::new(ytdlp_path)
+    let mut child = match hidden_command(ytdlp_path)
         .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -717,6 +917,24 @@ fn extract_reported_filepath(line: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
+fn find_file_by_title(download_path: &str, title: &str) -> Option<PathBuf> {
+    std::fs::read_dir(download_path)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .filter(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem == title)
+        })
+        .max_by_key(|path| {
+            path.metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        })
+}
+
 async fn push_error_line(lines: &Arc<Mutex<VecDeque<String>>>, line: &str) {
     let line = line.trim();
     if line.is_empty() {
@@ -742,12 +960,17 @@ async fn set_downloading(tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>, task
     true
 }
 
-async fn set_cancelled(tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>, task_id: &str) {
+async fn set_cancelled(
+    tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
+    history_path: &Path,
+    task_id: &str,
+) {
     let mut tasks = tasks.lock().await;
     if let Some(task) = tasks.get_mut(task_id) {
         task.status = TaskStatus::Cancelled;
         task.speed.clear();
         task.eta.clear();
+        let _ = persist_tasks_to_path(history_path, &tasks);
     }
 }
 
@@ -767,6 +990,7 @@ fn emit_progress(
     speed: &str,
     eta: &str,
     status: TaskStatus,
+    filepath: Option<String>,
 ) {
     let _ = app.emit(
         "download-progress",
@@ -778,19 +1002,20 @@ fn emit_progress(
             downloaded_bytes: 0,
             total_bytes: 0,
             status,
+            filepath,
         },
     );
 }
 
 async fn terminate_process_tree(pid: u32) -> Result<(), String> {
     #[cfg(windows)]
-    let output = Command::new("taskkill")
+    let output = hidden_command("taskkill")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .output()
         .await;
 
     #[cfg(not(windows))]
-    let output = Command::new("kill")
+    let output = hidden_command("kill")
         .args(["-TERM", &pid.to_string()])
         .output()
         .await;
@@ -870,6 +1095,7 @@ fn parse_progress_line(line: &str, task_id: &str) -> Option<DownloadProgress> {
         downloaded_bytes,
         total_bytes,
         status: TaskStatus::Downloading,
+        filepath: None,
     })
 }
 
@@ -907,7 +1133,9 @@ fn parse_video_info(
         } else {
             media.get("duration").and_then(|value| value.as_f64())
         },
-        thumbnail: string_field(json, "thumbnail").or_else(|| string_field(media, "thumbnail")),
+        thumbnail: normalize_thumbnail_url(
+            string_field(json, "thumbnail").or_else(|| string_field(media, "thumbnail")),
+        ),
         uploader: string_field(json, "uploader").or_else(|| string_field(media, "uploader")),
         webpage_url: string_field(json, "webpage_url")
             .or_else(|| string_field(json, "original_url"))
@@ -924,6 +1152,26 @@ fn string_field(json: &serde_json::Value, field: &str) -> Option<String> {
     json.get(field)
         .and_then(|value| value.as_str())
         .map(ToString::to_string)
+}
+
+fn normalize_thumbnail_url(value: Option<String>) -> Option<String> {
+    let value = value?;
+    let Ok(mut parsed) = url::Url::parse(&value) else {
+        return Some(value);
+    };
+
+    let host = parsed.host_str().unwrap_or_default();
+    let is_bilibili_cdn = host == "hdslb.com"
+        || host.ends_with(".hdslb.com")
+        || host == "biliimg.com"
+        || host.ends_with(".biliimg.com");
+
+    if parsed.scheme() == "http" && is_bilibili_cdn {
+        let _ = parsed.set_scheme("https");
+        return Some(parsed.to_string());
+    }
+
+    Some(value)
 }
 
 fn parse_formats(json: &serde_json::Value) -> Vec<VideoFormat> {
@@ -967,6 +1215,23 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn download_task(status: TaskStatus) -> DownloadTask {
+        DownloadTask {
+            id: "task".to_string(),
+            url: "https://example.com/video".to_string(),
+            title: "Video".to_string(),
+            format_id: "best".to_string(),
+            is_playlist: false,
+            status,
+            progress: 0.0,
+            speed: String::new(),
+            eta: String::new(),
+            error: None,
+            thumbnail: None,
+            filepath: None,
+        }
+    }
+
     #[test]
     fn parses_progress_template_output() {
         let progress =
@@ -976,6 +1241,7 @@ mod tests {
         assert_eq!(progress.percent, 45.2);
         assert_eq!(progress.downloaded_bytes, 12_345_678);
         assert_eq!(progress.total_bytes, 27_345_678);
+        assert_eq!(progress.filepath, None);
     }
 
     #[test]
@@ -1028,6 +1294,62 @@ mod tests {
     }
 
     #[test]
+    fn recovers_existing_file_by_title() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let expected = directory.join("Video title.mp4");
+        std::fs::write(&expected, b"media").unwrap();
+
+        assert_eq!(
+            find_file_by_title(directory.to_str().unwrap(), "Video title"),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            find_file_by_title(directory.to_str().unwrap(), "Missing"),
+            None
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn persisted_tasks_survive_restart() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let history_path = directory.join("tasks.json");
+
+        let mut tasks = HashMap::new();
+        tasks.insert(
+            "completed".to_string(),
+            DownloadTask {
+                id: "completed".to_string(),
+                ..download_task(TaskStatus::Completed)
+            },
+        );
+        tasks.insert(
+            "active".to_string(),
+            DownloadTask {
+                id: "active".to_string(),
+                ..download_task(TaskStatus::Downloading)
+            },
+        );
+
+        persist_tasks_to_path(&history_path, &tasks).unwrap();
+        let manager = DownloadManager::with_history_path(history_path);
+        let restored = manager.tasks.blocking_lock();
+
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored["completed"].status, TaskStatus::Completed);
+        assert_eq!(restored["active"].status, TaskStatus::Cancelled);
+
+        drop(restored);
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn cancellation_wins_over_process_exit_status() {
         assert_eq!(resolve_final_status(false, true), TaskStatus::Cancelled);
         assert_eq!(resolve_final_status(true, true), TaskStatus::Cancelled);
@@ -1050,6 +1372,22 @@ mod tests {
         assert!(validate_media_url("https://example.com/video").is_ok());
     }
 
+    #[test]
+    fn upgrades_bilibili_thumbnail_to_https() {
+        let thumbnail = normalize_thumbnail_url(Some(
+            "http://i1.hdslb.com/bfs/archive/cover.jpg".to_string(),
+        ));
+
+        assert_eq!(
+            thumbnail.as_deref(),
+            Some("https://i1.hdslb.com/bfs/archive/cover.jpg")
+        );
+        assert_eq!(
+            normalize_thumbnail_url(Some("http://example.com/cover.jpg".to_string())).as_deref(),
+            Some("http://example.com/cover.jpg")
+        );
+    }
+
     #[tokio::test]
     async fn queued_download_can_be_cancelled_before_acquiring_a_slot() {
         let limiter = Arc::new(DownloadLimiter::new(1));
@@ -1066,5 +1404,31 @@ mod tests {
 
         assert!(!queued.await.unwrap());
         limiter.release().await;
+    }
+
+    #[tokio::test]
+    async fn removes_only_terminal_tasks() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        let manager = DownloadManager::with_history_path(directory.join("tasks.json"));
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("task".to_string(), download_task(TaskStatus::Completed));
+
+        assert!(manager.remove_task("task").await.is_ok());
+        assert!(!manager.tasks.lock().await.contains_key("task"));
+
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("task".to_string(), download_task(TaskStatus::Downloading));
+        assert!(manager.remove_task("task").await.is_err());
+        assert!(manager.tasks.lock().await.contains_key("task"));
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

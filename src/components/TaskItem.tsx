@@ -1,11 +1,24 @@
-import { CheckCircle2, XCircle, X, Loader2, Clock, AlertTriangle, RotateCcw, FolderOpen } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  FilePlay,
+  FolderOpen,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
 import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+
+type ActionName = "open" | "reveal" | "retry" | "remove" | "cancel";
 
 function StatusIcon({ status }: { status: DownloadTask["status"] }) {
-  const iconMap: Record<string, React.ReactNode> = {
+  const iconMap: Record<string, ReactNode> = {
     Completed: <CheckCircle2 size={16} className="text-success" />,
     Failed: <XCircle size={16} className="text-destructive" />,
     Cancelled: <X size={16} className="text-muted-foreground" />,
@@ -13,6 +26,7 @@ function StatusIcon({ status }: { status: DownloadTask["status"] }) {
     Pending: <Clock size={16} className="text-muted-foreground" />,
     Paused: <Clock size={16} className="text-warning" />,
   };
+
   return (
     <span className="flex h-4 w-4 shrink-0 items-center justify-center">
       {iconMap[status] || <Clock size={16} className="text-muted-foreground" />}
@@ -29,7 +43,6 @@ function StatusBadge({ status }: { status: DownloadTask["status"] }) {
     Paused: "bg-warning/10 text-warning",
     Pending: "bg-muted text-muted-foreground",
   };
-
   const labels: Record<string, string> = {
     Completed: "已完成",
     Failed: "失败",
@@ -51,18 +64,83 @@ function StatusBadge({ status }: { status: DownloadTask["status"] }) {
   );
 }
 
+function ActionButton({
+  label,
+  loading,
+  disabled,
+  destructive,
+  onClick,
+  children,
+}: {
+  label: string;
+  loading?: boolean;
+  disabled?: boolean;
+  destructive?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled || loading}
+      aria-label={label}
+      title={label}
+      className={cn(
+        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors",
+        destructive
+          ? "hover:bg-destructive/10 hover:text-destructive"
+          : "hover:bg-accent hover:text-foreground",
+        "disabled:cursor-not-allowed disabled:opacity-35"
+      )}
+    >
+      {loading ? <Loader2 size={14} className="animate-spin" /> : children}
+    </button>
+  );
+}
+
 export function TaskItem({ task }: { task: DownloadTask }) {
-  const { cancelDownload, retryDownload } = useDownloadStore();
+  const {
+    cancelDownload,
+    retryDownload,
+    openDownload,
+    revealDownload,
+    removeTask,
+  } = useDownloadStore();
+  const [pendingAction, setPendingAction] = useState<ActionName | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const platform = detectPlatform(task.url);
+
+  const runAction = async (name: ActionName, action: () => Promise<void>) => {
+    if (pendingAction) return;
+    setPendingAction(name);
+    setActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
+  const isActive =
+    task.status === "Downloading" ||
+    task.status === "Pending" ||
+    task.status === "Paused";
+  const canRetry =
+    task.status === "Completed" ||
+    task.status === "Failed" ||
+    task.status === "Cancelled";
 
   return (
     <div className="group rounded-xl border bg-card p-3 transition-all hover:shadow-sm">
       <div className="flex items-center gap-3">
-        {/* Thumbnail or platform icon */}
         {task.thumbnail ? (
           <img
             src={task.thumbnail}
             alt=""
+            referrerPolicy="no-referrer"
             className="h-12 w-20 shrink-0 rounded-lg object-cover"
           />
         ) : (
@@ -74,14 +152,12 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           </div>
         )}
 
-        {/* Info */}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <StatusIcon status={task.status} />
             <p className="truncate text-sm font-medium">{task.title || task.url}</p>
           </div>
 
-          {/* Progress bar */}
           {(task.status === "Downloading" || task.status === "Pending") && (
             <div className="mt-2">
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
@@ -100,50 +176,100 @@ export function TaskItem({ task }: { task: DownloadTask }) {
             </div>
           )}
 
-          {/* Error message */}
           {task.status === "Failed" && task.error && (
             <p className="mt-1 flex items-center gap-1 text-xs text-destructive">
-              <AlertTriangle size={12} />
-              {task.error}
+              <AlertTriangle size={12} className="shrink-0" />
+              <span className="truncate" title={task.error}>
+                {task.error}
+              </span>
             </p>
           )}
 
-          {/* Completed filepath - clickable to open folder */}
           {task.status === "Completed" && task.filepath && (
-            <button
-              onClick={() => {
-                revealItemInDir(task.filepath!);
-              }}
-              className="mt-1 flex items-center gap-1 truncate text-xs text-primary/80 hover:text-primary hover:underline"
-              title="在资源管理器中显示"
-            >
+            <div className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               <FolderOpen size={12} className="shrink-0" />
-              <span className="truncate">{task.filepath}</span>
-            </button>
+              <span className="truncate" title={task.filepath}>
+                {task.filepath}
+              </span>
+            </div>
+          )}
+
+          {actionError && (
+            <p className="mt-1 truncate text-xs text-destructive" title={actionError}>
+              {actionError}
+            </p>
           )}
         </div>
 
-        {/* Actions */}
         <div className="flex shrink-0 items-center gap-2">
           <StatusBadge status={task.status} />
-          {task.status === "Downloading" && (
-            <button
-              onClick={() => cancelDownload(task.id)}
-              className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-all hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
-              title="取消下载"
-            >
-              <X size={14} />
-            </button>
-          )}
-          {(task.status === "Failed" || task.status === "Cancelled") && (
-            <button
-              onClick={() => retryDownload(task.id)}
-              className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100"
-              title="重试"
-            >
-              <RotateCcw size={14} />
-            </button>
-          )}
+          <div className="flex w-32 items-center justify-end gap-1">
+            {task.status === "Completed" && (
+              <>
+                <ActionButton
+                  label="打开文件"
+                  loading={pendingAction === "open"}
+                  disabled={pendingAction !== null}
+                  onClick={() =>
+                    void runAction("open", () => openDownload(task.id))
+                  }
+                >
+                  <FilePlay size={14} />
+                </ActionButton>
+                <ActionButton
+                  label="在文件夹中显示"
+                  loading={pendingAction === "reveal"}
+                  disabled={pendingAction !== null}
+                  onClick={() =>
+                    void runAction("reveal", () => revealDownload(task.id))
+                  }
+                >
+                  <FolderOpen size={14} />
+                </ActionButton>
+              </>
+            )}
+
+            {canRetry && (
+              <ActionButton
+                label={task.status === "Completed" ? "重新下载" : "重试"}
+                loading={pendingAction === "retry"}
+                disabled={pendingAction !== null}
+                onClick={() =>
+                  void runAction("retry", () => retryDownload(task.id))
+                }
+              >
+                <RotateCcw size={14} />
+              </ActionButton>
+            )}
+
+            {isActive && (
+              <ActionButton
+                label="取消下载"
+                loading={pendingAction === "cancel"}
+                disabled={pendingAction !== null}
+                destructive
+                onClick={() =>
+                  void runAction("cancel", () => cancelDownload(task.id))
+                }
+              >
+                <X size={14} />
+              </ActionButton>
+            )}
+
+            {!isActive && (
+              <ActionButton
+                label="从列表移除（不会删除文件）"
+                loading={pendingAction === "remove"}
+                disabled={pendingAction !== null}
+                destructive
+                onClick={() =>
+                  void runAction("remove", () => removeTask(task.id))
+                }
+              >
+                <Trash2 size={14} />
+              </ActionButton>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 [package]
 name = "super-downloader"
-version = "0.1.0"
+version = "0.1.1"
 description = "SuperDownloader - Universal Media Downloader"
 authors = ["you"]
 edition = "2021"

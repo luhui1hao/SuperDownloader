@@ -58,6 +58,7 @@ export interface DownloadProgress {
   downloaded_bytes: number;
   total_bytes: number;
   status: TaskStatus;
+  filepath: string | null;
 }
 
 export interface AppConfig {
@@ -89,6 +90,9 @@ interface DownloadState {
   startBatchDownload: (url: string, formatId: string) => Promise<void>;
   retryDownload: (taskId: string) => Promise<void>;
   cancelDownload: (taskId: string) => Promise<void>;
+  openDownload: (taskId: string) => Promise<void>;
+  revealDownload: (taskId: string) => Promise<void>;
+  removeTask: (taskId: string) => Promise<void>;
   refreshTasks: () => Promise<void>;
   loadConfig: () => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
@@ -169,6 +173,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       }
     } catch (e) {
       console.error("Failed to retry:", e);
+      throw e;
     }
   },
 
@@ -178,7 +183,21 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       await get().refreshTasks();
     } catch (e) {
       console.error("Failed to cancel:", e);
+      throw e;
     }
+  },
+
+  openDownload: async (taskId: string) => {
+    await invoke("open_download", { taskId });
+  },
+
+  revealDownload: async (taskId: string) => {
+    await invoke("reveal_download", { taskId });
+  },
+
+  removeTask: async (taskId: string) => {
+    await invoke("remove_task", { taskId });
+    await get().refreshTasks();
   },
 
   refreshTasks: async () => {
@@ -231,6 +250,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
                 speed: progress.speed,
                 eta: progress.eta,
                 status: progress.status,
+                filepath: progress.filepath ?? task.filepath,
               };
             }
             return task;

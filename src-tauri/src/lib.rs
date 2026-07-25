@@ -17,6 +17,9 @@ pub fn run() {
             commands::retry_download,
             commands::cancel_download,
             commands::get_tasks,
+            commands::open_download,
+            commands::reveal_download,
+            commands::remove_task,
             commands::get_config,
             commands::set_config,
         ])
