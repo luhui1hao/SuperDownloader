@@ -1,16 +1,42 @@
 use crate::config::AppConfig;
-use crate::downloader::{DownloadManager, DownloadTask, VideoInfo};
+use crate::downloader::{sort_tasks_newest_first, DownloadManager, DownloadTask, VideoInfo};
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub async fn parse_url(
     url: String,
+    request_id: String,
+    browser: Option<String>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<VideoInfo, String> {
-    let config = AppConfig::load();
-    manager.parse_url(&app, &url, &config.proxy).await
+    let mut config = AppConfig::load();
+    let selected_browser = browser
+        .as_deref()
+        .or((!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str()));
+    let info = manager
+        .parse_url(&app, &request_id, &url, &config.proxy, selected_browser)
+        .await?;
+    if let Some(browser) = browser {
+        config.preferred_browser = browser;
+        config.save()?;
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn cancel_parse(
+    request_id: String,
+    manager: State<'_, DownloadManager>,
+) -> Result<(), String> {
+    manager.cancel_parse(Some(&request_id)).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_ytdlp(manager: State<'_, DownloadManager>) -> Result<String, String> {
+    manager.update_ytdlp().await
 }
 
 #[tauri::command]
@@ -19,6 +45,7 @@ pub async fn start_download(
     format_id: String,
     title: Option<String>,
     thumbnail: Option<String>,
+    browser: Option<String>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
@@ -33,6 +60,7 @@ pub async fn start_download(
             &url,
             title,
             thumbnail,
+            browser,
             &format_id,
             false,
             &config.download_path,
@@ -49,6 +77,7 @@ pub async fn start_batch_download(
     format_id: String,
     title: Option<String>,
     thumbnail: Option<String>,
+    browser: Option<String>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
@@ -63,6 +92,7 @@ pub async fn start_batch_download(
             &url,
             title,
             thumbnail,
+            browser,
             &format_id,
             true,
             &config.download_path,
@@ -98,6 +128,7 @@ pub async fn retry_download(
             &original_task.url,
             Some(original_task.title),
             original_task.thumbnail,
+            original_task.browser,
             &original_task.format_id,
             original_task.is_playlist,
             &config.download_path,
@@ -123,7 +154,9 @@ pub async fn cancel_download(
 #[tauri::command]
 pub async fn get_tasks(manager: State<'_, DownloadManager>) -> Result<Vec<DownloadTask>, String> {
     let tasks = manager.tasks.lock().await;
-    Ok(tasks.values().cloned().collect())
+    let mut tasks = tasks.values().cloned().collect::<Vec<_>>();
+    sort_tasks_newest_first(&mut tasks);
+    Ok(tasks)
 }
 
 #[tauri::command]

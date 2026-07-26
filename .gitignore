@@ -25,6 +25,10 @@ dist-ssr
 
 # Sidecar binaries (large files, download separately)
 src-tauri/sidecars/*.exe
+src-tauri/sidecars/*.dll
+
+# Downloaded sidecar archives
+.cache/
 
 # Tauri build output
 src-tauri/target/

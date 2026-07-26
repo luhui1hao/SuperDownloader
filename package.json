@@ -1,9 +1,13 @@
 {
   "name": "super-downloader",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.2",
   "type": "module",
   "scripts": {
+    "prepare:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-sidecars.ps1",
+    "verify:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-sidecars.ps1 -VerifyOnly",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
@@ -12,6 +16,7 @@
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-dialog": "^2.7.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -28,6 +33,7 @@
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4"
+    "vite": "^7.0.4",
+    "vitest": "^3.2.7"
   }
 }

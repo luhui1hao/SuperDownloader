@@ -1,3 +1,4 @@
+use crate::task_store::{load_tasks_from_path, persist_tasks_to_path, task_history_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
@@ -7,64 +8,24 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{watch, Mutex, RwLock};
 
 const FILEPATH_MARKER: &str = "__SUPER_DOWNLOADER_FILE__";
+const AUTH_REQUIRED_MARKER: &str = "AUTH_REQUIRED:";
+const BROWSER_COOKIE_ERROR_MARKER: &str = "BROWSER_COOKIE_ERROR:";
+const BROWSER_COOKIE_ENCRYPTED_MARKER: &str = "BROWSER_COOKIE_ENCRYPTED:";
+const DOUYIN_SESSION_ERROR_MARKER: &str = "DOUYIN_SESSION_ERROR:";
+const DRM_PROTECTED_MARKER: &str = "DRM_PROTECTED:";
 const MAX_ERROR_LINES: usize = 8;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn hidden_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
+    command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     command
-}
-
-fn hidden_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
-    let mut command = std::process::Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
-
-fn task_history_path() -> PathBuf {
-    crate::config::AppConfig::config_path().with_file_name("tasks.json")
-}
-
-fn persist_tasks_to_path(path: &Path, tasks: &HashMap<String, DownloadTask>) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to create task history directory: {}", error))?;
-    }
-    let content = serde_json::to_vec_pretty(tasks)
-        .map_err(|error| format!("Failed to serialize task history: {}", error))?;
-    std::fs::write(path, content).map_err(|error| format!("Failed to save task history: {}", error))
-}
-
-fn load_tasks_from_path(path: &Path) -> HashMap<String, DownloadTask> {
-    let Ok(content) = std::fs::read(path) else {
-        return HashMap::new();
-    };
-    let Ok(mut tasks) = serde_json::from_slice::<HashMap<String, DownloadTask>>(&content) else {
-        return HashMap::new();
-    };
-
-    for task in tasks.values_mut() {
-        if matches!(
-            task.status,
-            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
-        ) {
-            task.status = TaskStatus::Cancelled;
-            task.speed.clear();
-            task.eta.clear();
-        }
-    }
-
-    tasks
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,10 +49,13 @@ pub struct VideoInfo {
     pub thumbnail: Option<String>,
     pub uploader: Option<String>,
     pub webpage_url: String,
+    pub playlist_url: Option<String>,
+    pub playlist_title: Option<String>,
     pub formats: Vec<VideoFormat>,
     pub is_playlist: bool,
     pub playlist_count: Option<u32>,
     pub ffmpeg_available: bool,
+    pub browser_used: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -119,6 +83,8 @@ pub struct DownloadProgress {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadTask {
     pub id: String,
+    #[serde(default)]
+    pub created_at: u64,
     pub url: String,
     pub title: String,
     pub format_id: String,
@@ -131,6 +97,26 @@ pub struct DownloadTask {
     pub error: Option<String>,
     pub thumbnail: Option<String>,
     pub filepath: Option<String>,
+    #[serde(default)]
+    pub browser: Option<String>,
+}
+
+pub(crate) fn sort_tasks_newest_first(tasks: &mut [DownloadTask]) {
+    tasks.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+}
+
+fn unix_timestamp_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 struct LimiterState {
@@ -214,11 +200,30 @@ fn normalize_limit(limit: u32) -> usize {
 pub struct DownloadManager {
     pub tasks: Arc<Mutex<HashMap<String, DownloadTask>>>,
     active_processes: Arc<Mutex<HashMap<String, u32>>>,
+    active_parse: Arc<Mutex<Option<ActiveParse>>>,
     cancel_senders: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     limiter: Arc<DownloadLimiter>,
+    ytdlp_gate: Arc<RwLock<()>>,
+    runtime: DownloadRuntime,
+    history_path: PathBuf,
+}
+
+#[derive(Clone)]
+struct DownloadRuntime {
     ytdlp_path: PathBuf,
     ffmpeg_path: Option<PathBuf>,
-    history_path: PathBuf,
+    deno_path: Option<PathBuf>,
+    douyin_cookie_gate: Arc<Mutex<()>>,
+}
+
+enum CookieSource<'a> {
+    Browser(&'a str),
+    File(&'a Path),
+}
+
+struct ActiveParse {
+    request_id: String,
+    pid: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -230,6 +235,7 @@ struct DownloadJob {
     download_path: String,
     filename_template: String,
     proxy: String,
+    browser: Option<String>,
 }
 
 struct DownloadOutcome {
@@ -238,74 +244,36 @@ struct DownloadOutcome {
     error: Option<String>,
 }
 
-fn find_ytdlp() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("yt-dlp.exe");
-            if candidate.exists() {
-                return candidate;
-            }
-
-            let candidate = dir
-                .join("sidecars")
-                .join("yt-dlp-x86_64-pc-windows-msvc.exe");
-            if candidate.exists() {
-                return candidate;
-            }
-        }
-    }
-
-    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("sidecars")
-        .join("yt-dlp-x86_64-pc-windows-msvc.exe");
-    if dev_path.exists() {
-        return dev_path;
-    }
-
-    PathBuf::from("yt-dlp")
-}
-
-fn find_ffmpeg() -> Option<PathBuf> {
-    let binary_name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
+fn append_js_runtime_args(args: &mut Vec<String>, deno_path: Option<&Path>) {
+    let Some(path) = deno_path else {
+        return;
     };
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [
-                dir.join(binary_name),
-                dir.join("sidecars").join(binary_name),
-                dir.join("sidecars")
-                    .join("ffmpeg-x86_64-pc-windows-msvc.exe"),
-            ] {
-                if candidate.exists() {
-                    return Some(candidate);
-                }
-            }
+    args.push("--js-runtimes".to_string());
+    args.push(if path.components().count() > 1 {
+        format!("deno:{}", path.to_string_lossy())
+    } else {
+        "deno".to_string()
+    });
+}
+
+fn append_output_encoding_args(args: &mut Vec<String>) {
+    args.push("--encoding".to_string());
+    args.push("utf-8".to_string());
+}
+
+fn append_cookie_args(args: &mut Vec<String>, source: Option<CookieSource<'_>>) {
+    match source {
+        Some(CookieSource::Browser(browser)) => {
+            args.push("--cookies-from-browser".to_string());
+            args.push(browser.to_string());
         }
-    }
-
-    let sidecars = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sidecars");
-    for candidate in [
-        sidecars.join(binary_name),
-        sidecars.join("ffmpeg-x86_64-pc-windows-msvc.exe"),
-    ] {
-        if candidate.exists() {
-            return Some(candidate);
+        Some(CookieSource::File(path)) => {
+            args.push("--cookies".to_string());
+            args.push(path.to_string_lossy().to_string());
         }
+        None => {}
     }
-
-    let available_on_path = hidden_std_command("ffmpeg")
-        .arg("-version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
-
-    available_on_path.then(|| PathBuf::from("ffmpeg"))
 }
 
 impl DownloadManager {
@@ -323,10 +291,16 @@ impl DownloadManager {
         Self {
             tasks: Arc::new(Mutex::new(tasks)),
             active_processes: Arc::new(Mutex::new(HashMap::new())),
+            active_parse: Arc::new(Mutex::new(None)),
             cancel_senders: Arc::new(Mutex::new(HashMap::new())),
             limiter: Arc::new(DownloadLimiter::new(initial_limit)),
-            ytdlp_path: find_ytdlp(),
-            ffmpeg_path: find_ffmpeg(),
+            ytdlp_gate: Arc::new(RwLock::new(())),
+            runtime: DownloadRuntime {
+                ytdlp_path: crate::sidecar::find_ytdlp(),
+                ffmpeg_path: crate::sidecar::find_ffmpeg(),
+                deno_path: crate::sidecar::find_deno(),
+                douyin_cookie_gate: Arc::new(Mutex::new(())),
+            },
             history_path,
         }
     }
@@ -335,42 +309,182 @@ impl DownloadManager {
         self.limiter.set_limit(limit).await;
     }
 
+    pub async fn shutdown(&self) {
+        self.cancel_parse(None).await;
+
+        let cancel_senders = {
+            let mut senders = self.cancel_senders.lock().await;
+            senders
+                .drain()
+                .map(|(_, sender)| sender)
+                .collect::<Vec<_>>()
+        };
+        for sender in cancel_senders {
+            let _ = sender.send(true);
+        }
+
+        for pid in take_active_process_ids(&self.active_processes).await {
+            let _ = terminate_process_tree(pid).await;
+        }
+
+        let mut tasks = self.tasks.lock().await;
+        for task in tasks.values_mut() {
+            if matches!(
+                task.status,
+                TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+            ) {
+                task.status = TaskStatus::Cancelled;
+                task.speed.clear();
+                task.eta.clear();
+            }
+        }
+        let _ = persist_tasks_to_path(&self.history_path, &tasks);
+    }
+
+    pub async fn update_ytdlp(&self) -> Result<String, String> {
+        let _gate = self.ytdlp_gate.write().await;
+        if !self.runtime.ytdlp_path.is_file() {
+            return Err(
+                "Managed yt-dlp is unavailable; prepare the bundled sidecars first".to_string(),
+            );
+        }
+
+        let staged =
+            crate::sidecar::stage_file(&self.runtime.ytdlp_path, &self.runtime.ytdlp_path)?;
+        let output = hidden_command(&staged)
+            .arg("-U")
+            .output()
+            .await
+            .map_err(|error| {
+                let _ = std::fs::remove_file(&staged);
+                format!("Failed to run yt-dlp updater: {error}")
+            })?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if output.status.success() {
+            let version = crate::sidecar::ytdlp_version(&staged).ok_or_else(|| {
+                let _ = std::fs::remove_file(&staged);
+                "Updated yt-dlp failed its version check".to_string()
+            })?;
+            crate::sidecar::activate_staged_file(&staged, &self.runtime.ytdlp_path)?;
+            Ok(if stdout.is_empty() { version } else { stdout })
+        } else {
+            let _ = std::fs::remove_file(&staged);
+            Err(if stderr.is_empty() {
+                "Failed to update yt-dlp".to_string()
+            } else {
+                stderr
+            })
+        }
+    }
+
     pub async fn parse_url(
         &self,
         _app: &AppHandle,
+        request_id: &str,
         url: &str,
         proxy: &str,
+        browser: Option<&str>,
     ) -> Result<VideoInfo, String> {
-        validate_media_url(url)?;
-
-        let mut args = vec![
-            "--dump-single-json".to_string(),
-            "--no-download".to_string(),
-            "--no-warnings".to_string(),
-            "--playlist-end".to_string(),
-            "1".to_string(),
-        ];
-        if !proxy.is_empty() {
-            args.push("--proxy".to_string());
-            args.push(proxy.to_string());
+        let url = normalize_media_url(url);
+        validate_media_url(&url)?;
+        if let Some(browser) = browser {
+            validate_browser(browser)?;
         }
-        args.push("--".to_string());
-        args.push(url.to_string());
+        let _gate = self.ytdlp_gate.read().await;
 
-        let output = hidden_command(&self.ytdlp_path)
-            .args(&args)
-            .output()
+        if let Some(pid) = begin_parse_request(&self.active_parse, request_id).await {
+            let _ = terminate_process_tree(pid).await;
+        }
+
+        let result = self
+            .parse_url_for_request(request_id, &url, proxy, browser)
+            .await;
+        finish_parse_request(&self.active_parse, request_id).await;
+        result
+    }
+
+    async fn parse_url_for_request(
+        &self,
+        request_id: &str,
+        url: &str,
+        proxy: &str,
+        browser: Option<&str>,
+    ) -> Result<VideoInfo, String> {
+        let initial_douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(url) {
+            crate::douyin_cookies::ensure_cookie_file(
+                url,
+                proxy,
+                self.runtime.deno_path.as_deref(),
+                &self.runtime.douyin_cookie_gate,
+                false,
+            )
             .await
-            .map_err(|e| {
-                format!(
-                    "Failed to run yt-dlp ({}): {}",
-                    self.ytdlp_path.display(),
-                    e
-                )
-            })?;
+            .ok()
+        } else {
+            None
+        };
+        let mut output = self
+            .video_info_output(
+                request_id,
+                url,
+                proxy,
+                initial_douyin_cookie_path
+                    .as_deref()
+                    .map(CookieSource::File),
+            )
+            .await?;
+        let mut browser_used = None;
+        if !output.status.success()
+            && crate::douyin_cookies::is_douyin_url(url)
+            && is_fresh_cookie_error(&String::from_utf8_lossy(&output.stderr))
+        {
+            if let Ok(cookie_path) = crate::douyin_cookies::ensure_cookie_file(
+                url,
+                proxy,
+                self.runtime.deno_path.as_deref(),
+                &self.runtime.douyin_cookie_gate,
+                true,
+            )
+            .await
+            {
+                output = self
+                    .video_info_output(
+                        request_id,
+                        url,
+                        proxy,
+                        Some(CookieSource::File(&cookie_path)),
+                    )
+                    .await?;
+            }
+        }
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if crate::douyin_cookies::is_douyin_url(url) && is_fresh_cookie_error(&stderr) {
+                return Err(format!(
+                    "{}Unable to create an anonymous Douyin session",
+                    DOUYIN_SESSION_ERROR_MARKER
+                ));
+            }
+            if let Some(error) = classify_media_access_error(&stderr) {
+                if error.starts_with(DRM_PROTECTED_MARKER) {
+                    return Err(error);
+                }
+                let Some(browser) = browser else {
+                    return Err(error);
+                };
+                output = self
+                    .video_info_output(request_id, url, proxy, Some(CookieSource::Browser(browser)))
+                    .await?;
+                browser_used = Some(browser.to_string());
+            }
+        }
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
+            if let Some(error) = classify_media_access_error(&stderr) {
+                return Err(error);
+            }
             return Err(format!(
                 "yt-dlp error: {}",
                 if stderr.trim().is_empty() {
@@ -387,8 +501,97 @@ impl DownloadManager {
 
         let json: serde_json::Value = serde_json::from_slice(&output.stdout)
             .map_err(|e| format!("Failed to parse yt-dlp output: {}", e))?;
+        if json.get("is_drm").and_then(|value| value.as_bool()) == Some(true) {
+            return Err(format!(
+                "{}This media is protected by DRM and cannot be downloaded",
+                DRM_PROTECTED_MARKER
+            ));
+        }
 
-        Ok(parse_video_info(&json, url, self.ffmpeg_path.is_some()))
+        Ok(parse_video_info(
+            &json,
+            url,
+            self.runtime.ffmpeg_path.is_some(),
+            browser_used,
+        ))
+    }
+
+    async fn video_info_output(
+        &self,
+        request_id: &str,
+        url: &str,
+        proxy: &str,
+        cookie_source: Option<CookieSource<'_>>,
+    ) -> Result<std::process::Output, String> {
+        let mut args = vec![
+            "--dump-single-json".to_string(),
+            "--no-download".to_string(),
+            "--no-warnings".to_string(),
+            "--playlist-end".to_string(),
+            "1".to_string(),
+        ];
+        append_output_encoding_args(&mut args);
+        if !proxy.is_empty() {
+            args.push("--proxy".to_string());
+            args.push(proxy.to_string());
+        }
+        append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
+        append_cookie_args(&mut args, cookie_source);
+        args.push("--".to_string());
+        args.push(url.to_string());
+
+        let child = {
+            let mut active_parse = self.active_parse.lock().await;
+            let Some(active) = active_parse
+                .as_mut()
+                .filter(|active| active.request_id == request_id)
+            else {
+                return Err("Parse request was cancelled".to_string());
+            };
+
+            let child = hidden_command(&self.runtime.ytdlp_path)
+                .args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| {
+                    format!(
+                        "Failed to run yt-dlp ({}): {}",
+                        self.runtime.ytdlp_path.display(),
+                        error
+                    )
+                })?;
+            active.pid = child.id();
+            child
+        };
+
+        let output = child.wait_with_output().await.map_err(|error| {
+            format!(
+                "Failed to wait for yt-dlp ({}): {}",
+                self.runtime.ytdlp_path.display(),
+                error
+            )
+        })?;
+        clear_parse_process(&self.active_parse, request_id).await;
+        Ok(output)
+    }
+
+    pub async fn cancel_parse(&self, request_id: Option<&str>) {
+        let pid = {
+            let mut active_parse = self.active_parse.lock().await;
+            let matches_request = request_id.is_none_or(|request_id| {
+                active_parse
+                    .as_ref()
+                    .is_some_and(|active| active.request_id == request_id)
+            });
+            matches_request
+                .then(|| active_parse.take())
+                .flatten()
+                .and_then(|active| active.pid)
+        };
+        if let Some(pid) = pid {
+            let _ = terminate_process_tree(pid).await;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -398,6 +601,7 @@ impl DownloadManager {
         url: &str,
         title: Option<String>,
         thumbnail: Option<String>,
+        browser: Option<String>,
         format_id: &str,
         is_playlist: bool,
         download_path: &str,
@@ -405,8 +609,12 @@ impl DownloadManager {
         proxy: &str,
         max_concurrent: u32,
     ) -> Result<String, String> {
-        validate_media_url(url)?;
-        if format_requires_ffmpeg(format_id) && self.ffmpeg_path.is_none() {
+        let url = normalize_media_url(url);
+        validate_media_url(&url)?;
+        if let Some(browser) = browser.as_deref() {
+            validate_browser(browser)?;
+        }
+        if format_requires_ffmpeg(format_id) && self.runtime.ffmpeg_path.is_none() {
             return Err(
                 "FFmpeg was not found. Install FFmpeg before using merged formats.".to_string(),
             );
@@ -417,10 +625,11 @@ impl DownloadManager {
         let task_id = uuid::Uuid::new_v4().to_string();
         let task = DownloadTask {
             id: task_id.clone(),
-            url: url.to_string(),
+            created_at: unix_timestamp_millis(),
+            url: url.clone(),
             title: title
                 .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| url.to_string()),
+                .unwrap_or_else(|| url.clone()),
             format_id: format_id.to_string(),
             is_playlist,
             status: TaskStatus::Pending,
@@ -430,12 +639,13 @@ impl DownloadManager {
             error: None,
             thumbnail,
             filepath: None,
+            browser: browser.clone(),
         };
 
         let (cancel_sender, cancel_receiver) = watch::channel(false);
         {
             let mut tasks = self.tasks.lock().await;
-            tasks.insert(task_id.clone(), task);
+            tasks.insert(task_id.clone(), task.clone());
             if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
                 tasks.remove(&task_id);
                 return Err(error);
@@ -445,15 +655,17 @@ impl DownloadManager {
             .lock()
             .await
             .insert(task_id.clone(), cancel_sender);
+        let _ = app.emit("download-task-added", task);
 
         let job = DownloadJob {
             task_id: task_id.clone(),
-            url: url.to_string(),
+            url,
             format_id: format_id.to_string(),
             is_playlist,
             download_path: download_path.to_string(),
             filename_template: filename_template.to_string(),
             proxy: proxy.to_string(),
+            browser,
         };
 
         tauri::async_runtime::spawn(run_download(
@@ -462,8 +674,8 @@ impl DownloadManager {
             self.active_processes.clone(),
             self.cancel_senders.clone(),
             self.limiter.clone(),
-            self.ytdlp_path.clone(),
-            self.ffmpeg_path.clone(),
+            self.ytdlp_gate.clone(),
+            self.runtime.clone(),
             self.history_path.clone(),
             job,
             cancel_receiver,
@@ -517,22 +729,23 @@ impl DownloadManager {
             task.clone()
         };
 
-        let filepath = match task.filepath.as_deref() {
-            Some(filepath) => PathBuf::from(filepath),
-            None => self.resolve_existing_filepath(&task).await?,
+        let filepath = match task.filepath.as_deref().map(PathBuf::from) {
+            Some(filepath) if filepath.is_file() => filepath,
+            _ => self.resolve_existing_filepath(&task).await?,
         };
-        let filepath = std::fs::canonicalize(&filepath)
+        let canonical_filepath = std::fs::canonicalize(&filepath)
             .map_err(|error| format!("Downloaded file is no longer available: {}", error))?;
 
-        if task.filepath.is_none() {
+        let filepath_string = filepath.to_string_lossy().to_string();
+        if task.filepath.as_deref() != Some(filepath_string.as_str()) {
             let mut tasks = self.tasks.lock().await;
             if let Some(task) = tasks.get_mut(task_id) {
-                task.filepath = Some(filepath.to_string_lossy().to_string());
+                task.filepath = Some(filepath_string);
             }
             persist_tasks_to_path(&self.history_path, &tasks)?;
         }
 
-        Ok(filepath)
+        Ok(canonical_filepath)
     }
 
     async fn resolve_existing_filepath(&self, task: &DownloadTask) -> Result<PathBuf, String> {
@@ -547,7 +760,7 @@ impl DownloadManager {
             .to_string();
         let mut args = vec![
             "-f".to_string(),
-            resolve_format_selector(&task.format_id, self.ffmpeg_path.is_some()),
+            resolve_format_selector(&task.format_id, self.runtime.ffmpeg_path.is_some()),
             "-o".to_string(),
             output_template,
             "--skip-download".to_string(),
@@ -560,14 +773,23 @@ impl DownloadManager {
                 "--no-playlist".to_string()
             },
         ];
+        append_output_encoding_args(&mut args);
         if !config.proxy.is_empty() {
             args.push("--proxy".to_string());
             args.push(config.proxy);
         }
+        append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
+        if let Some(cookie_path) = crate::douyin_cookies::existing_cookie_file(&task.url) {
+            args.push("--cookies".to_string());
+            args.push(cookie_path.to_string_lossy().to_string());
+        } else if let Some(browser) = task.browser.as_deref() {
+            args.push("--cookies-from-browser".to_string());
+            args.push(browser.to_string());
+        }
         args.push("--".to_string());
         args.push(task.url.clone());
 
-        let output = hidden_command(&self.ytdlp_path)
+        let output = hidden_command(&self.runtime.ytdlp_path)
             .args(&args)
             .output()
             .await
@@ -617,8 +839,8 @@ async fn run_download(
     active_processes: Arc<Mutex<HashMap<String, u32>>>,
     cancel_senders: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     limiter: Arc<DownloadLimiter>,
-    ytdlp_path: PathBuf,
-    ffmpeg_path: Option<PathBuf>,
+    ytdlp_gate: Arc<RwLock<()>>,
+    runtime: DownloadRuntime,
     history_path: PathBuf,
     job: DownloadJob,
     mut cancelled: watch::Receiver<bool>,
@@ -629,6 +851,8 @@ async fn run_download(
         cleanup_task_runtime(&active_processes, &cancel_senders, &job.task_id).await;
         return;
     }
+
+    let _gate = ytdlp_gate.read().await;
 
     if *cancelled.borrow() || !set_downloading(&tasks, &job.task_id).await {
         limiter.release().await;
@@ -650,8 +874,7 @@ async fn run_download(
         &app,
         &tasks,
         &active_processes,
-        &ytdlp_path,
-        ffmpeg_path.as_ref(),
+        &runtime,
         &job,
         &mut cancelled,
     )
@@ -713,8 +936,7 @@ async fn execute_download(
     app: &AppHandle,
     tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
     active_processes: &Arc<Mutex<HashMap<String, u32>>>,
-    ytdlp_path: &PathBuf,
-    ffmpeg_path: Option<&PathBuf>,
+    runtime: &DownloadRuntime,
     job: &DownloadJob,
     cancelled: &mut watch::Receiver<bool>,
 ) -> DownloadOutcome {
@@ -723,7 +945,30 @@ async fn execute_download(
         .to_string_lossy()
         .to_string();
 
-    let resolved_format = resolve_format_selector(&job.format_id, ffmpeg_path.is_some());
+    let douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(&job.url) {
+        match crate::douyin_cookies::ensure_cookie_file(
+            &job.url,
+            &job.proxy,
+            runtime.deno_path.as_deref(),
+            &runtime.douyin_cookie_gate,
+            false,
+        )
+        .await
+        {
+            Ok(path) => Some(path),
+            Err(error) => {
+                return DownloadOutcome {
+                    success: false,
+                    cancelled: *cancelled.borrow(),
+                    error: Some(error),
+                };
+            }
+        }
+    } else {
+        None
+    };
+
+    let resolved_format = resolve_format_selector(&job.format_id, runtime.ffmpeg_path.is_some());
     let mut args = vec![
         "-f".to_string(),
         resolved_format,
@@ -738,25 +983,43 @@ async fn execute_download(
         "--no-simulate".to_string(),
         "--progress".to_string(),
         "--newline".to_string(),
+        "--embed-metadata".to_string(),
+        "--embed-thumbnail".to_string(),
+        "--no-write-info-json".to_string(),
+        "--no-write-subs".to_string(),
+        "--no-write-thumbnail".to_string(),
         if job.is_playlist {
             "--yes-playlist".to_string()
         } else {
             "--no-playlist".to_string()
         },
     ];
+    append_output_encoding_args(&mut args);
 
-    if let Some(path) = ffmpeg_path.filter(|path| path.components().count() > 1) {
+    if let Some(path) = runtime
+        .ffmpeg_path
+        .as_ref()
+        .filter(|path| path.components().count() > 1)
+    {
         args.push("--ffmpeg-location".to_string());
         args.push(path.to_string_lossy().to_string());
     }
+    append_js_runtime_args(&mut args, runtime.deno_path.as_deref());
     if !job.proxy.is_empty() {
         args.push("--proxy".to_string());
         args.push(job.proxy.clone());
     }
+    if let Some(cookie_path) = douyin_cookie_path.as_deref() {
+        args.push("--cookies".to_string());
+        args.push(cookie_path.to_string_lossy().to_string());
+    } else if let Some(browser) = job.browser.as_deref() {
+        args.push("--cookies-from-browser".to_string());
+        args.push(browser.to_string());
+    }
     args.push("--".to_string());
     args.push(job.url.clone());
 
-    let mut child = match hidden_command(ytdlp_path)
+    let mut child = match hidden_command(&runtime.ytdlp_path)
         .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -890,16 +1153,17 @@ async fn process_output_line(
         return true;
     }
 
-    if let Some(progress) = parse_progress_line(line, task_id) {
+    if let Some(mut progress) = parse_progress_line(line, task_id) {
         {
             let mut tasks = tasks.lock().await;
             if let Some(task) = tasks.get_mut(task_id) {
                 if task.status == TaskStatus::Cancelled {
                     return true;
                 }
-                task.progress = progress.percent;
+                task.progress = monotonic_progress(task.progress, progress.percent);
                 task.speed = progress.speed.clone();
                 task.eta = progress.eta.clone();
+                progress.percent = task.progress;
             }
         }
         let _ = app.emit("download-progress", progress);
@@ -983,6 +1247,49 @@ async fn cleanup_task_runtime(
     cancel_senders.lock().await.remove(task_id);
 }
 
+async fn take_active_process_ids(active_processes: &Arc<Mutex<HashMap<String, u32>>>) -> Vec<u32> {
+    active_processes
+        .lock()
+        .await
+        .drain()
+        .map(|(_, pid)| pid)
+        .collect()
+}
+
+async fn begin_parse_request(
+    active_parse: &Arc<Mutex<Option<ActiveParse>>>,
+    request_id: &str,
+) -> Option<u32> {
+    active_parse
+        .lock()
+        .await
+        .replace(ActiveParse {
+            request_id: request_id.to_string(),
+            pid: None,
+        })
+        .and_then(|active| active.pid)
+}
+
+async fn clear_parse_process(active_parse: &Arc<Mutex<Option<ActiveParse>>>, request_id: &str) {
+    let mut active_parse = active_parse.lock().await;
+    if let Some(active) = active_parse
+        .as_mut()
+        .filter(|active| active.request_id == request_id)
+    {
+        active.pid = None;
+    }
+}
+
+async fn finish_parse_request(active_parse: &Arc<Mutex<Option<ActiveParse>>>, request_id: &str) {
+    let mut active_parse = active_parse.lock().await;
+    if active_parse
+        .as_ref()
+        .is_some_and(|active| active.request_id == request_id)
+    {
+        active_parse.take();
+    }
+}
+
 fn emit_progress(
     app: &AppHandle,
     task_id: &str,
@@ -1032,12 +1339,109 @@ fn format_requires_ffmpeg(format_id: &str) -> bool {
     format_id.contains('+')
 }
 
+fn normalize_media_url(value: &str) -> String {
+    let Ok(parsed) = url::Url::parse(value) else {
+        return value.to_string();
+    };
+    let Some(host) = parsed.host_str() else {
+        return value.to_string();
+    };
+    if host != "douyin.com" && !host.ends_with(".douyin.com") {
+        return value.to_string();
+    }
+
+    let modal_id = parsed
+        .query_pairs()
+        .find(|(key, _)| key == "modal_id")
+        .map(|(_, id)| id.into_owned());
+    match modal_id {
+        Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
+            format!("https://www.douyin.com/video/{id}")
+        }
+        _ => value.to_string(),
+    }
+}
+
 fn validate_media_url(value: &str) -> Result<(), String> {
     let url = url::Url::parse(value).map_err(|_| "Invalid media URL".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err("Only HTTP and HTTPS media URLs are supported".to_string());
     }
     Ok(())
+}
+
+fn validate_browser(browser: &str) -> Result<(), String> {
+    if matches!(browser, "chrome" | "edge") {
+        Ok(())
+    } else {
+        Err("Unsupported browser selection".to_string())
+    }
+}
+
+fn is_authentication_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "sign in",
+        "login required",
+        "log in",
+        "authentication",
+        "cookies-from-browser",
+        "fresh cookies",
+        "members-only",
+        "age-restricted",
+        "confirm you're not a bot",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+fn is_fresh_cookie_error(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("fresh cookies")
+}
+
+fn is_browser_cookie_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("cookie database")
+        && (message.contains("could not copy") || message.contains("could not access"))
+}
+
+fn is_browser_cookie_encryption_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("failed to decrypt with dpapi") || message.contains("app-bound encryption")
+}
+
+fn is_drm_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("drm")
+        || message.contains("widevine")
+        || message.contains("playready")
+        || message.contains("fairplay")
+}
+
+fn classify_media_access_error(message: &str) -> Option<String> {
+    if is_drm_error(message) {
+        Some(format!(
+            "{}This media is protected by DRM and cannot be downloaded",
+            DRM_PROTECTED_MARKER
+        ))
+    } else if is_browser_cookie_encryption_error(message) {
+        Some(format!(
+            "{}The browser prevents direct cookie decryption",
+            BROWSER_COOKIE_ENCRYPTED_MARKER
+        ))
+    } else if is_browser_cookie_error(message) {
+        Some(format!(
+            "{}The browser cookie database is unavailable",
+            BROWSER_COOKIE_ERROR_MARKER
+        ))
+    } else if is_authentication_error(message) {
+        Some(format!(
+            "{}This media requires a browser login",
+            AUTH_REQUIRED_MARKER
+        ))
+    } else {
+        None
+    }
 }
 
 fn resolve_format_selector(format_id: &str, ffmpeg_available: bool) -> String {
@@ -1076,8 +1480,8 @@ fn parse_progress_line(line: &str, task_id: &str) -> Option<DownloadProgress> {
         return None;
     }
 
-    let speed = parts[1].trim().to_string();
-    let eta = parts[2].trim().to_string();
+    let speed = normalize_progress_text(parts[1]);
+    let eta = normalize_progress_text(parts[2]);
     let downloaded_bytes = parts
         .get(3)
         .and_then(|value| value.trim().parse::<u64>().ok())
@@ -1099,10 +1503,29 @@ fn parse_progress_line(line: &str, task_id: &str) -> Option<DownloadProgress> {
     })
 }
 
+fn monotonic_progress(current: f64, incoming: f64) -> f64 {
+    current.max(incoming)
+}
+
+fn normalize_progress_text(value: &str) -> String {
+    let value = value.trim();
+    let normalized = value.to_ascii_lowercase();
+    if normalized.is_empty()
+        || normalized == "na"
+        || normalized == "n/a"
+        || normalized.starts_with("unknown")
+    {
+        String::new()
+    } else {
+        value.to_string()
+    }
+}
+
 fn parse_video_info(
     json: &serde_json::Value,
     fallback_url: &str,
     ffmpeg_available: bool,
+    browser_used: Option<String>,
 ) -> VideoInfo {
     let entries = json.get("entries").and_then(|value| value.as_array());
     let is_playlist =
@@ -1120,13 +1543,20 @@ fn parse_video_info(
     } else {
         None
     };
+    let playlist_url = is_playlist.then(|| {
+        string_field(json, "webpage_url")
+            .or_else(|| string_field(json, "original_url"))
+            .unwrap_or_else(|| fallback_url.to_string())
+    });
+    let playlist_title = is_playlist
+        .then(|| string_field(json, "title").unwrap_or_else(|| "Unknown playlist".to_string()));
 
     VideoInfo {
-        id: string_field(json, "id")
-            .or_else(|| string_field(media, "id"))
+        id: string_field(media, "id")
+            .or_else(|| string_field(json, "id"))
             .unwrap_or_default(),
-        title: string_field(json, "title")
-            .or_else(|| string_field(media, "title"))
+        title: string_field(media, "title")
+            .or_else(|| string_field(json, "title"))
             .unwrap_or_else(|| "Unknown".to_string()),
         duration: if is_playlist {
             None
@@ -1134,17 +1564,24 @@ fn parse_video_info(
             media.get("duration").and_then(|value| value.as_f64())
         },
         thumbnail: normalize_thumbnail_url(
-            string_field(json, "thumbnail").or_else(|| string_field(media, "thumbnail")),
+            string_field(media, "thumbnail").or_else(|| string_field(json, "thumbnail")),
         ),
-        uploader: string_field(json, "uploader").or_else(|| string_field(media, "uploader")),
-        webpage_url: string_field(json, "webpage_url")
-            .or_else(|| string_field(json, "original_url"))
-            .or_else(|| string_field(media, "webpage_url"))
-            .unwrap_or_else(|| fallback_url.to_string()),
+        uploader: string_field(media, "uploader").or_else(|| string_field(json, "uploader")),
+        webpage_url: if is_playlist {
+            string_field(media, "webpage_url").unwrap_or_else(|| fallback_url.to_string())
+        } else {
+            string_field(json, "webpage_url")
+                .or_else(|| string_field(json, "original_url"))
+                .or_else(|| string_field(media, "webpage_url"))
+                .unwrap_or_else(|| fallback_url.to_string())
+        },
+        playlist_url,
+        playlist_title,
         formats: parse_formats(media),
         is_playlist,
         playlist_count,
         ffmpeg_available,
+        browser_used,
     }
 }
 
@@ -1218,6 +1655,7 @@ mod tests {
     fn download_task(status: TaskStatus) -> DownloadTask {
         DownloadTask {
             id: "task".to_string(),
+            created_at: 1,
             url: "https://example.com/video".to_string(),
             title: "Video".to_string(),
             format_id: "best".to_string(),
@@ -1229,6 +1667,7 @@ mod tests {
             error: None,
             thumbnail: None,
             filepath: None,
+            browser: None,
         }
     }
 
@@ -1242,6 +1681,67 @@ mod tests {
         assert_eq!(progress.downloaded_bytes, 12_345_678);
         assert_eq!(progress.total_bytes, 27_345_678);
         assert_eq!(progress.filepath, None);
+    }
+
+    #[test]
+    fn download_progress_never_moves_backwards() {
+        assert_eq!(monotonic_progress(64.0, 12.0), 64.0);
+        assert_eq!(monotonic_progress(64.0, 80.0), 80.0);
+    }
+
+    #[test]
+    fn sorts_tasks_by_creation_time_descending() {
+        let mut older = download_task(TaskStatus::Completed);
+        older.id = "older".to_string();
+        older.created_at = 100;
+        let mut newer = download_task(TaskStatus::Completed);
+        newer.id = "newer".to_string();
+        newer.created_at = 200;
+        let mut tasks = vec![older, newer];
+
+        sort_tasks_newest_first(&mut tasks);
+
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.id.as_str())
+                .collect::<Vec<_>>(),
+            ["newer", "older"]
+        );
+    }
+
+    #[test]
+    fn hides_unknown_progress_details() {
+        let progress =
+            parse_progress_line("0.0%| Unknown B/s|Unknown|1024|419919494", "task").unwrap();
+
+        assert_eq!(progress.percent, 0.0);
+        assert!(progress.speed.is_empty());
+        assert!(progress.eta.is_empty());
+    }
+
+    #[test]
+    fn adds_explicit_deno_runtime_when_available() {
+        let mut args = Vec::new();
+        append_js_runtime_args(&mut args, Some(Path::new("/opt/deno")));
+        assert_eq!(args, ["--js-runtimes", "deno:/opt/deno"]);
+
+        let mut path_args = Vec::new();
+        append_js_runtime_args(&mut path_args, Some(Path::new("deno")));
+        assert_eq!(path_args, ["--js-runtimes", "deno"]);
+
+        let mut missing_args = Vec::new();
+        append_js_runtime_args(&mut missing_args, None);
+        assert!(missing_args.is_empty());
+    }
+
+    #[test]
+    fn forces_utf8_for_ytdlp_output() {
+        let mut args = Vec::new();
+
+        append_output_encoding_args(&mut args);
+
+        assert_eq!(args, ["--encoding", "utf-8"]);
     }
 
     #[test]
@@ -1261,6 +1761,7 @@ mod tests {
             "entries": [{
                 "id": "video-id",
                 "title": "First video",
+                "webpage_url": "https://example.com/watch/video-id",
                 "thumbnail": "https://example.com/thumb.jpg",
                 "formats": [{
                     "format_id": "18",
@@ -1274,11 +1775,17 @@ mod tests {
             }]
         });
 
-        let info = parse_video_info(&json, "fallback", true);
+        let info = parse_video_info(&json, "fallback", true, None);
 
         assert!(info.is_playlist);
         assert_eq!(info.playlist_count, Some(25));
-        assert_eq!(info.title, "Playlist");
+        assert_eq!(info.title, "First video");
+        assert_eq!(info.webpage_url, "https://example.com/watch/video-id");
+        assert_eq!(
+            info.playlist_url.as_deref(),
+            Some("https://example.com/playlist")
+        );
+        assert_eq!(info.playlist_title.as_deref(), Some("Playlist"));
         assert_eq!(info.formats.len(), 1);
         assert_eq!(info.formats[0].fps, Some(29.97));
         assert_eq!(info.formats[0].filesize, Some(1024));
@@ -1308,6 +1815,16 @@ mod tests {
         assert_eq!(
             find_file_by_title(directory.to_str().unwrap(), "Missing"),
             None
+        );
+
+        let emoji_expected = directory.join("CHEAF - What is my bro doing 😭.mp4");
+        std::fs::write(&emoji_expected, b"media").unwrap();
+        assert_eq!(
+            find_file_by_title(
+                directory.to_str().unwrap(),
+                "CHEAF - What is my bro doing 😭"
+            ),
+            Some(emoji_expected)
         );
 
         std::fs::remove_dir_all(directory).unwrap();
@@ -1373,6 +1890,61 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_douyin_modal_url_to_video_url() {
+        let url = "https://www.douyin.com/user/self?from_tab_name=main&modal_id=7654229713053499557&showTab=favorite_collection";
+
+        assert_eq!(
+            normalize_media_url(url),
+            "https://www.douyin.com/video/7654229713053499557"
+        );
+    }
+
+    #[test]
+    fn leaves_non_douyin_modal_url_unchanged() {
+        let url = "https://example.com/watch?modal_id=7654229713053499557";
+
+        assert_eq!(normalize_media_url(url), url);
+    }
+
+    #[test]
+    fn leaves_invalid_douyin_modal_id_unchanged() {
+        let url = "https://www.douyin.com/user/self?modal_id=not-a-video-id";
+
+        assert_eq!(normalize_media_url(url), url);
+    }
+
+    #[test]
+    fn classifies_authentication_and_drm_errors() {
+        assert!(is_authentication_error("Please sign in to continue"));
+        assert!(is_authentication_error("LOGIN REQUIRED"));
+        assert!(is_authentication_error(
+            "ERROR: [Douyin] 7662458032990807443: Fresh cookies (not necessarily logged in) are needed"
+        ));
+        assert!(!is_authentication_error("Video unavailable"));
+        assert!(is_drm_error("This video uses Widevine DRM"));
+        assert!(!is_drm_error("Video unavailable"));
+        assert!(classify_media_access_error("Sign in to confirm your age")
+            .unwrap()
+            .starts_with(AUTH_REQUIRED_MARKER));
+        assert!(classify_media_access_error(
+            "ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271 for more info"
+        )
+        .unwrap()
+        .starts_with(BROWSER_COOKIE_ERROR_MARKER));
+        assert!(classify_media_access_error(
+            "ERROR: Failed to decrypt with DPAPI. See https://github.com/yt-dlp/yt-dlp/issues/10927"
+        )
+        .unwrap()
+        .starts_with(BROWSER_COOKIE_ENCRYPTED_MARKER));
+        assert!(is_fresh_cookie_error(
+            "ERROR: [Douyin] Fresh cookies (not necessarily logged in) are needed"
+        ));
+        assert!(validate_browser("chrome").is_ok());
+        assert!(validate_browser("edge").is_ok());
+        assert!(validate_browser("firefox").is_err());
+    }
+
+    #[test]
     fn upgrades_bilibili_thumbnail_to_https() {
         let thumbnail = normalize_thumbnail_url(Some(
             "http://i1.hdslb.com/bfs/archive/cover.jpg".to_string(),
@@ -1430,5 +2002,44 @@ mod tests {
 
         drop(manager);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn drains_active_processes_for_shutdown() {
+        let active_processes = Arc::new(Mutex::new(HashMap::from([
+            ("first".to_string(), 101),
+            ("second".to_string(), 202),
+        ])));
+
+        let mut pids = take_active_process_ids(&active_processes).await;
+        pids.sort_unstable();
+
+        assert_eq!(pids, [101, 202]);
+        assert!(active_processes.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn newer_parse_request_owns_the_active_process_slot() {
+        let active_parse = Arc::new(Mutex::new(None));
+
+        assert_eq!(begin_parse_request(&active_parse, "first").await, None);
+        active_parse.lock().await.as_mut().unwrap().pid = Some(101);
+        assert_eq!(
+            begin_parse_request(&active_parse, "second").await,
+            Some(101)
+        );
+        active_parse.lock().await.as_mut().unwrap().pid = Some(202);
+
+        clear_parse_process(&active_parse, "first").await;
+        assert_eq!(active_parse.lock().await.as_ref().unwrap().pid, Some(202));
+
+        finish_parse_request(&active_parse, "first").await;
+        assert_eq!(
+            active_parse.lock().await.as_ref().unwrap().request_id,
+            "second"
+        );
+
+        finish_parse_request(&active_parse, "second").await;
+        assert!(active_parse.lock().await.is_none());
     }
 }

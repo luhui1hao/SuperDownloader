@@ -1,17 +1,37 @@
+mod atomic_file;
 mod commands;
 mod config;
+mod douyin_cookies;
 mod downloader;
+mod sidecar;
+mod task_store;
 
 use downloader::DownloadManager;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(DownloadManager::new())
+        .setup(|app| {
+            if crate::config::AppConfig::load().auto_update_ytdlp {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let manager = handle.state::<DownloadManager>();
+                    let _ = manager.update_ytdlp().await;
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::parse_url,
+            commands::cancel_parse,
+            commands::update_ytdlp,
             commands::start_download,
             commands::start_batch_download,
             commands::retry_download,
@@ -23,6 +43,22 @@ pub fn run() {
             commands::get_config,
             commands::set_config,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+
+    let shutdown_started = Arc::new(AtomicBool::new(false));
+    app.run(move |app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if shutdown_started.swap(true, Ordering::SeqCst) {
+                return;
+            }
+
+            api.prevent_exit();
+            let app_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                app_handle.state::<DownloadManager>().shutdown().await;
+                app_handle.exit(code.unwrap_or(0));
+            });
+        }
+    });
 }

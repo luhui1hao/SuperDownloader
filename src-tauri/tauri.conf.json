@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SuperDownloader",
-  "version": "0.1.1",
+  "version": "0.2.2",
   "identifier": "com.luhui.super-downloader",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run prepare:sidecars && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run prepare:sidecars && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -35,8 +35,22 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "sidecars/yt-dlp"
+      "sidecars/yt-dlp",
+      "sidecars/ffmpeg",
+      "sidecars/ffprobe",
+      "sidecars/deno"
     ],
+    "resources": {
+      "sidecars/avcodec-63.dll": "avcodec-63.dll",
+      "sidecars/avdevice-63.dll": "avdevice-63.dll",
+      "sidecars/avfilter-12.dll": "avfilter-12.dll",
+      "sidecars/avformat-63.dll": "avformat-63.dll",
+      "sidecars/avutil-61.dll": "avutil-61.dll",
+      "sidecars/swresample-7.dll": "swresample-7.dll",
+      "sidecars/swscale-10.dll": "swscale-10.dll",
+      "sidecars/ffmpeg-LICENSE.txt": "ffmpeg-LICENSE.txt",
+      "sidecars/deno-LICENSE.txt": "deno-LICENSE.txt"
+    },
     "windows": {
       "nsis": {
         "installMode": "both",

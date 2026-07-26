@@ -21,10 +21,13 @@ export interface VideoInfo {
   thumbnail: string | null;
   uploader: string | null;
   webpage_url: string;
+  playlist_url: string | null;
+  playlist_title: string | null;
   formats: VideoFormat[];
   is_playlist: boolean;
   playlist_count: number | null;
   ffmpeg_available: boolean;
+  browser_used: string | null;
 }
 
 export type TaskStatus =
@@ -37,6 +40,7 @@ export type TaskStatus =
 
 export interface DownloadTask {
   id: string;
+  created_at: number;
   url: string;
   title: string;
   format_id: string;
@@ -48,6 +52,7 @@ export interface DownloadTask {
   error: string | null;
   thumbnail: string | null;
   filepath: string | null;
+  browser: string | null;
 }
 
 export interface DownloadProgress {
@@ -67,6 +72,8 @@ export interface AppConfig {
   default_format: string;
   filename_template: string;
   proxy: string;
+  preferred_browser: string;
+  auto_update_ytdlp: boolean;
 }
 
 interface DownloadState {
@@ -74,6 +81,7 @@ interface DownloadState {
   videoInfo: VideoInfo | null;
   isParsing: boolean;
   parseError: string | null;
+  authRequiredUrl: string | null;
 
   // Download tasks
   tasks: DownloadTask[];
@@ -85,7 +93,8 @@ interface DownloadState {
   selectedFormat: string;
 
   // Actions
-  parseUrl: (url: string) => Promise<void>;
+  parseUrl: (url: string, browser?: "chrome" | "edge") => Promise<void>;
+  cancelParse: () => Promise<void>;
   startDownload: (url: string, formatId: string) => Promise<void>;
   startBatchDownload: (url: string, formatId: string) => Promise<void>;
   retryDownload: (taskId: string) => Promise<void>;
@@ -96,23 +105,70 @@ interface DownloadState {
   refreshTasks: () => Promise<void>;
   loadConfig: () => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
+  updateYtdlp: () => Promise<string>;
   setSelectedFormat: (format: string) => void;
   clearVideoInfo: () => void;
   initProgressListener: () => Promise<() => void>;
+}
+
+let parseRequestId = 0;
+let taskRefreshRequestId = 0;
+
+function sortTasksNewestFirst(tasks: DownloadTask[]): DownloadTask[] {
+  return [...tasks].sort((left, right) => right.created_at - left.created_at);
+}
+
+function mergeRefreshedTasks(
+  currentTasks: DownloadTask[],
+  refreshedTasks: DownloadTask[]
+): DownloadTask[] {
+  const currentById = new Map(currentTasks.map((task) => [task.id, task]));
+  return sortTasksNewestFirst(
+    refreshedTasks.map((task) => {
+      const current = currentById.get(task.id);
+      if (!current) return task;
+      const refreshedIsActive =
+        task.status === "Downloading" || task.status === "Pending";
+      if (current.status === "Downloading" && refreshedIsActive) {
+        const currentIsNewer = current.progress > task.progress;
+        return {
+          ...task,
+          status: "Downloading",
+          progress: Math.max(current.progress, task.progress),
+          speed: currentIsNewer ? current.speed : task.speed,
+          eta: currentIsNewer ? current.eta : task.eta,
+        };
+      }
+      if (task.status !== "Downloading") return task;
+      return { ...task, progress: Math.max(current.progress, task.progress) };
+    })
+  );
 }
 
 export const useDownloadStore = create<DownloadState>((set, get) => ({
   videoInfo: null,
   isParsing: false,
   parseError: null,
+  authRequiredUrl: null,
   tasks: [],
   config: null,
   selectedFormat: "best",
 
-  parseUrl: async (url: string) => {
-    set({ isParsing: true, parseError: null, videoInfo: null });
+  parseUrl: async (url: string, browser) => {
+    const requestId = String(++parseRequestId);
+    set({
+      isParsing: true,
+      parseError: null,
+      authRequiredUrl: null,
+      videoInfo: null,
+    });
     try {
-      const info = await invoke<VideoInfo>("parse_url", { url });
+      const info = await invoke<VideoInfo>("parse_url", {
+        url,
+        requestId,
+        browser: browser || null,
+      });
+      if (requestId !== String(parseRequestId)) return;
       const preferredFormat = get().config?.default_format || "best";
       const selectedFormat =
         preferredFormat.includes("+") && !info.ffmpeg_available
@@ -122,11 +178,64 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         videoInfo: info,
         isParsing: false,
         selectedFormat,
+        config:
+          browser && get().config
+            ? { ...get().config!, preferred_browser: browser }
+            : get().config,
       });
     } catch (e) {
+      if (requestId !== String(parseRequestId)) return;
+      const message = e instanceof Error ? e.message : String(e);
+      const browserLabel =
+        browser === "chrome" ? "Chrome" : browser === "edge" ? "Edge" : null;
+      if (message.startsWith("DOUYIN_SESSION_ERROR:")) {
+        set({
+          isParsing: false,
+          authRequiredUrl: null,
+          parseError: "无需登录，但暂时未能建立抖音匿名会话，请重试",
+        });
+        return;
+      }
+      if (message.startsWith("BROWSER_COOKIE_ENCRYPTED:")) {
+        set({
+          isParsing: false,
+          authRequiredUrl: url,
+          parseError: browserLabel
+            ? `${browserLabel} 的新版安全机制阻止应用直接读取 Cookie，这不是关闭浏览器能解决的问题，请尝试其他浏览器`
+            : "浏览器的新版安全机制阻止应用直接读取 Cookie，请尝试其他浏览器",
+        });
+        return;
+      }
+      if (message.startsWith("BROWSER_COOKIE_ERROR:")) {
+        set({
+          isParsing: false,
+          authRequiredUrl: url,
+          parseError: browserLabel
+            ? `无法读取 ${browserLabel} Cookie。请完全退出 ${browserLabel}（包括后台进程）后重试，或改用其他浏览器`
+            : "无法读取浏览器 Cookie，请完全退出对应浏览器后重试",
+        });
+        return;
+      }
+      if (message.startsWith("AUTH_REQUIRED:")) {
+        set({
+          isParsing: false,
+          authRequiredUrl: url,
+          parseError: browserLabel
+            ? `未能使用 ${browserLabel} 登录状态，请确认浏览器已登录或尝试其他浏览器`
+            : "此内容需要登录后才能解析",
+        });
+        return;
+      }
+      if (message.startsWith("DRM_PROTECTED:")) {
+        set({
+          isParsing: false,
+          parseError: "此媒体受 DRM 保护，无法下载",
+        });
+        return;
+      }
       set({
         isParsing: false,
-        parseError: e instanceof Error ? e.message : String(e),
+        parseError: message,
       });
     }
   },
@@ -139,6 +248,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         formatId,
         title: videoInfo?.title || null,
         thumbnail: videoInfo?.thumbnail || null,
+        browser: videoInfo?.browser_used || null,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -148,14 +258,23 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     }
   },
 
+  cancelParse: async () => {
+    const requestId = String(parseRequestId);
+    parseRequestId += 1;
+    await invoke("cancel_parse", { requestId });
+  },
+
   startBatchDownload: async (url: string, formatId: string) => {
     try {
       const { videoInfo } = get();
       await invoke<string>("start_batch_download", {
         url,
         formatId,
-        title: videoInfo?.title ? `${videoInfo.title} (播放列表)` : null,
+        title: videoInfo
+          ? `${videoInfo.playlist_title || videoInfo.title} (播放列表)`
+          : null,
         thumbnail: videoInfo?.thumbnail || null,
+        browser: videoInfo?.browser_used || null,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -201,9 +320,14 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   },
 
   refreshTasks: async () => {
+    const requestId = ++taskRefreshRequestId;
     try {
       const tasks = await invoke<DownloadTask[]>("get_tasks");
-      set({ tasks });
+      if (requestId === taskRefreshRequestId) {
+        set((state) => ({
+          tasks: mergeRefreshedTasks(state.tasks, tasks),
+        }));
+      }
     } catch (e) {
       console.error("Failed to refresh tasks:", e);
     }
@@ -228,43 +352,83 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     }
   },
 
+  updateYtdlp: async () => invoke<string>("update_ytdlp"),
+
   setSelectedFormat: (format: string) => set({ selectedFormat: format }),
 
-  clearVideoInfo: () => set({ videoInfo: null, parseError: null }),
+  clearVideoInfo: () => {
+    void get().cancelParse().catch((error) => {
+      console.error("Failed to cancel URL parsing:", error);
+    });
+    set({
+      videoInfo: null,
+      isParsing: false,
+      parseError: null,
+      authRequiredUrl: null,
+    });
+  },
 
   initProgressListener: async () => {
-    const unlisten = await listen<DownloadProgress>(
-      "download-progress",
+    const unlistenTaskAdded = await listen<DownloadTask>(
+      "download-task-added",
       (event) => {
-        const progress = event.payload;
-        if (!get().tasks.some((task) => task.id === progress.task_id)) {
-          void get().refreshTasks();
-          return;
-        }
-        set((state) => ({
-          tasks: state.tasks.map((task) => {
-            if (task.id === progress.task_id) {
-              return {
-                ...task,
-                progress: progress.percent,
-                speed: progress.speed,
-                eta: progress.eta,
-                status: progress.status,
-                filepath: progress.filepath ?? task.filepath,
-              };
-            }
-            return task;
-          }),
-        }));
-        if (
-          progress.status === "Completed" ||
-          progress.status === "Failed" ||
-          progress.status === "Cancelled"
-        ) {
-          void get().refreshTasks();
-        }
+        const addedTask = event.payload;
+        set((state) => {
+          if (!state.tasks.some((task) => task.id === addedTask.id)) {
+            return { tasks: [addedTask, ...state.tasks] };
+          }
+
+          return {
+            tasks: state.tasks.map((task) =>
+              task.id === addedTask.id ? addedTask : task
+            ),
+          };
+        });
       }
     );
-    return unlisten;
+
+    let unlistenProgress: (() => void) | undefined;
+    try {
+      unlistenProgress = await listen<DownloadProgress>(
+        "download-progress",
+        (event) => {
+          const progress = event.payload;
+          if (!get().tasks.some((task) => task.id === progress.task_id)) {
+            void get().refreshTasks();
+            return;
+          }
+          set((state) => ({
+            tasks: state.tasks.map((task) => {
+              if (task.id === progress.task_id) {
+                return {
+                  ...task,
+                  progress: Math.max(task.progress, progress.percent),
+                  speed: progress.speed,
+                  eta: progress.eta,
+                  status: progress.status,
+                  filepath: progress.filepath ?? task.filepath,
+                };
+              }
+              return task;
+            }),
+          }));
+          if (
+            progress.status === "Completed" ||
+            progress.status === "Failed" ||
+            progress.status === "Cancelled"
+          ) {
+            void get().refreshTasks();
+          }
+        }
+      );
+    } catch (error) {
+      unlistenTaskAdded();
+      throw error;
+    }
+
+    return () => {
+      unlistenTaskAdded();
+      unlistenProgress?.();
+    };
   },
 }));

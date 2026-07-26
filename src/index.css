@@ -41,6 +41,19 @@
   }
 }
 
+@keyframes download-progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+.download-progress-indeterminate {
+  animation: download-progress-indeterminate 1.1s ease-in-out infinite;
+}
+
 .dark {
   --color-background: hsl(222.2 84% 4.9%);
   --color-foreground: hsl(210 40% 98%);

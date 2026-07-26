@@ -17,20 +17,6 @@ export function TaskList() {
     );
   }
 
-  // Sort: downloading first, then pending, then completed/failed/cancelled
-  const statusOrder: Record<string, number> = {
-    Downloading: 0,
-    Pending: 1,
-    Paused: 2,
-    Completed: 3,
-    Failed: 4,
-    Cancelled: 5,
-  };
-
-  const sorted = [...tasks].sort(
-    (a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9)
-  );
-
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between px-1">
@@ -45,7 +31,7 @@ export function TaskList() {
           } 个进行中
         </span>
       </div>
-      {sorted.map((task) => (
+      {tasks.map((task) => (
         <TaskItem key={task.id} task={task} />
       ))}
     </div>

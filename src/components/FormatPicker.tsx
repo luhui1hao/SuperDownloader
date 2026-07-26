@@ -1,12 +1,20 @@
 import { useState } from "react";
-import { Download, X, ListVideo, Loader2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  ListVideo,
+  Loader2,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform } from "@/lib/platform";
 import { formatBytes } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 
 export function FormatPicker() {
-  const [isStarting, setIsStarting] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"single" | "playlist" | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const {
     videoInfo,
     selectedFormat,
@@ -19,59 +27,71 @@ export function FormatPicker() {
   if (!videoInfo) return null;
 
   const platform = detectPlatform(videoInfo.webpage_url);
-
-  // Group formats: video+audio combined, video only, audio only
   const combinedFormats = videoInfo.formats.filter(
-    (f) => f.vcodec !== "none" && f.acodec !== "none"
+    (format) => format.vcodec !== "none" && format.acodec !== "none"
   );
   const videoOnlyFormats = videoInfo.formats.filter(
-    (f) => f.vcodec !== "none" && f.acodec === "none"
+    (format) => format.vcodec !== "none" && format.acodec === "none"
   );
   const audioOnlyFormats = videoInfo.formats.filter(
-    (f) => f.vcodec === "none" && f.acodec !== "none"
+    (format) => format.vcodec === "none" && format.acodec !== "none"
   );
-
-  // Sort by height descending
-  const sortByHeight = (a: { height: number | null }, b: { height: number | null }) =>
-    (b.height || 0) - (a.height || 0);
-
-  const formatLabel = (f: { height: number | null; ext: string; filesize: number | null; format_note: string | null }) => {
-    const quality = f.height ? `${f.height}p` : f.format_note || "unknown";
-    const size = f.filesize ? ` (${formatBytes(f.filesize)})` : "";
-    return `${quality} .${f.ext}${size}`;
+  const sortByHeight = (
+    a: { height: number | null },
+    b: { height: number | null }
+  ) => (b.height || 0) - (a.height || 0);
+  const formatLabel = (format: {
+    height: number | null;
+    ext: string;
+    filesize: number | null;
+    format_note: string | null;
+  }) => {
+    const quality = format.height
+      ? `${format.height}p`
+      : format.format_note || "未知";
+    const size = format.filesize ? ` (${formatBytes(format.filesize)})` : "";
+    return `${quality} .${format.ext}${size}`;
   };
 
-  const handleDownload = async () => {
-    if (isStarting) return;
-    setIsStarting(true);
+  const runDownload = async (playlist: boolean) => {
+    if (pendingAction) return;
+    setPendingAction(playlist ? "playlist" : "single");
     try {
-      if (videoInfo.is_playlist) {
-        await startBatchDownload(videoInfo.webpage_url, selectedFormat);
+      if (playlist) {
+        await startBatchDownload(
+          videoInfo.playlist_url || videoInfo.webpage_url,
+          selectedFormat
+        );
       } else {
         await startDownload(videoInfo.webpage_url, selectedFormat);
       }
       clearVideoInfo();
     } catch {
-      // The store keeps the error visible next to the URL input.
+      // The store keeps the error visible below the URL input.
     } finally {
-      setIsStarting(false);
+      setPendingAction(null);
     }
   };
 
+  const primaryLabel =
+    selectedFormat === "best" || selectedFormat === "bestvideo+bestaudio"
+      ? "下载最高画质"
+      : "下载所选格式";
+
   return (
-    <div className="rounded-xl border bg-card p-4 shadow-sm">
-      <div className="flex items-start justify-between">
-        <div className="flex items-start gap-3">
+    <div className="rounded-lg border bg-card p-4 shadow-sm">
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 items-start gap-3">
           {videoInfo.thumbnail && (
             <img
               src={videoInfo.thumbnail}
               alt=""
               referrerPolicy="no-referrer"
-              className="h-16 w-28 rounded-lg object-cover"
+              className="h-16 w-28 shrink-0 rounded-md object-cover"
             />
           )}
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className="rounded px-1.5 py-0.5 text-xs font-medium text-white"
                 style={{ backgroundColor: platform.color }}
@@ -80,13 +100,22 @@ export function FormatPicker() {
               </span>
               {videoInfo.is_playlist && (
                 <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
-                  播放列表 ({videoInfo.playlist_count} 个视频)
+                  播放列表 ({videoInfo.playlist_count || "多"} 项)
                 </span>
               )}
             </div>
             <h3 className="mt-1 line-clamp-2 text-sm font-medium">
-              {videoInfo.title}
+              {videoInfo.is_playlist
+                ? videoInfo.playlist_title || videoInfo.title
+                : videoInfo.title}
             </h3>
+            {videoInfo.is_playlist &&
+              videoInfo.playlist_title &&
+              videoInfo.playlist_title !== videoInfo.title && (
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  当前视频: {videoInfo.title}
+                </p>
+              )}
             {videoInfo.uploader && (
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {videoInfo.uploader}
@@ -98,169 +127,160 @@ export function FormatPicker() {
             )}
           </div>
         </div>
-        <button
-          onClick={clearVideoInfo}
-          className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <X size={16} />
-        </button>
       </div>
 
-      <div className="mt-4 space-y-3">
-        {/* Combined formats (video + audio) */}
-        {combinedFormats.length > 0 && (
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-muted-foreground">
-              视频 + 音频
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {combinedFormats.sort(sortByHeight).map((f) => (
-                <button
-                  key={f.format_id}
-                  onClick={() => setSelectedFormat(f.format_id)}
-                  className={cn(
-                    "rounded-lg border px-3 py-1.5 text-xs transition-all",
-                    selectedFormat === f.format_id
-                      ? "border-primary bg-primary/10 text-primary font-medium"
-                      : "hover:border-primary/50 hover:bg-accent"
-                  )}
-                >
-                  {formatLabel(f)}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        <button
+          type="button"
+          onClick={() => void runDownload(false)}
+          disabled={pendingAction !== null}
+          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {pendingAction === "single" ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            <Download size={16} />
+          )}
+          {pendingAction === "single" ? "正在创建任务..." : primaryLabel}
+        </button>
 
-        {/* Video only */}
-        {videoOnlyFormats.length > 0 && (
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-muted-foreground">
-              仅视频
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {videoOnlyFormats.sort(sortByHeight).slice(0, 8).map((f) => (
-                <button
-                  key={f.format_id}
-                  onClick={() => setSelectedFormat(f.format_id)}
-                  className={cn(
-                    "rounded-lg border px-3 py-1.5 text-xs transition-all",
-                    selectedFormat === f.format_id
-                      ? "border-primary bg-primary/10 text-primary font-medium"
-                      : "hover:border-primary/50 hover:bg-accent"
-                  )}
-                >
-                  {formatLabel(f)}
-                </button>
-              ))}
-            </div>
-          </div>
+        {videoInfo.is_playlist && (
+          <button
+            type="button"
+            onClick={() => void runDownload(true)}
+            disabled={pendingAction !== null}
+            className="flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {pendingAction === "playlist" ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <ListVideo size={16} />
+            )}
+            下载整个列表
+          </button>
         )}
-
-        {/* Audio only */}
-        {audioOnlyFormats.length > 0 && (
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-muted-foreground">
-              仅音频
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {audioOnlyFormats.map((f) => (
-                <button
-                  key={f.format_id}
-                  onClick={() => setSelectedFormat(f.format_id)}
-                  className={cn(
-                    "rounded-lg border px-3 py-1.5 text-xs transition-all",
-                    selectedFormat === f.format_id
-                      ? "border-primary bg-primary/10 text-primary font-medium"
-                      : "hover:border-primary/50 hover:bg-accent"
-                  )}
-                >
-                  .{f.ext}
-                  {f.filesize ? ` (${formatBytes(f.filesize)})` : ""}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Best format option */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setSelectedFormat("best")}
-            className={cn(
-              "rounded-lg border px-3 py-1.5 text-xs transition-all",
-              selectedFormat === "best"
-                ? "border-primary bg-primary/10 text-primary font-medium"
-                : "hover:border-primary/50 hover:bg-accent"
-            )}
-          >
-            最佳质量 (自动)
-          </button>
-          <button
-            onClick={() => setSelectedFormat("bestvideo+bestaudio")}
-            disabled={!videoInfo.ffmpeg_available}
-            title={
-              videoInfo.ffmpeg_available
-                ? "最佳视频和音频"
-                : "未检测到 FFmpeg，无法合并视频和音频"
-            }
-            className={cn(
-              "rounded-lg border px-3 py-1.5 text-xs transition-all",
-              selectedFormat === "bestvideo+bestaudio"
-                ? "border-primary bg-primary/10 text-primary font-medium"
-                : "hover:border-primary/50 hover:bg-accent",
-              "disabled:cursor-not-allowed disabled:opacity-40"
-            )}
-          >
-            最佳视频+音频合并
-          </button>
-          <button
-            onClick={() => setSelectedFormat("bestaudio")}
-            className={cn(
-              "rounded-lg border px-3 py-1.5 text-xs transition-all",
-              selectedFormat === "bestaudio"
-                ? "border-primary bg-primary/10 text-primary font-medium"
-                : "hover:border-primary/50 hover:bg-accent"
-            )}
-          >
-            最佳音频
-          </button>
-          <button
-            onClick={() => setSelectedFormat("worst")}
-            className={cn(
-              "rounded-lg border px-3 py-1.5 text-xs transition-all",
-              selectedFormat === "worst"
-                ? "border-primary bg-primary/10 text-primary font-medium"
-                : "hover:border-primary/50 hover:bg-accent"
-            )}
-          >
-            最小文件
-          </button>
-        </div>
       </div>
 
       <button
-        onClick={handleDownload}
-        disabled={isStarting}
-        className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+        type="button"
+        onClick={() => setShowAdvanced((visible) => !visible)}
+        className="mt-3 flex h-8 items-center gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
-        {isStarting ? (
-          <>
-            <Loader2 size={16} className="animate-spin" />
-            正在创建任务...
-          </>
-        ) : videoInfo.is_playlist ? (
-          <>
-            <ListVideo size={16} />
-            下载整个播放列表 ({videoInfo.playlist_count || "多"} 个视频)
-          </>
-        ) : (
-          <>
-            <Download size={16} />
-            开始下载
-          </>
-        )}
+        <SlidersHorizontal size={14} />
+        高级选项
+        {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>
+
+      {showAdvanced && (
+        <div className="space-y-3 border-t pt-3">
+          <FormatGroup title="自动选择">
+            <FormatButton
+              active={selectedFormat === "best"}
+              onClick={() => setSelectedFormat("best")}
+            >
+              最高画质
+            </FormatButton>
+            <FormatButton
+              active={selectedFormat === "bestaudio"}
+              onClick={() => setSelectedFormat("bestaudio")}
+            >
+              最佳音频
+            </FormatButton>
+            <FormatButton
+              active={selectedFormat === "worst"}
+              onClick={() => setSelectedFormat("worst")}
+            >
+              最小文件
+            </FormatButton>
+          </FormatGroup>
+
+          {combinedFormats.length > 0 && (
+            <FormatGroup title="视频 + 音频">
+              {combinedFormats.sort(sortByHeight).map((format) => (
+                <FormatButton
+                  key={format.format_id}
+                  active={selectedFormat === format.format_id}
+                  onClick={() => setSelectedFormat(format.format_id)}
+                >
+                  {formatLabel(format)}
+                </FormatButton>
+              ))}
+            </FormatGroup>
+          )}
+
+          {videoOnlyFormats.length > 0 && (
+            <FormatGroup title="仅视频">
+              {videoOnlyFormats
+                .sort(sortByHeight)
+                .slice(0, 12)
+                .map((format) => (
+                  <FormatButton
+                    key={format.format_id}
+                    active={selectedFormat === format.format_id}
+                    onClick={() => setSelectedFormat(format.format_id)}
+                  >
+                    {formatLabel(format)}
+                  </FormatButton>
+                ))}
+            </FormatGroup>
+          )}
+
+          {audioOnlyFormats.length > 0 && (
+            <FormatGroup title="仅音频">
+              {audioOnlyFormats.map((format) => (
+                <FormatButton
+                  key={format.format_id}
+                  active={selectedFormat === format.format_id}
+                  onClick={() => setSelectedFormat(format.format_id)}
+                >
+                  .{format.ext}
+                  {format.filesize ? ` (${formatBytes(format.filesize)})` : ""}
+                </FormatButton>
+              ))}
+            </FormatGroup>
+          )}
+        </div>
+      )}
     </div>
+  );
+}
+
+function FormatGroup({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">{title}</p>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </div>
+  );
+}
+
+function FormatButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "rounded-lg border px-3 py-1.5 text-xs transition-colors",
+        active
+          ? "border-primary bg-primary/10 font-medium text-primary"
+          : "hover:border-primary/50 hover:bg-accent"
+      )}
+    >
+      {children}
+    </button>
   );
 }

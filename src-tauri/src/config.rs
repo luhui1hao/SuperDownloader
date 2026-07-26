@@ -10,6 +10,14 @@ pub struct AppConfig {
     pub filename_template: String,
     #[serde(default)]
     pub proxy: String,
+    #[serde(default)]
+    pub preferred_browser: String,
+    #[serde(default = "default_true")]
+    pub auto_update_ytdlp: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppConfig {
@@ -26,6 +34,8 @@ impl Default for AppConfig {
             default_format: "best".to_string(),
             filename_template: "%(title)s.%(ext)s".to_string(),
             proxy: String::new(),
+            preferred_browser: String::new(),
+            auto_update_ytdlp: true,
         }
     }
 }
@@ -62,6 +72,9 @@ impl AppConfig {
         if self.filename_template.trim().is_empty() {
             return Err("Filename template cannot be empty".to_string());
         }
+        if !matches!(self.preferred_browser.as_str(), "" | "chrome" | "edge") {
+            return Err("Unsupported browser selection".to_string());
+        }
         Ok(())
     }
 
@@ -74,7 +87,8 @@ impl AppConfig {
         }
         let content = serde_json::to_string_pretty(self)
             .map_err(|error| format!("Failed to serialize config: {}", error))?;
-        fs::write(path, content).map_err(|error| format!("Failed to save config: {}", error))
+        crate::atomic_file::write(&path, content.as_bytes())
+            .map_err(|error| format!("Failed to save config: {error}"))
     }
 }
 
@@ -96,6 +110,31 @@ mod tests {
     fn rejects_empty_download_path() {
         let config = AppConfig {
             download_path: " ".to_string(),
+            ..AppConfig::default()
+        };
+
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn legacy_config_enables_safe_defaults() {
+        let config: AppConfig = serde_json::from_value(serde_json::json!({
+            "download_path": "C:\\Downloads",
+            "max_concurrent": 3,
+            "default_format": "best",
+            "filename_template": "%(title)s.%(ext)s",
+            "proxy": ""
+        }))
+        .unwrap();
+
+        assert!(config.auto_update_ytdlp);
+        assert!(config.preferred_browser.is_empty());
+    }
+
+    #[test]
+    fn rejects_unsupported_browser() {
+        let config = AppConfig {
+            preferred_browser: "unknown".to_string(),
             ..AppConfig::default()
         };
 

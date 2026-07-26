@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "target": "x86_64-pc-windows-msvc",
+  "artifacts": [
+    {
+      "name": "yt-dlp",
+      "version": "2026.07.04",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.07.04/yt-dlp.exe",
+      "download_file": "yt-dlp-2026.07.04.exe",
+      "archive_type": "file",
+      "sha256": "52fe3c26dcf71fbdc85b528589020bb0b8e383155cfa81b64dd447bbe35e24b8",
+      "files": [
+        {
+          "source": "yt-dlp-2026.07.04.exe",
+          "target": "yt-dlp-x86_64-pc-windows-msvc.exe",
+          "sha256": "52fe3c26dcf71fbdc85b528589020bb0b8e383155cfa81b64dd447bbe35e24b8"
+        }
+      ]
+    },
+    {
+      "name": "Deno",
+      "version": "2.9.4",
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.4/deno-x86_64-pc-windows-msvc.zip",
+      "download_file": "deno-2.9.4-x86_64-pc-windows-msvc.zip",
+      "archive_type": "zip",
+      "sha256": "68ed08b05c56cf887e9aa509947dc3f468f7e12f47a13e5c1abd51d46d1453ef",
+      "files": [
+        {
+          "source": "deno.exe",
+          "target": "deno-x86_64-pc-windows-msvc.exe",
+          "sha256": "4a2757fe99afc2c62c46500c8221cfa0189ac4bfb7064141875ad9c0f04b60ef"
+        }
+      ]
+    },
+    {
+      "name": "FFmpeg",
+      "version": "N-125752-g2f209337fc",
+      "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-24-13-32/ffmpeg-N-125752-g2f209337fc-win64-gpl-shared.zip",
+      "download_file": "ffmpeg-N-125752-g2f209337fc-win64-gpl-shared.zip",
+      "archive_type": "zip",
+      "sha256": "da3967aa893a43a8e42fb653f0419885bed59637d8b94e76ed380b8bc1e43da7",
+      "files": [
+        {
+          "source": "ffmpeg.exe",
+          "target": "ffmpeg-x86_64-pc-windows-msvc.exe",
+          "sha256": "012d2ba126c0a74fb95f28ec800851122b0a57527c440152d7749a7438ab1cf6"
+        },
+        {
+          "source": "ffprobe.exe",
+          "target": "ffprobe-x86_64-pc-windows-msvc.exe",
+          "sha256": "e68e0b1d65172ca2724e30d089156fb5c8ddcf08892cb42b684ca4027ecffed6"
+        },
+        {
+          "source": "avcodec-63.dll",
+          "target": "avcodec-63.dll",
+          "sha256": "5ec366424c591c38d3772a4c78867bf193c5696f6038a1e844fdb72593340465"
+        },
+        {
+          "source": "avdevice-63.dll",
+          "target": "avdevice-63.dll",
+          "sha256": "17274d227e63dc87015967cb7c2b58441685b366721370088a9a4308d33e3242"
+        },
+        {
+          "source": "avfilter-12.dll",
+          "target": "avfilter-12.dll",
+          "sha256": "ece77cc411a4ba21f37616dbb1d4ff3ac2f8a1f52b1bd6e3e386fd29f66b8461"
+        },
+        {
+          "source": "avformat-63.dll",
+          "target": "avformat-63.dll",
+          "sha256": "9186ecdc809450faec4783950bccfc5f7be467655a0287b55b25494ddb528d99"
+        },
+        {
+          "source": "avutil-61.dll",
+          "target": "avutil-61.dll",
+          "sha256": "3397ae012e9d1a89e8098fc06846ba1b0b7e4500f239ef885f7cbce6e6d4b0e2"
+        },
+        {
+          "source": "swresample-7.dll",
+          "target": "swresample-7.dll",
+          "sha256": "119933e4d525f877f73e00a50f3dc6ad0fa7215aa4d1d7a64af3c6a4832b1d13"
+        },
+        {
+          "source": "swscale-10.dll",
+          "target": "swscale-10.dll",
+          "sha256": "db308480556c4ec24968b7ea4b1e908009369136c92d7fa2d1d377a0cbcf8dc2"
+        }
+      ]
+    }
+  ]
+}

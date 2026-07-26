@@ -132,6 +132,17 @@ export function TaskItem({ task }: { task: DownloadTask }) {
     task.status === "Completed" ||
     task.status === "Failed" ||
     task.status === "Cancelled";
+  const hasMeasuredProgress = task.progress > 0;
+  const isProcessing =
+    task.status === "Downloading" && task.progress >= 100;
+  const progressLabel =
+    task.status === "Pending"
+      ? "等待下载..."
+      : isProcessing
+        ? "正在处理文件..."
+        : hasMeasuredProgress
+          ? `${task.progress.toFixed(1)}%`
+          : "正在准备媒体...";
 
   return (
     <div className="group rounded-xl border bg-card p-3 transition-all hover:shadow-sm">
@@ -160,14 +171,18 @@ export function TaskItem({ task }: { task: DownloadTask }) {
 
           {(task.status === "Downloading" || task.status === "Pending") && (
             <div className="mt-2">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-300"
-                  style={{ width: `${task.progress}%` }}
-                />
+              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                {hasMeasuredProgress ? (
+                  <div
+                    className="h-full rounded-full bg-primary transition-all duration-300"
+                    style={{ width: `${Math.min(task.progress, 100)}%` }}
+                  />
+                ) : (
+                  <div className="download-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-primary" />
+                )}
               </div>
               <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
-                <span>{task.progress.toFixed(1)}%</span>
+                <span>{progressLabel}</span>
                 <span className="flex items-center gap-2">
                   {task.speed && <span>{task.speed}</span>}
                   {task.eta && <span>剩余 {task.eta}</span>}

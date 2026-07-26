@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { FolderOpen, Save, X } from "lucide-react";
+import { FolderOpen, RefreshCw, Save, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useDownloadStore, AppConfig } from "@/stores/downloadStore";
 
 export function Settings({ onClose }: { onClose: () => void }) {
-  const { config, saveConfig } = useDownloadStore();
+  const { config, saveConfig, updateYtdlp } = useDownloadStore();
   const [isSaving, setIsSaving] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [localConfig, setLocalConfig] = useState<AppConfig>(
     config || {
       download_path: "",
@@ -14,6 +16,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
       default_format: "best",
       filename_template: "%(title)s.%(ext)s",
       proxy: "",
+      preferred_browser: "",
+      auto_update_ytdlp: true,
     }
   );
 
@@ -42,131 +46,214 @@ export function Settings({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const handleUpdateYtdlp = async () => {
+    if (isUpdating) return;
+    setIsUpdating(true);
+    setUpdateStatus(null);
+    try {
+      setUpdateStatus(await updateYtdlp());
+    } catch (error) {
+      setUpdateStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-lg">
-        <div className="flex items-center justify-between">
+      <div className="flex max-h-[calc(100vh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-lg border bg-card shadow-lg">
+        <div className="flex shrink-0 items-center justify-between border-b px-6 py-4">
           <h2 className="text-lg font-semibold">设置</h2>
           <button
             onClick={onClose}
             className="rounded-md p-1 text-muted-foreground hover:bg-accent"
+            aria-label="关闭设置"
+            title="关闭设置"
           >
             <X size={18} />
           </button>
         </div>
 
-        <div className="mt-4 space-y-4">
-          {/* Download path */}
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">下载目录</label>
-            <div className="flex gap-2">
+        <div className="min-h-0 overflow-y-auto px-6 pb-6">
+          <div className="space-y-4 pt-4">
+            {/* Download path */}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                下载目录
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={localConfig.download_path}
+                  onChange={(e) =>
+                    setLocalConfig({
+                      ...localConfig,
+                      download_path: e.target.value,
+                    })
+                  }
+                  className="flex-1 rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  placeholder="选择下载目录..."
+                />
+                <button
+                  onClick={handleChoosePath}
+                  className="rounded-lg border px-3 py-2 text-sm hover:bg-accent"
+                  title="浏览文件夹"
+                >
+                  <FolderOpen size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Max concurrent */}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                最大同时下载数
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={localConfig.max_concurrent}
+                onChange={(e) =>
+                  setLocalConfig({
+                    ...localConfig,
+                    max_concurrent: parseInt(e.target.value) || 3,
+                  })
+                }
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {/* Filename template */}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                文件名模板
+              </label>
               <input
                 type="text"
-                value={localConfig.download_path}
+                value={localConfig.filename_template}
                 onChange={(e) =>
-                  setLocalConfig({ ...localConfig, download_path: e.target.value })
+                  setLocalConfig({
+                    ...localConfig,
+                    filename_template: e.target.value,
+                  })
                 }
-                className="flex-1 rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                placeholder="选择下载目录..."
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
-              <button
-                onClick={handleChoosePath}
-                className="rounded-lg border px-3 py-2 text-sm hover:bg-accent"
-                title="浏览文件夹"
+              <p className="mt-1 text-xs text-muted-foreground">
+                可用变量: %(title)s, %(ext)s, %(uploader)s, %(id)s
+              </p>
+            </div>
+
+            {/* Default format */}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                默认格式
+              </label>
+              <select
+                value={localConfig.default_format}
+                onChange={(e) =>
+                  setLocalConfig({
+                    ...localConfig,
+                    default_format: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               >
-                <FolderOpen size={16} />
+                <option value="best">最佳质量</option>
+                <option value="bestvideo+bestaudio">最佳视频+音频</option>
+                <option value="bestaudio">仅音频</option>
+                <option value="worst">最小文件</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                浏览器登录状态
+              </label>
+              <select
+                value={localConfig.preferred_browser}
+                onChange={(event) =>
+                  setLocalConfig({
+                    ...localConfig,
+                    preferred_browser: event.target.value,
+                  })
+                }
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">需要时询问</option>
+                <option value="chrome">Chrome</option>
+                <option value="edge">Edge</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={localConfig.auto_update_ytdlp}
+                  onChange={(event) =>
+                    setLocalConfig({
+                      ...localConfig,
+                      auto_update_ytdlp: event.target.checked,
+                    })
+                  }
+                  className="h-4 w-4 accent-primary"
+                />
+                自动更新下载引擎
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleUpdateYtdlp()}
+                disabled={isUpdating}
+                className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RefreshCw
+                  size={14}
+                  className={isUpdating ? "animate-spin" : ""}
+                />
+                检查更新
               </button>
+            </div>
+
+            {updateStatus && (
+              <p className="text-xs text-muted-foreground">{updateStatus}</p>
+            )}
+
+            {/* Proxy */}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">
+                代理设置
+              </label>
+              <input
+                type="text"
+                value={localConfig.proxy}
+                onChange={(e) =>
+                  setLocalConfig({ ...localConfig, proxy: e.target.value })
+                }
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                placeholder="例如: http://127.0.0.1:7890"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                访问 YouTube、X、Instagram
+                等需要代理的网站时填写，留空则不使用代理
+              </p>
             </div>
           </div>
 
-          {/* Max concurrent */}
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">
-              最大同时下载数
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={10}
-              value={localConfig.max_concurrent}
-              onChange={(e) =>
-                setLocalConfig({
-                  ...localConfig,
-                  max_concurrent: parseInt(e.target.value) || 3,
-                })
-              }
-              className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
+          {saveError && (
+            <p className="mt-4 text-sm text-destructive">{saveError}</p>
+          )}
 
-          {/* Filename template */}
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">
-              文件名模板
-            </label>
-            <input
-              type="text"
-              value={localConfig.filename_template}
-              onChange={(e) =>
-                setLocalConfig({
-                  ...localConfig,
-                  filename_template: e.target.value,
-                })
-              }
-              className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            />
-            <p className="mt-1 text-xs text-muted-foreground">
-              可用变量: %(title)s, %(ext)s, %(uploader)s, %(id)s
-            </p>
-          </div>
-
-          {/* Default format */}
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">默认格式</label>
-            <select
-              value={localConfig.default_format}
-              onChange={(e) =>
-                setLocalConfig({ ...localConfig, default_format: e.target.value })
-              }
-              className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            >
-              <option value="best">最佳质量</option>
-              <option value="bestvideo+bestaudio">最佳视频+音频</option>
-              <option value="bestaudio">仅音频</option>
-              <option value="worst">最小文件</option>
-            </select>
-          </div>
-
-          {/* Proxy */}
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">代理设置</label>
-            <input
-              type="text"
-              value={localConfig.proxy}
-              onChange={(e) =>
-                setLocalConfig({ ...localConfig, proxy: e.target.value })
-              }
-              className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-              placeholder="例如: http://127.0.0.1:7890"
-            />
-            <p className="mt-1 text-xs text-muted-foreground">
-              访问 YouTube、X、Instagram 等需要代理的网站时填写，留空则不使用代理
-            </p>
-          </div>
+          <button
+            onClick={handleSave}
+            disabled={isSaving}
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Save size={16} />
+            {isSaving ? "保存中..." : "保存设置"}
+          </button>
         </div>
-
-        {saveError && (
-          <p className="mt-4 text-sm text-destructive">{saveError}</p>
-        )}
-
-        <button
-          onClick={handleSave}
-          disabled={isSaving}
-          className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <Save size={16} />
-          {isSaving ? "保存中..." : "保存设置"}
-        </button>
       </div>
     </div>
   );
