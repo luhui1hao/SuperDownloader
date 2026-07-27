@@ -89,7 +89,7 @@ function App() {
       {/* Footer status bar */}
       <footer className="border-t px-6 py-2">
         <p className="text-center text-xs text-muted-foreground">
-          支持 YouTube、Bilibili、Instagram、X、TikTok、Pornhub 等 1800+ 网站
+          支持 YouTube、Bilibili、Instagram、X、TikTok 等 1800+ 网站
         </p>
       </footer>
 

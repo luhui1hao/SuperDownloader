@@ -244,6 +244,13 @@ struct DownloadOutcome {
     error: Option<String>,
 }
 
+struct ResolvedDownloadSource {
+    url: String,
+    format_selector: String,
+    metadata_title: Option<String>,
+    metadata_id: Option<String>,
+}
+
 fn append_js_runtime_args(args: &mut Vec<String>, deno_path: Option<&Path>) {
     let Some(path) = deno_path else {
         return;
@@ -411,6 +418,16 @@ impl DownloadManager {
         proxy: &str,
         browser: Option<&str>,
     ) -> Result<VideoInfo, String> {
+        if crate::zhihu::is_answer_url(url) {
+            let answer =
+                crate::zhihu::resolve_answer(self.runtime.deno_path.as_deref(), url, proxy).await?;
+            return Ok(video_info_from_zhihu(
+                answer,
+                url,
+                self.runtime.ffmpeg_path.is_some(),
+            ));
+        }
+
         let initial_douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(url) {
             crate::douyin_cookies::ensure_cookie_file(
                 url,
@@ -754,13 +771,17 @@ impl DownloadManager {
             return Ok(filepath);
         }
 
+        let source =
+            resolve_download_source(&self.runtime, &task.url, &task.format_id, &config.proxy)
+                .await?;
+
         let output_template = PathBuf::from(&config.download_path)
             .join(&config.filename_template)
             .to_string_lossy()
             .to_string();
         let mut args = vec![
             "-f".to_string(),
-            resolve_format_selector(&task.format_id, self.runtime.ffmpeg_path.is_some()),
+            source.format_selector.clone(),
             "-o".to_string(),
             output_template,
             "--skip-download".to_string(),
@@ -774,6 +795,7 @@ impl DownloadManager {
             },
         ];
         append_output_encoding_args(&mut args);
+        append_metadata_override_args(&mut args, &source);
         if !config.proxy.is_empty() {
             args.push("--proxy".to_string());
             args.push(config.proxy);
@@ -787,7 +809,7 @@ impl DownloadManager {
             args.push(browser.to_string());
         }
         args.push("--".to_string());
-        args.push(task.url.clone());
+        args.push(source.url);
 
         let output = hidden_command(&self.runtime.ytdlp_path)
             .args(&args)
@@ -968,10 +990,20 @@ async fn execute_download(
         None
     };
 
-    let resolved_format = resolve_format_selector(&job.format_id, runtime.ffmpeg_path.is_some());
+    let source = match resolve_download_source(runtime, &job.url, &job.format_id, &job.proxy).await
+    {
+        Ok(source) => source,
+        Err(error) => {
+            return DownloadOutcome {
+                success: false,
+                cancelled: *cancelled.borrow(),
+                error: Some(error),
+            };
+        }
+    };
     let mut args = vec![
         "-f".to_string(),
-        resolved_format,
+        source.format_selector.clone(),
         "-o".to_string(),
         output_template,
         "--progress-template".to_string(),
@@ -995,6 +1027,7 @@ async fn execute_download(
         },
     ];
     append_output_encoding_args(&mut args);
+    append_metadata_override_args(&mut args, &source);
 
     if let Some(path) = runtime
         .ffmpeg_path
@@ -1017,7 +1050,7 @@ async fn execute_download(
         args.push(browser.to_string());
     }
     args.push("--".to_string());
-    args.push(job.url.clone());
+    args.push(source.url);
 
     let mut child = match hidden_command(&runtime.ytdlp_path)
         .args(&args)
@@ -1335,6 +1368,48 @@ async fn terminate_process_tree(pid: u32) -> Result<(), String> {
     }
 }
 
+async fn resolve_download_source(
+    runtime: &DownloadRuntime,
+    url: &str,
+    format_id: &str,
+    proxy: &str,
+) -> Result<ResolvedDownloadSource, String> {
+    if crate::zhihu::is_answer_url(url) {
+        let answer = crate::zhihu::resolve_answer(runtime.deno_path.as_deref(), url, proxy).await?;
+        let format = answer
+            .select_format(format_id)
+            .ok_or_else(|| "Zhihu returned no playable video formats".to_string())?;
+        return Ok(ResolvedDownloadSource {
+            url: format.url.clone(),
+            format_selector: "b".to_string(),
+            metadata_title: Some(answer.title),
+            metadata_id: Some(answer.answer_id),
+        });
+    }
+
+    Ok(ResolvedDownloadSource {
+        url: url.to_string(),
+        format_selector: resolve_format_selector(format_id, runtime.ffmpeg_path.is_some()),
+        metadata_title: None,
+        metadata_id: None,
+    })
+}
+
+fn append_metadata_override_args(args: &mut Vec<String>, source: &ResolvedDownloadSource) {
+    for (field, value) in [
+        ("title", source.metadata_title.as_deref()),
+        ("id", source.metadata_id.as_deref()),
+    ] {
+        let Some(value) = value else {
+            continue;
+        };
+        args.push("--replace-in-metadata".to_string());
+        args.push(field.to_string());
+        args.push("(?s).+".to_string());
+        args.push(value.replace('\\', "\\\\"));
+    }
+}
+
 fn format_requires_ffmpeg(format_id: &str) -> bool {
     format_id.contains('+')
 }
@@ -1521,6 +1596,49 @@ fn normalize_progress_text(value: &str) -> String {
     }
 }
 
+fn video_info_from_zhihu(
+    answer: crate::zhihu::ZhihuAnswer,
+    webpage_url: &str,
+    ffmpeg_available: bool,
+) -> VideoInfo {
+    let duration = answer
+        .formats
+        .iter()
+        .filter_map(|format| format.duration)
+        .max_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+    let formats = answer
+        .formats
+        .iter()
+        .map(|format| VideoFormat {
+            format_id: format!("zhihu-{}", format.quality),
+            ext: format.ext.clone(),
+            height: format.height,
+            width: format.width,
+            fps: format.fps,
+            filesize: format.filesize,
+            format_note: Some(format.quality.clone()),
+            vcodec: Some("h264".to_string()),
+            acodec: Some("aac".to_string()),
+        })
+        .collect();
+
+    VideoInfo {
+        id: answer.video_id,
+        title: answer.title,
+        duration,
+        thumbnail: normalize_thumbnail_url(answer.thumbnail),
+        uploader: answer.uploader,
+        webpage_url: webpage_url.to_string(),
+        playlist_url: None,
+        playlist_title: None,
+        formats,
+        is_playlist: false,
+        playlist_count: None,
+        ffmpeg_available,
+        browser_used: None,
+    }
+}
+
 fn parse_video_info(
     json: &serde_json::Value,
     fallback_url: &str,
@@ -1598,12 +1716,11 @@ fn normalize_thumbnail_url(value: Option<String>) -> Option<String> {
     };
 
     let host = parsed.host_str().unwrap_or_default();
-    let is_bilibili_cdn = host == "hdslb.com"
-        || host.ends_with(".hdslb.com")
-        || host == "biliimg.com"
-        || host.ends_with(".biliimg.com");
+    let is_https_capable_cdn = ["hdslb.com", "biliimg.com", "xhscdn.com"]
+        .iter()
+        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")));
 
-    if parsed.scheme() == "http" && is_bilibili_cdn {
+    if parsed.scheme() == "http" && is_https_capable_cdn {
         let _ = parsed.set_scheme("https");
         return Some(parsed.to_string());
     }
@@ -1914,6 +2031,36 @@ mod tests {
     }
 
     #[test]
+    fn maps_zhihu_answer_metadata_to_downloadable_video_info() {
+        let url = "https://www.zhihu.com/question/641916009/answer/2062868869061021729";
+        let answer = crate::zhihu::ZhihuAnswer {
+            answer_id: "2062868869061021729".to_string(),
+            video_id: "2062868830582485823".to_string(),
+            title: "AI question".to_string(),
+            uploader: Some("ZLKCJNB".to_string()),
+            thumbnail: Some("https://pic.zhimg.com/cover.jpg".to_string()),
+            formats: vec![crate::zhihu::ZhihuFormat {
+                quality: "HD".to_string(),
+                url: "https://video.example/hd.mp4".to_string(),
+                ext: "mp4".to_string(),
+                width: Some(720),
+                height: Some(1280),
+                fps: Some(30.0),
+                filesize: Some(2_620_742),
+                duration: Some(28.398),
+                bitrate: Some(738.0),
+            }],
+        };
+
+        let info = video_info_from_zhihu(answer, url, true);
+
+        assert_eq!(info.webpage_url, url);
+        assert_eq!(info.title, "AI question");
+        assert_eq!(info.formats[0].format_id, "zhihu-HD");
+        assert_eq!(info.formats[0].height, Some(1280));
+    }
+
+    #[test]
     fn classifies_authentication_and_drm_errors() {
         assert!(is_authentication_error("Please sign in to continue"));
         assert!(is_authentication_error("LOGIN REQUIRED"));
@@ -1957,6 +2104,18 @@ mod tests {
         assert_eq!(
             normalize_thumbnail_url(Some("http://example.com/cover.jpg".to_string())).as_deref(),
             Some("http://example.com/cover.jpg")
+        );
+    }
+
+    #[test]
+    fn upgrades_xiaohongshu_thumbnail_to_https() {
+        let thumbnail = normalize_thumbnail_url(Some(
+            "http://sns-webpic-qc.xhscdn.com/20260726/cover.jpg".to_string(),
+        ));
+
+        assert_eq!(
+            thumbnail.as_deref(),
+            Some("https://sns-webpic-qc.xhscdn.com/20260726/cover.jpg")
         );
     }
 

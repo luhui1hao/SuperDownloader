@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
     "icon": [
       "icons/32x32.png",
@@ -59,6 +60,16 @@
       }
     },
     "shortDescription": "万能下载器 - 支持 YouTube、B站、Instagram 等 1800+ 网站",
-    "longDescription": "SuperDownloader 是一个基于 yt-dlp 的万能媒体下载器，支持从 YouTube、Bilibili、Instagram、X、TikTok、Pornhub 等 1800+ 网站下载视频和图片。支持多任务并行、格式选择、播放列表批量下载等功能。"
+    "longDescription": "SuperDownloader 是一个基于 yt-dlp 的万能媒体下载器，支持从 YouTube、Bilibili、Instagram、X、TikTok 等 1800+ 网站下载视频和图片。支持多任务并行、格式选择、播放列表批量下载等功能。"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEMjJDMTI5MDAxNTRFRDQKUldUVVRoVUFLY0VpalcrRGo5eEhFVHJ0dXRjQVp5b3FndWF6MmRoOWM2KzVCU2tPRWZvdjAxbzcK",
+      "endpoints": ["http://127.0.0.1:1422/latest.json"],
+      "dangerousInsecureTransportProtocol": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

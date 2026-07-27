@@ -4,11 +4,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useDownloadStore, AppConfig } from "@/stores/downloadStore";
 
 export function Settings({ onClose }: { onClose: () => void }) {
-  const { config, saveConfig, updateYtdlp } = useDownloadStore();
+  const { config, saveConfig, updateYtdlp, installAppUpdate } =
+    useDownloadStore();
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [isAppUpdating, setIsAppUpdating] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [appUpdateStatus, setAppUpdateStatus] = useState<string | null>(null);
   const [localConfig, setLocalConfig] = useState<AppConfig>(
     config || {
       download_path: "",
@@ -59,6 +62,20 @@ export function Settings({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const handleAppUpdate = async () => {
+    if (isAppUpdating) return;
+    setIsAppUpdating(true);
+    setAppUpdateStatus(null);
+    try {
+      const result = await installAppUpdate(setAppUpdateStatus);
+      setAppUpdateStatus(result.message);
+    } catch (error) {
+      setAppUpdateStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsAppUpdating(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="flex max-h-[calc(100vh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-lg border bg-card shadow-lg">
@@ -76,6 +93,34 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
         <div className="min-h-0 overflow-y-auto px-6 pb-6">
           <div className="space-y-4 pt-4">
+            <div className="rounded-lg border bg-background p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-medium">应用更新</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    检查并安装 SuperDownloader 新版本
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleAppUpdate()}
+                  disabled={isAppUpdating}
+                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <RefreshCw
+                    size={14}
+                    className={isAppUpdating ? "animate-spin" : ""}
+                  />
+                  {isAppUpdating ? "更新中" : "检查更新"}
+                </button>
+              </div>
+              {appUpdateStatus && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {appUpdateStatus}
+                </p>
+              )}
+            </div>
+
             {/* Download path */}
             <div>
               <label className="mb-1.5 block text-sm font-medium">

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "prepare:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-sidecars.ps1",
+    "prepare:local-update": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-local-update.ps1",
     "verify:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-sidecars.ps1 -VerifyOnly",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -18,6 +19,7 @@
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-dialog": "^2.7.2",
+    "@tauri-apps/plugin-updater": "^2.10.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.26.0",

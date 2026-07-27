@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { check, DownloadEvent } from "@tauri-apps/plugin-updater";
 
 export interface VideoFormat {
   format_id: string;
@@ -76,6 +77,17 @@ export interface AppConfig {
   auto_update_ytdlp: boolean;
 }
 
+export type AppUpdateResult =
+  | {
+      status: "not_available";
+      message: string;
+    }
+  | {
+      status: "installed";
+      message: string;
+      version: string;
+    };
+
 interface DownloadState {
   // Video info parsing
   videoInfo: VideoInfo | null;
@@ -106,6 +118,7 @@ interface DownloadState {
   loadConfig: () => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
   updateYtdlp: () => Promise<string>;
+  installAppUpdate: (onProgress?: (message: string) => void) => Promise<AppUpdateResult>;
   setSelectedFormat: (format: string) => void;
   clearVideoInfo: () => void;
   initProgressListener: () => Promise<() => void>;
@@ -353,6 +366,53 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   },
 
   updateYtdlp: async () => invoke<string>("update_ytdlp"),
+
+  installAppUpdate: async (onProgress) => {
+    const update = await check({ timeout: 30000 });
+    if (!update) {
+      return {
+        status: "not_available",
+        message: "当前已是最新版本",
+      };
+    }
+
+    let downloaded = 0;
+    let total: number | undefined;
+    onProgress?.(`发现新版本 ${update.version}，开始下载`);
+
+    const describeProgress = (event: DownloadEvent) => {
+      switch (event.event) {
+        case "Started":
+          total = event.data.contentLength;
+          downloaded = 0;
+          onProgress?.(
+            total
+              ? `正在下载 ${update.version}，0%`
+              : `正在下载 ${update.version}`
+          );
+          break;
+        case "Progress":
+          downloaded += event.data.chunkLength;
+          if (total && total > 0) {
+            const percent = Math.min(99, Math.floor((downloaded / total) * 100));
+            onProgress?.(`正在下载 ${update.version}，${percent}%`);
+          } else {
+            onProgress?.(`正在下载 ${update.version}`);
+          }
+          break;
+        case "Finished":
+          onProgress?.("下载完成，正在安装");
+          break;
+      }
+    };
+
+    await update.downloadAndInstall(describeProgress, { timeout: 120000 });
+    return {
+      status: "installed",
+      version: update.version,
+      message: `版本 ${update.version} 已安装，重启后生效`,
+    };
+  },
 
   setSelectedFormat: (format: string) => set({ selectedFormat: format }),
 

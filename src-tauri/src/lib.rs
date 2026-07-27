@@ -5,6 +5,7 @@ mod douyin_cookies;
 mod downloader;
 mod sidecar;
 mod task_store;
+mod zhihu;
 
 use downloader::DownloadManager;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +18,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DownloadManager::new())
         .setup(|app| {
             if crate::config::AppConfig::load().auto_update_ytdlp {

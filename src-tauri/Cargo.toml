@@ -28,6 +28,7 @@ uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 url = "2"
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
