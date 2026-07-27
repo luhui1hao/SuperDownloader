@@ -17,6 +17,7 @@ const BROWSER_COOKIE_ENCRYPTED_MARKER: &str = "BROWSER_COOKIE_ENCRYPTED:";
 const DOUYIN_SESSION_ERROR_MARKER: &str = "DOUYIN_SESSION_ERROR:";
 const DRM_PROTECTED_MARKER: &str = "DRM_PROTECTED:";
 const MAX_ERROR_LINES: usize = 8;
+const ZHIHU_DOWNLOAD_MAX_ATTEMPTS: usize = 3;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -892,7 +893,7 @@ async fn run_download(
         None,
     );
 
-    let outcome = execute_download(
+    let mut outcome = execute_download(
         &app,
         &tasks,
         &active_processes,
@@ -901,6 +902,32 @@ async fn run_download(
         &mut cancelled,
     )
     .await;
+
+    let mut attempt = 1;
+    while attempt < ZHIHU_DOWNLOAD_MAX_ATTEMPTS
+        && !outcome.cancelled
+        && !*cancelled.borrow()
+        && outcome
+            .error
+            .as_deref()
+            .is_some_and(|error| is_retryable_zhihu_download_error(&job.url, error))
+    {
+        tokio::time::sleep(std::time::Duration::from_secs(attempt as u64)).await;
+        if *cancelled.borrow() {
+            break;
+        }
+
+        attempt += 1;
+        outcome = execute_download(
+            &app,
+            &tasks,
+            &active_processes,
+            &runtime,
+            &job,
+            &mut cancelled,
+        )
+        .await;
+    }
 
     limiter.release().await;
 
@@ -952,6 +979,31 @@ async fn run_download(
     );
 
     cleanup_task_runtime(&active_processes, &cancel_senders, &job.task_id).await;
+}
+
+fn is_retryable_zhihu_download_error(url: &str, error: &str) -> bool {
+    if !crate::zhihu::is_answer_url(url) {
+        return false;
+    }
+
+    let error = error.to_ascii_lowercase();
+    [
+        "eof occurred in violation of protocol",
+        "unexpected_eof_while_reading",
+        "ssleoferror",
+        "connection reset by peer",
+        "connection aborted",
+        "remote end closed connection",
+        "operation timed out",
+        "http error 403",
+        "http error 429",
+        "http error 500",
+        "http error 502",
+        "http error 503",
+        "http error 504",
+    ]
+    .iter()
+    .any(|pattern| error.contains(pattern))
 }
 
 async fn execute_download(
@@ -2058,6 +2110,22 @@ mod tests {
         assert_eq!(info.title, "AI question");
         assert_eq!(info.formats[0].format_id, "zhihu-HD");
         assert_eq!(info.formats[0].height, Some(1280));
+    }
+
+    #[test]
+    fn retries_recorded_zhihu_tls_eof_failure() {
+        let zhihu_url = "https://www.zhihu.com/question/641916009/answer/2062868869061021729";
+        let error = "ERROR: [generic] video.mp4: Unable to download webpage: EOF occurred in violation of protocol (_ssl.c:1007) (caused by SSLError('EOF occurred in violation of protocol (_ssl.c:1007)'))";
+
+        assert!(is_retryable_zhihu_download_error(zhihu_url, error));
+        assert!(!is_retryable_zhihu_download_error(
+            "https://www.youtube.com/watch?v=example",
+            error
+        ));
+        assert!(!is_retryable_zhihu_download_error(
+            zhihu_url,
+            "ERROR: Unsupported URL"
+        ));
     }
 
     #[test]
