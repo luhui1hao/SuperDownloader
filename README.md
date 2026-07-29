@@ -1,7 +1,8 @@
 # SuperDownloader
 
-SuperDownloader is a Windows desktop media downloader built with Tauri, React,
-TypeScript, Rust, and yt-dlp.
+SuperDownloader is a desktop media downloader built with Tauri, React,
+TypeScript, Rust, and yt-dlp. Windows and macOS installers bundle yt-dlp, so
+end users can download media immediately after installation.
 
 ## Requirements
 
@@ -34,6 +35,37 @@ npm run tauri build
 Tauri runs `prepare:sidecars` before development and production builds, so a
 clean checkout can produce the same sidecar set described by
 `src-tauri/sidecars/manifest.json`.
+
+### Release packages
+
+Windows release packages include the verified `yt-dlp.exe` sidecar:
+
+```powershell
+npm run package:windows
+```
+
+Use `npm run package:windows -- -Bundles msi` or
+`npm run package:windows -- -Bundles both` to choose the installer format.
+Output is written below `src-tauri/target/release/bundle`. These release
+scripts skip updater artifacts, so an update signing key is not required for a
+normal installable package.
+
+On macOS, the package script downloads the pinned official universal yt-dlp
+binary, verifies it against the release checksum list, and includes it in both
+the `.app` and `.dmg` outputs. Homebrew is not needed on an end user's Mac.
+
+```bash
+npm run package:mac
+```
+
+The first macOS build still needs the native Tauri/Xcode prerequisites. Run
+`npm run bootstrap:mac` to install the development dependencies.
+
+To create a universal macOS build on a Mac with both Rust targets installed:
+
+```bash
+TAURI_TARGET=universal-apple-darwin npm run package:mac
+```
 
 ## Local App Updates
 

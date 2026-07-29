@@ -343,7 +343,34 @@ fn find_browser() -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn find_browser() -> Option<PathBuf> {
+    let mut candidates = vec![
+        PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+    ];
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+        candidates.push(home.join("Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"));
+    }
+    if let Some(browser) = candidates.into_iter().find(|path| path.is_file()) {
+        return Some(browser);
+    }
+
+    ["google-chrome", "chromium", "microsoft-edge"]
+        .into_iter()
+        .find(|program| {
+            std::process::Command::new(program)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        .map(PathBuf::from)
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn find_browser() -> Option<PathBuf> {
     ["google-chrome", "chromium", "microsoft-edge"]
         .into_iter()

@@ -16,31 +16,82 @@ fn hidden_command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+fn macos_package_manager_binary(binary_name: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+            .into_iter()
+            .map(|directory| Path::new(directory).join(binary_name))
+            .find(|candidate| candidate.is_file())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = binary_name;
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_sidecar_target_name(binary_name: &str) -> String {
+    let architecture = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else {
+        "x86_64"
+    };
+    format!("{binary_name}-{architecture}-apple-darwin")
+}
+
 fn bundled_ytdlp_path() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join("yt-dlp.exe");
-            if candidate.is_file() {
-                return candidate;
-            }
-
-            let candidate = dir
-                .join("sidecars")
-                .join("yt-dlp-x86_64-pc-windows-msvc.exe");
-            if candidate.is_file() {
-                return candidate;
+            for candidate in [
+                dir.join(if cfg!(windows) {
+                    "yt-dlp.exe"
+                } else {
+                    "yt-dlp"
+                }),
+                dir.join("yt-dlp"),
+                dir.join("sidecars").join(if cfg!(windows) {
+                    "yt-dlp-x86_64-pc-windows-msvc.exe"
+                } else {
+                    "yt-dlp"
+                }),
+                dir.join("sidecars").join("yt-dlp"),
+            ] {
+                if candidate.is_file() {
+                    return candidate;
+                }
             }
         }
     }
 
-    let development_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("sidecars")
-        .join("yt-dlp-x86_64-pc-windows-msvc.exe");
-    if development_path.is_file() {
-        development_path
-    } else {
-        PathBuf::from("yt-dlp")
+    let sidecars = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sidecars");
+    let candidates = [
+        sidecars.join(if cfg!(windows) {
+            "yt-dlp-x86_64-pc-windows-msvc.exe"
+        } else {
+            "yt-dlp"
+        }),
+        sidecars.join(if cfg!(windows) {
+            "yt-dlp.exe"
+        } else {
+            "yt-dlp"
+        }),
+        sidecars.join("yt-dlp"),
+    ];
+    #[cfg(target_os = "macos")]
+    let macos_candidates = std::iter::once(sidecars.join(macos_sidecar_target_name("yt-dlp")));
+    #[cfg(not(target_os = "macos"))]
+    let macos_candidates = std::iter::empty();
+
+    for candidate in candidates.into_iter().chain(macos_candidates) {
+        if candidate.is_file() {
+            return candidate;
+        }
     }
+
+    macos_package_manager_binary("yt-dlp").unwrap_or_else(|| PathBuf::from("yt-dlp"))
 }
 
 pub(crate) fn managed_ytdlp_path() -> PathBuf {
@@ -167,6 +218,10 @@ fn find_binary(binary_name: &str, target_name: &str) -> Option<PathBuf> {
         if candidate.is_file() {
             return Some(candidate);
         }
+    }
+
+    if let Some(path) = macos_package_manager_binary(binary_name) {
+        return Some(path);
     }
 
     let command_name = binary_name.trim_end_matches(".exe");

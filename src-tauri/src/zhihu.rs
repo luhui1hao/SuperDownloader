@@ -236,9 +236,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires live Zhihu access and the bundled Deno sidecar"]
     async fn resolves_reported_answer_live() {
-        let deno = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("sidecars")
-            .join("deno-x86_64-pc-windows-msvc.exe");
+        let deno = crate::sidecar::find_deno().expect("Deno must be installed or bundled");
         let answer = resolve_answer(Some(&deno), REPORTED_URL, "").await.unwrap();
 
         assert_eq!(answer.video_id, "2062868830582485823");

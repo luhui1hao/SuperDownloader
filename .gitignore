@@ -27,6 +27,7 @@ dist-ssr
 # Sidecar binaries (large files, download separately)
 src-tauri/sidecars/*.exe
 src-tauri/sidecars/*.dll
+src-tauri/sidecars/*-apple-darwin
 
 # Downloaded sidecar archives
 .cache/
