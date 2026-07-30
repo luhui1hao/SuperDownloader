@@ -23,7 +23,8 @@ const FALLBACK_BT_TRACKERS: [&str; 3] = [
 
 const API_USERNAME: &str = "superdownloader";
 const PBKDF2_ITERATIONS: u32 = 100_000;
-const DHT_BOOTSTRAP_NODES: &str = "67.215.246.10:6881,212.129.33.59:6881,87.98.162.88:6881,82.221.103.244:6881";
+const DHT_BOOTSTRAP_NODES: &str =
+    "67.215.246.10:6881,212.129.33.59:6881,87.98.162.88:6881,82.221.103.244:6881";
 
 #[derive(Clone)]
 pub struct QbittorrentClient {
@@ -364,8 +365,7 @@ impl QbittorrentClient {
         let torrent = tokio::fs::read(torrent_path)
             .await
             .map_err(|error| format!("Failed to read cached torrent metadata: {error}"))?;
-        let torrent = reqwest::multipart::Part::bytes(torrent)
-            .file_name(format!("{hash}.torrent"));
+        let torrent = reqwest::multipart::Part::bytes(torrent).file_name(format!("{hash}.torrent"));
         let form = reqwest::multipart::Form::new()
             .part("torrents", torrent)
             .text("savepath", directory.to_string())
@@ -683,7 +683,11 @@ mod tests {
         let hash = "309899871ccb32580aceb2a734b7f415fdb354a3";
         let directory = std::env::temp_dir().join(format!("qb-cache-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join(format!("{hash}.torrent")), b"torrent fixture").unwrap();
+        std::fs::write(
+            directory.join(format!("{hash}.torrent")),
+            b"torrent fixture",
+        )
+        .unwrap();
         let (endpoint, requests, server) = mock_qb_server(&["200 OK", "200 OK"]);
         let client = QbittorrentClient::new(None);
 
