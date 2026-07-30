@@ -67,28 +67,80 @@ To create a universal macOS build on a Mac with both Rust targets installed:
 TAURI_TARGET=universal-apple-darwin npm run package:mac
 ```
 
-## Local App Updates
+## Windows Releases And App Updates
 
-The Tauri updater is wired to a local endpoint while the real server URL is
-pending:
+Windows updates are published through GitHub Releases. Pushing a stable version
+tag starts `.github/workflows/release-windows.yml`, which validates every project
+version, builds a signed NSIS package, and publishes the installer, updater
+signature, and `latest.json`.
+
+The application checks this endpoint when the user selects **Check for updates**
+in Settings:
 
 ```text
-http://127.0.0.1:1422/latest.json
+https://github.com/luhui1hao/SuperDownloader/releases/latest/download/latest.json
 ```
 
-For local signed NSIS updater artifacts:
+### One-time signing setup
+
+The production private key and password are stored locally as ignored files:
+
+```text
+.cache/super-downloader-updater.key
+.cache/super-downloader-updater.password
+```
+
+After authenticating GitHub CLI, copy them into encrypted repository secrets:
 
 ```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY=(Get-Content -LiteralPath ".cache/updater-dev.key" -Raw)
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD="dev-password"
-npm run tauri build -- --debug --bundles nsis
-npm run prepare:local-update
-npx http-server dist-updater -p 1422
+gh auth login
+Get-Content -LiteralPath ".cache/super-downloader-updater.key" -Raw |
+  gh secret set TAURI_SIGNING_PRIVATE_KEY --repo luhui1hao/SuperDownloader
+Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
+  gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo luhui1hao/SuperDownloader
 ```
 
-When switching to a real update server, replace the updater endpoint and
-development public key in `src-tauri/tauri.conf.json` with the production URL
-and signing public key.
+Back up both local files in a secure password manager or encrypted archive.
+GitHub does not allow reading a secret back after upload. Losing either value
+prevents publishing updates accepted by existing installations.
+
+### Publish a version
+
+Use a stable semantic version without a leading `v`. The preparation command
+updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
+`src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` together:
+
+```powershell
+npm run release:prepare -- 0.2.3
+npm run test:release
+npm test
+npm run build
+git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+git commit -m "chore: release v0.2.3"
+git push origin master
+git tag v0.2.3
+git push origin v0.2.3
+```
+
+The tag must match all project versions or the workflow stops before building.
+After the workflow succeeds, verify that the GitHub Release includes
+`latest.json`, an NSIS setup executable, and its `.sig` signature. Draft and
+prerelease entries do not become the application's `latest` update.
+
+### Local signed build
+
+To confirm the production signing identity before publishing:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY=(Get-Content -LiteralPath ".cache/super-downloader-updater.key" -Raw)
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD=(Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw)
+npm run tauri build -- --bundles nsis
+```
+
+Do not rotate the updater key as a normal release. Existing installations trust
+the public key embedded in their installed application. Key rotation requires a
+bridge release signed by the old key that embeds the new public key, followed by
+later releases signed with the new private key.
 
 ## Verification
 
