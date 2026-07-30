@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { Settings as SettingsIcon, Download, Clock } from "lucide-react";
+import { Settings as SettingsIcon, Download, Clock, FileDown } from "lucide-react";
 import { UrlInput } from "@/components/UrlInput";
 import { FormatPicker } from "@/components/FormatPicker";
 import { TaskList } from "@/components/TaskList";
 import { History } from "@/components/History";
 import { Settings } from "@/components/Settings";
+import { FileDownload } from "@/components/FileDownload";
 import { useDownloader } from "@/hooks/useDownloader";
 import { cn } from "@/lib/utils";
 
-type Tab = "downloads" | "history";
+type Tab = "downloads" | "files" | "history";
 
 function App() {
   const [showSettings, setShowSettings] = useState(false);
@@ -44,6 +45,18 @@ function App() {
               下载
             </button>
             <button
+              onClick={() => setActiveTab("files")}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                activeTab === "files"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <FileDown size={13} />
+              文件
+            </button>
+            <button
               onClick={() => setActiveTab("history")}
               className={cn(
                 "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
@@ -68,7 +81,12 @@ function App() {
 
       {/* Main content */}
       <main className="flex-1 overflow-y-auto px-6 py-4">
-        <div className="mx-auto max-w-2xl space-y-4">
+        <div
+          className={cn(
+            "mx-auto space-y-4",
+            activeTab === "files" ? "max-w-4xl" : "max-w-2xl"
+          )}
+        >
           {activeTab === "downloads" ? (
             <>
               {/* URL Input */}
@@ -80,6 +98,8 @@ function App() {
               {/* Task List */}
               <TaskList />
             </>
+          ) : activeTab === "files" ? (
+            <FileDownload />
           ) : (
             <History />
           )}

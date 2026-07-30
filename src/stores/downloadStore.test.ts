@@ -44,6 +44,7 @@ function task(id: string, createdAt = 0): DownloadTask {
     id,
     created_at: createdAt,
     url: `https://example.com/${id}`,
+    task_type: "Video",
     title: id,
     format_id: "best",
     is_playlist: false,
@@ -55,6 +56,10 @@ function task(id: string, createdAt = 0): DownloadTask {
     thumbnail: null,
     filepath: `C:\\Downloads\\${id}.mp4`,
     browser: null,
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    temp_filepath: null,
+    aria2_gid: null,
   };
 }
 
@@ -109,6 +114,44 @@ describe("downloadStore", () => {
       invokeMock.mock.calls.filter(([command]) => command === "parse_url")
     ).toHaveLength(2);
     expect(useDownloadStore.getState().videoInfo?.title).toBe("same");
+  });
+
+  it("creates a direct file task and refreshes the queue", async () => {
+    invokeMock.mockImplementation((command) =>
+      command === "get_tasks" ? Promise.resolve([]) : Promise.resolve("file-task")
+    );
+
+    await useDownloadStore
+      .getState()
+      .startFileDownload("https://example.com/archive.zip", "archive.zip");
+
+    expect(invokeMock).toHaveBeenCalledWith("start_file_download", {
+      url: "https://example.com/archive.zip",
+      filename: "archive.zip",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("get_tasks");
+  });
+
+  it("creates a BitTorrent task and refreshes the queue", async () => {
+    const magnet =
+      "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=archive";
+    invokeMock.mockImplementation((command) =>
+      command === "get_tasks" ? Promise.resolve([]) : Promise.resolve("torrent-task")
+    );
+
+    await useDownloadStore.getState().startTorrentDownload(magnet);
+
+    expect(invokeMock).toHaveBeenCalledWith("start_torrent_download", {
+      magnet,
+    });
+  });
+
+  it("opens the managed qBittorrent window on demand", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await useDownloadStore.getState().showQbittorrent();
+
+    expect(invokeMock).toHaveBeenCalledWith("show_qbittorrent");
   });
 
   it("keeps browser fallback available after an authentication failure", async () => {

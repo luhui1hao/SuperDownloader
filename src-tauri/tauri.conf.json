@@ -39,7 +39,8 @@
       "sidecars/yt-dlp",
       "sidecars/ffmpeg",
       "sidecars/ffprobe",
-      "sidecars/deno"
+      "sidecars/deno",
+      "sidecars/aria2c"
     ],
     "resources": {
       "sidecars/avcodec-63.dll": "avcodec-63.dll",
@@ -50,7 +51,8 @@
       "sidecars/swresample-7.dll": "swresample-7.dll",
       "sidecars/swscale-10.dll": "swscale-10.dll",
       "sidecars/ffmpeg-LICENSE.txt": "ffmpeg-LICENSE.txt",
-      "sidecars/deno-LICENSE.txt": "deno-LICENSE.txt"
+      "sidecars/deno-LICENSE.txt": "deno-LICENSE.txt",
+      "sidecars/aria2-LICENSE.txt": "aria2-LICENSE.txt"
     },
     "windows": {
       "nsis": {

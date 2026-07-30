@@ -1,4 +1,4 @@
-use crate::downloader::{DownloadTask, TaskStatus};
+use crate::downloader::{DownloadTask, TaskStatus, TaskType};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -32,11 +32,12 @@ pub(crate) fn load_tasks_from_path(path: &Path) -> HashMap<String, DownloadTask>
                 .and_then(file_modified_millis)
                 .unwrap_or_default();
         }
-        if matches!(
-            task.status,
-            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
-        ) {
-            task.status = TaskStatus::Cancelled;
+        if matches!(task.status, TaskStatus::Pending | TaskStatus::Downloading) {
+            task.status = if task.task_type != TaskType::Video {
+                TaskStatus::Paused
+            } else {
+                TaskStatus::Cancelled
+            };
             task.speed.clear();
             task.eta.clear();
         }
@@ -89,6 +90,44 @@ mod tests {
         let tasks = load_tasks_from_path(&history_path);
 
         assert!(tasks["legacy"].created_at > 0);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn restores_interrupted_direct_file_as_paused() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let history_path = directory.join("tasks.json");
+        let history = serde_json::json!({
+            "file": {
+                "id": "file",
+                "created_at": 1,
+                "url": "https://example.com/archive.zip",
+                "task_type": "File",
+                "title": "archive.zip",
+                "format_id": "direct",
+                "is_playlist": false,
+                "status": "Downloading",
+                "progress": 50.0,
+                "speed": "1 MB/s",
+                "eta": "10s",
+                "error": null,
+                "thumbnail": null,
+                "filepath": "C:\\Downloads\\archive.zip",
+                "browser": null,
+                "downloaded_bytes": 512,
+                "total_bytes": 1024,
+                "temp_filepath": "C:\\Downloads\\archive.zip.superdownloader.part"
+            }
+        });
+        std::fs::write(&history_path, serde_json::to_vec(&history).unwrap()).unwrap();
+
+        let tasks = load_tasks_from_path(&history_path);
+
+        assert_eq!(tasks["file"].status, TaskStatus::Paused);
+        assert!(tasks["file"].speed.is_empty());
+        assert_eq!(tasks["file"].downloaded_bytes, 512);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

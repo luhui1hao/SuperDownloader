@@ -39,10 +39,13 @@ export type TaskStatus =
   | "Failed"
   | "Cancelled";
 
+export type TaskType = "Video" | "File" | "Torrent";
+
 export interface DownloadTask {
   id: string;
   created_at: number;
   url: string;
+  task_type: TaskType;
   title: string;
   format_id: string;
   is_playlist: boolean;
@@ -54,6 +57,10 @@ export interface DownloadTask {
   thumbnail: string | null;
   filepath: string | null;
   browser: string | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+  temp_filepath: string | null;
+  aria2_gid: string | null;
 }
 
 export interface DownloadProgress {
@@ -109,6 +116,15 @@ interface DownloadState {
   cancelParse: () => Promise<void>;
   startDownload: (url: string, formatId: string) => Promise<void>;
   startBatchDownload: (url: string, formatId: string) => Promise<void>;
+  startFileDownload: (url: string, filename?: string) => Promise<void>;
+  startTorrentDownload: (magnet: string) => Promise<void>;
+  pauseFileDownload: (taskId: string) => Promise<void>;
+  resumeFileDownload: (taskId: string) => Promise<void>;
+  cancelFileDownload: (taskId: string) => Promise<void>;
+  pauseTorrentDownload: (taskId: string) => Promise<void>;
+  resumeTorrentDownload: (taskId: string) => Promise<void>;
+  cancelTorrentDownload: (taskId: string) => Promise<void>;
+  showQbittorrent: () => Promise<void>;
   retryDownload: (taskId: string) => Promise<void>;
   cancelDownload: (taskId: string) => Promise<void>;
   openDownload: (taskId: string) => Promise<void>;
@@ -297,6 +313,63 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     }
   },
 
+  startFileDownload: async (url: string, filename) => {
+    try {
+      await invoke<string>("start_file_download", {
+        url,
+        filename: filename?.trim() || null,
+      });
+      await get().refreshTasks();
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      throw new Error(error);
+    }
+  },
+
+  startTorrentDownload: async (magnet: string) => {
+    try {
+      await invoke<string>("start_torrent_download", { magnet });
+      await get().refreshTasks();
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      throw new Error(error);
+    }
+  },
+
+  pauseFileDownload: async (taskId: string) => {
+    await invoke("pause_file_download", { taskId });
+    await get().refreshTasks();
+  },
+
+  resumeFileDownload: async (taskId: string) => {
+    await invoke("resume_file_download", { taskId });
+    await get().refreshTasks();
+  },
+
+  cancelFileDownload: async (taskId: string) => {
+    await invoke("cancel_file_download", { taskId });
+    await get().refreshTasks();
+  },
+
+  pauseTorrentDownload: async (taskId: string) => {
+    await invoke("pause_torrent_download", { taskId });
+    await get().refreshTasks();
+  },
+
+  resumeTorrentDownload: async (taskId: string) => {
+    await invoke("resume_torrent_download", { taskId });
+    await get().refreshTasks();
+  },
+
+  cancelTorrentDownload: async (taskId: string) => {
+    await invoke("cancel_torrent_download", { taskId });
+    await get().refreshTasks();
+  },
+
+  showQbittorrent: async () => {
+    await invoke("show_qbittorrent");
+  },
+
   retryDownload: async (taskId: string) => {
     try {
       const newTaskId = await invoke<string>("retry_download", { taskId });
@@ -462,11 +535,22 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
               if (task.id === progress.task_id) {
                 return {
                   ...task,
-                  progress: Math.max(task.progress, progress.percent),
+                  progress:
+                    task.task_type !== "Video"
+                      ? progress.percent
+                      : Math.max(task.progress, progress.percent),
                   speed: progress.speed,
                   eta: progress.eta,
                   status: progress.status,
                   filepath: progress.filepath ?? task.filepath,
+                  downloaded_bytes:
+                    task.task_type !== "Video"
+                      ? progress.downloaded_bytes
+                      : progress.downloaded_bytes || task.downloaded_bytes,
+                  total_bytes:
+                    task.task_type !== "Video"
+                      ? progress.total_bytes
+                      : progress.total_bytes || task.total_bytes,
                 };
               }
               return task;

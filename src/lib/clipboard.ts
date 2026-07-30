@@ -1,18 +1,19 @@
-import { readText } from "@tauri-apps/plugin-clipboard-manager";
-import { isValidUrl } from "@/lib/platform";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { isDownloadSourceUrl } from "@/lib/platform";
 
 type ClipboardReader = () => Promise<string | null | undefined>;
+type ClipboardWriter = (text: string) => Promise<void>;
 
-const URL_CANDIDATE_PATTERN = /https?:\/\/[^\s<>"']+/giu;
+const URL_CANDIDATE_PATTERN = /(?:https?|magnet):[^\s<>"']+/giu;
 const TRAILING_URL_PUNCTUATION = /[),.;!?，。；！？：）】}]+$/u;
 
 export function extractFirstUrl(text: string): string | null {
   const trimmed = text.trim();
-  if (isValidUrl(trimmed)) return trimmed;
+  if (isDownloadSourceUrl(trimmed)) return trimmed;
 
   for (const match of trimmed.matchAll(URL_CANDIDATE_PATTERN)) {
     const candidate = match[0].replace(TRAILING_URL_PUNCTUATION, "");
-    if (isValidUrl(candidate)) return candidate;
+    if (isDownloadSourceUrl(candidate)) return candidate;
   }
 
   return null;
@@ -32,4 +33,18 @@ export async function readClipboardUrl(
   const url = extractFirstUrl(text);
   if (!url) throw new Error("剪贴板内容中没有有效链接");
   return url;
+}
+
+export async function writeClipboardText(
+  text: string,
+  writer: ClipboardWriter = writeText
+): Promise<void> {
+  const value = text.trim();
+  if (!value) throw new Error("没有可复制的链接");
+
+  try {
+    await writer(value);
+  } catch {
+    throw new Error("无法复制链接，请检查应用权限");
+  }
 }

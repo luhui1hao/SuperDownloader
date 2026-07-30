@@ -1,5 +1,7 @@
 use crate::config::AppConfig;
-use crate::downloader::{sort_tasks_newest_first, DownloadManager, DownloadTask, VideoInfo};
+use crate::downloader::{
+    sort_tasks_newest_first, DownloadManager, DownloadTask, TaskType, VideoInfo,
+};
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
@@ -104,6 +106,45 @@ pub async fn start_batch_download(
 }
 
 #[tauri::command]
+pub async fn start_file_download(
+    url: String,
+    filename: Option<String>,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    std::fs::create_dir_all(&config.download_path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+
+    manager
+        .start_file_download(
+            &app,
+            &url,
+            filename,
+            &config.download_path,
+            &config.proxy,
+            config.max_concurrent,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn start_torrent_download(
+    magnet: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    std::fs::create_dir_all(&config.download_path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    manager
+        .start_torrent_download(&app, &magnet, &config.download_path, &config.proxy)
+        .await
+}
+
+#[tauri::command]
 pub async fn retry_download(
     task_id: String,
     manager: State<'_, DownloadManager>,
@@ -121,6 +162,37 @@ pub async fn retry_download(
             None => return Err("Task not found".to_string()),
         }
     };
+
+    if original_task.task_type == TaskType::File {
+        if original_task.status == crate::downloader::TaskStatus::Completed {
+            let new_task_id = manager
+                .start_file_download(
+                    &app,
+                    &original_task.url,
+                    Some(original_task.title),
+                    &config.download_path,
+                    &config.proxy,
+                    config.max_concurrent,
+                )
+                .await?;
+            manager.remove_task(&task_id).await?;
+            return Ok(new_task_id);
+        }
+        manager
+            .retry_file_download(&app, &task_id, &config.proxy)
+            .await?;
+        return Ok(task_id);
+    }
+
+    if original_task.task_type == TaskType::Torrent {
+        if original_task.status == crate::downloader::TaskStatus::Completed {
+            return Err("Completed BitTorrent tasks must be added again".to_string());
+        }
+        manager
+            .resume_torrent_download(&app, &task_id, &config.download_path, &config.proxy)
+            .await?;
+        return Ok(task_id);
+    }
 
     let new_task_id = manager
         .start_download(
@@ -140,6 +212,73 @@ pub async fn retry_download(
 
     manager.remove_task(&task_id).await?;
     Ok(new_task_id)
+}
+
+#[tauri::command]
+pub async fn pause_file_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    manager.pause_file_download(&app, &task_id).await
+}
+
+#[tauri::command]
+pub async fn resume_file_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    manager
+        .resume_file_download(&app, &task_id, &config.proxy)
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_file_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    manager.cancel_file_download(&app, &task_id).await
+}
+
+#[tauri::command]
+pub async fn pause_torrent_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    manager.pause_torrent_download(&app, &task_id).await
+}
+
+#[tauri::command]
+pub async fn resume_torrent_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    manager
+        .resume_torrent_download(&app, &task_id, &config.download_path, &config.proxy)
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_torrent_download(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    manager.cancel_torrent_download(&app, &task_id).await
+}
+
+#[tauri::command]
+pub async fn show_qbittorrent(manager: State<'_, DownloadManager>) -> Result<(), String> {
+    manager.show_qbittorrent().await
 }
 
 #[tauri::command]

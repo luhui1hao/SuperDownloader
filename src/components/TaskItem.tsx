@@ -14,6 +14,7 @@ import {
 import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
 
 type ActionName = "open" | "reveal" | "retry" | "remove" | "cancel";
 
@@ -109,6 +110,7 @@ export function TaskItem({ task }: { task: DownloadTask }) {
   } = useDownloadStore();
   const [pendingAction, setPendingAction] = useState<ActionName | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const { onContextMenu, contextMenu } = useTaskLinkContextMenu(task.url);
   const platform = detectPlatform(task.url);
 
   const runAction = async (name: ActionName, action: () => Promise<void>) => {
@@ -145,7 +147,10 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           : "正在准备媒体...";
 
   return (
-    <div className="group rounded-xl border bg-card p-3 transition-all hover:shadow-sm">
+    <div
+      onContextMenu={onContextMenu}
+      className="group rounded-xl border bg-card p-3 transition-all hover:shadow-sm"
+    >
       <div className="flex items-center gap-3">
         {task.thumbnail ? (
           <img
@@ -287,6 +292,7 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           </div>
         </div>
       </div>
+      {contextMenu}
     </div>
   );
 }

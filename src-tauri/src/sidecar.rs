@@ -257,6 +257,42 @@ pub(crate) fn find_deno() -> Option<PathBuf> {
     )
 }
 
+pub(crate) fn find_aria2c() -> Option<PathBuf> {
+    find_binary(
+        if cfg!(windows) {
+            "aria2c.exe"
+        } else {
+            "aria2c"
+        },
+        "aria2c-x86_64-pc-windows-msvc.exe",
+    )
+}
+
+pub(crate) fn find_qbittorrent() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        for variable in ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
+            if let Some(root) = std::env::var_os(variable) {
+                let candidate = PathBuf::from(root)
+                    .join("qBittorrent")
+                    .join("qbittorrent.exe");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    find_binary(
+        if cfg!(windows) {
+            "qbittorrent.exe"
+        } else {
+            "qbittorrent"
+        },
+        "qbittorrent.exe",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,8 +4,9 @@ import { TaskItem } from "./TaskItem";
 
 export function TaskList() {
   const { tasks } = useDownloadStore();
+  const videoTasks = tasks.filter((task) => task.task_type === "Video");
 
-  if (tasks.length === 0) {
+  if (videoTasks.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
         <DownloadCloud size={48} strokeWidth={1} className="mb-4 opacity-40" />
@@ -25,13 +26,13 @@ export function TaskList() {
         </h2>
         <span className="text-xs text-muted-foreground">
           {
-            tasks.filter(
+            videoTasks.filter(
               (t) => t.status === "Downloading" || t.status === "Pending"
             ).length
           } 个进行中
         </span>
       </div>
-      {tasks.map((task) => (
+      {videoTasks.map((task) => (
         <TaskItem key={task.id} task={task} />
       ))}
     </div>

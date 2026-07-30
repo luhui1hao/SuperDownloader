@@ -60,4 +60,17 @@ export function isValidUrl(str: string): boolean {
   }
 }
 
+export function isDownloadSourceUrl(str: string): boolean {
+  try {
+    const url = new URL(str);
+    if (url.protocol === "http:" || url.protocol === "https:") return true;
+    return (
+      url.protocol === "magnet:" &&
+      url.searchParams.getAll("xt").some((value) => /^urn:btih:/i.test(value))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export { PLATFORMS };

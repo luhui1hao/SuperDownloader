@@ -1,8 +1,10 @@
+mod aria2;
 mod atomic_file;
 mod commands;
 mod config;
 mod douyin_cookies;
 mod downloader;
+mod qbittorrent;
 mod sidecar;
 mod task_store;
 mod zhihu;
@@ -36,8 +38,17 @@ pub fn run() {
             commands::update_ytdlp,
             commands::start_download,
             commands::start_batch_download,
+            commands::start_file_download,
+            commands::start_torrent_download,
             commands::retry_download,
             commands::cancel_download,
+            commands::pause_file_download,
+            commands::resume_file_download,
+            commands::cancel_file_download,
+            commands::pause_torrent_download,
+            commands::resume_torrent_download,
+            commands::cancel_torrent_download,
+            commands::show_qbittorrent,
             commands::get_tasks,
             commands::open_download,
             commands::reveal_download,
