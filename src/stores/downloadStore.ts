@@ -1,7 +1,8 @@
 import { create } from "zustand";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { check, DownloadEvent } from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 
 export interface VideoFormat {
   format_id: string;
@@ -87,11 +88,14 @@ export interface AppConfig {
 export type AppUpdateResult =
   | {
       status: "not_available";
+      currentVersion: string;
       message: string;
     }
   | {
       status: "installed";
+      currentVersion: string;
       message: string;
+      notes: string | null;
       version: string;
     };
 
@@ -107,6 +111,7 @@ interface DownloadState {
 
   // Config
   config: AppConfig | null;
+  appVersion: string | null;
 
   // UI state
   selectedFormat: string;
@@ -132,6 +137,7 @@ interface DownloadState {
   removeTask: (taskId: string) => Promise<void>;
   refreshTasks: () => Promise<void>;
   loadConfig: () => Promise<void>;
+  loadAppVersion: () => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
   updateYtdlp: () => Promise<string>;
   installAppUpdate: (onProgress?: (message: string) => void) => Promise<AppUpdateResult>;
@@ -174,6 +180,20 @@ function mergeRefreshedTasks(
   );
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function updateInstallError(error: unknown): Error {
+  const message = errorMessage(error);
+  if (message.toLowerCase().includes("signature")) {
+    return new Error(
+      "更新包签名验证失败，请稍后重试或从 GitHub Releases 手动下载安装"
+    );
+  }
+  return new Error(`安装应用更新失败：${message}`);
+}
+
 export const useDownloadStore = create<DownloadState>((set, get) => ({
   videoInfo: null,
   isParsing: false,
@@ -181,6 +201,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   authRequiredUrl: null,
   tasks: [],
   config: null,
+  appVersion: null,
   selectedFormat: "best",
 
   parseUrl: async (url: string, browser) => {
@@ -438,20 +459,40 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     }
   },
 
+  loadAppVersion: async () => {
+    const appVersion = await getVersion();
+    set({ appVersion });
+  },
+
   updateYtdlp: async () => invoke<string>("update_ytdlp"),
 
   installAppUpdate: async (onProgress) => {
-    const update = await check({ timeout: 30000 });
+    onProgress?.("正在检查应用更新");
+
+    let currentVersion = get().appVersion;
+    if (!currentVersion) {
+      currentVersion = await getVersion();
+      set({ appVersion: currentVersion });
+    }
+
+    let update;
+    try {
+      update = await check({ timeout: 30000 });
+    } catch (error) {
+      throw new Error(`无法检查应用更新：${errorMessage(error)}`);
+    }
+
     if (!update) {
       return {
         status: "not_available",
-        message: "当前已是最新版本",
+        currentVersion,
+        message: `当前已是最新版本 ${currentVersion}`,
       };
     }
 
     let downloaded = 0;
     let total: number | undefined;
-    onProgress?.(`发现新版本 ${update.version}，开始下载`);
+    onProgress?.(`发现新版本 ${update.version}`);
 
     const describeProgress = (event: DownloadEvent) => {
       switch (event.event) {
@@ -474,14 +515,24 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
           }
           break;
         case "Finished":
-          onProgress?.("下载完成，正在安装");
+          onProgress?.(`下载完成，正在安装 ${update.version}`);
           break;
       }
     };
 
-    await update.downloadAndInstall(describeProgress, { timeout: 120000 });
+    try {
+      await update.downloadAndInstall(describeProgress, { timeout: 120000 });
+    } catch (error) {
+      throw updateInstallError(error);
+    }
+
     return {
       status: "installed",
+      currentVersion: update.currentVersion || currentVersion,
+      notes:
+        typeof update.body === "string" && update.body.trim()
+          ? update.body.trim()
+          : null,
       version: update.version,
       message: `版本 ${update.version} 已安装，重启后生效`,
     };

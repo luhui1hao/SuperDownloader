@@ -1,17 +1,24 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FolderOpen, RefreshCw, Save, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useDownloadStore, AppConfig } from "@/stores/downloadStore";
 
 export function Settings({ onClose }: { onClose: () => void }) {
-  const { config, saveConfig, updateYtdlp, installAppUpdate } =
-    useDownloadStore();
+  const {
+    appVersion,
+    config,
+    installAppUpdate,
+    loadAppVersion,
+    saveConfig,
+    updateYtdlp,
+  } = useDownloadStore();
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isAppUpdating, setIsAppUpdating] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [appUpdateStatus, setAppUpdateStatus] = useState<string | null>(null);
+  const [appUpdateNotes, setAppUpdateNotes] = useState<string | null>(null);
   const [localConfig, setLocalConfig] = useState<AppConfig>(
     config || {
       download_path: "",
@@ -23,6 +30,22 @@ export function Settings({ onClose }: { onClose: () => void }) {
       auto_update_ytdlp: true,
     }
   );
+
+  useEffect(() => {
+    let mounted = true;
+    void loadAppVersion().catch((error) => {
+      if (mounted) {
+        setAppUpdateStatus(
+          `无法读取当前版本：${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [loadAppVersion]);
 
   const handleChoosePath = async () => {
     const selected = await open({
@@ -66,9 +89,13 @@ export function Settings({ onClose }: { onClose: () => void }) {
     if (isAppUpdating) return;
     setIsAppUpdating(true);
     setAppUpdateStatus(null);
+    setAppUpdateNotes(null);
     try {
       const result = await installAppUpdate(setAppUpdateStatus);
       setAppUpdateStatus(result.message);
+      if (result.status === "installed") {
+        setAppUpdateNotes(result.notes);
+      }
     } catch (error) {
       setAppUpdateStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -98,7 +125,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 <div className="min-w-0">
                   <h3 className="text-sm font-medium">应用更新</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    检查并安装 SuperDownloader 新版本
+                    当前版本 {appVersion ?? "读取中"}
                   </p>
                 </div>
                 <button
@@ -115,9 +142,20 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
               {appUpdateStatus && (
-                <p className="mt-2 text-xs text-muted-foreground">
+                <p
+                  className="mt-2 text-xs text-muted-foreground"
+                  aria-live="polite"
+                >
                   {appUpdateStatus}
                 </p>
+              )}
+              {appUpdateNotes && (
+                <div className="mt-2 border-t pt-2 text-xs">
+                  <p className="font-medium">更新说明</p>
+                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                    {appUpdateNotes}
+                  </p>
+                </div>
               )}
             </div>
 

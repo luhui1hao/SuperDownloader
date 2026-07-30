@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { checkMock, getVersionMock, invokeMock } = vi.hoisted(() => ({
+  checkMock: vi.fn(),
+  getVersionMock: vi.fn(),
+  invokeMock: vi.fn(),
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: getVersionMock }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: checkMock }));
 
 import {
   type DownloadTask,
@@ -65,8 +71,11 @@ function task(id: string, createdAt = 0): DownloadTask {
 
 describe("downloadStore", () => {
   beforeEach(() => {
+    checkMock.mockReset();
+    getVersionMock.mockReset();
     invokeMock.mockReset();
     useDownloadStore.setState({
+      appVersion: null,
       videoInfo: null,
       isParsing: false,
       parseError: null,
@@ -75,6 +84,95 @@ describe("downloadStore", () => {
       config: null,
       selectedFormat: "best",
     });
+  });
+
+  it("loads and stores the installed application version", async () => {
+    getVersionMock.mockResolvedValue("0.2.2");
+
+    await useDownloadStore.getState().loadAppVersion();
+
+    expect(useDownloadStore.getState().appVersion).toBe("0.2.2");
+  });
+
+  it("reports the installed version when no update is available", async () => {
+    getVersionMock.mockResolvedValue("0.2.2");
+    checkMock.mockResolvedValue(null);
+    const progress = vi.fn();
+
+    const result = await useDownloadStore
+      .getState()
+      .installAppUpdate(progress);
+
+    expect(result).toEqual({
+      status: "not_available",
+      currentVersion: "0.2.2",
+      message: "当前已是最新版本 0.2.2",
+    });
+    expect(progress).toHaveBeenCalledWith("正在检查应用更新");
+  });
+
+  it("preserves release notes and reports download and install progress", async () => {
+    getVersionMock.mockResolvedValue("0.2.2");
+    const downloadAndInstall = vi.fn(
+      async (onEvent: (event: unknown) => void) => {
+        onEvent({ event: "Started", data: { contentLength: 100 } });
+        onEvent({ event: "Progress", data: { chunkLength: 40 } });
+        onEvent({ event: "Progress", data: { chunkLength: 60 } });
+        onEvent({ event: "Finished" });
+      }
+    );
+    checkMock.mockResolvedValue({
+      body: "修复 BT 下载稳定性",
+      currentVersion: "0.2.2",
+      downloadAndInstall,
+      version: "0.2.3",
+    });
+    const messages: string[] = [];
+
+    const result = await useDownloadStore
+      .getState()
+      .installAppUpdate((message) => messages.push(message));
+
+    expect(result).toEqual({
+      status: "installed",
+      currentVersion: "0.2.2",
+      message: "版本 0.2.3 已安装，重启后生效",
+      notes: "修复 BT 下载稳定性",
+      version: "0.2.3",
+    });
+    expect(messages).toEqual([
+      "正在检查应用更新",
+      "发现新版本 0.2.3",
+      "正在下载 0.2.3，0%",
+      "正在下载 0.2.3，40%",
+      "正在下载 0.2.3，99%",
+      "下载完成，正在安装 0.2.3",
+    ]);
+  });
+
+  it("explains update-service check failures", async () => {
+    getVersionMock.mockResolvedValue("0.2.2");
+    checkMock.mockRejectedValue(new Error("network offline"));
+
+    await expect(
+      useDownloadStore.getState().installAppUpdate()
+    ).rejects.toThrow("无法检查应用更新：network offline");
+  });
+
+  it("explains updater signature failures", async () => {
+    getVersionMock.mockResolvedValue("0.2.2");
+    checkMock.mockResolvedValue({
+      body: null,
+      currentVersion: "0.2.2",
+      downloadAndInstall: vi
+        .fn()
+        .mockRejectedValue(new Error("signature verification failed")),
+      version: "0.2.3",
+    });
+
+    await expect(
+      useDownloadStore.getState().installAppUpdate()
+    ).rejects.toThrow("更新包签名验证失败");
   });
 
   it("ignores a stale parse response", async () => {
