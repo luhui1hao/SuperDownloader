@@ -7,7 +7,9 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "externalBin": ["sidecars/yt-dlp"],
-    "resources": null,
+    "resources": {
+      "yt-dlp-plugins": "yt-dlp-plugins"
+    },
     "windows": null
   },
   "plugins": {

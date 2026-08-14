@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ClipboardPaste, Link, Loader2, LogIn } from "lucide-react";
+import { ClipboardPaste, FileKey, Link, Loader2, LogIn } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform, isValidUrl } from "@/lib/platform";
 import { readClipboardUrl } from "@/lib/clipboard";
@@ -32,6 +33,20 @@ export function UrlInput() {
       clearVideoInfo();
       setUrl(value);
       await parseUrl(value);
+    } catch (error) {
+      setClipboardError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const handleCookieFile = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Netscape Cookie File", extensions: ["txt"] }],
+      });
+      if (typeof selected !== "string") return;
+      await parseUrl(authRequiredUrl || url.trim(), undefined, selected);
     } catch (error) {
       setClipboardError(error instanceof Error ? error.message : String(error));
     }
@@ -108,6 +123,22 @@ export function UrlInput() {
           >
             <LogIn size={14} />
             使用 Edge 登录状态
+          </button>
+          <button
+            type="button"
+            onClick={() => void parseUrl(authRequiredUrl, "firefox")}
+            className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent"
+          >
+            <LogIn size={14} />
+            使用 Firefox 登录状态
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCookieFile()}
+            className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent"
+          >
+            <FileKey size={14} />
+            选择 cookies.txt
           </button>
         </div>
       )}

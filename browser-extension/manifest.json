@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "SuperDownloader YouTube Session Bridge",
+  "description": "Synchronizes only YouTube/Google login cookies with SuperDownloader on this computer.",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7A8Ffr6Xel4m5Dj9Ym6kh3yctHkgH5vR/OaPHmn4SUr4Tc8wGCTZFnMjRW9SD6X/FVyXFMQCTGG5ul75Fg5x4hbGWGkPoUuuXYS3oroIBeJaWhtJfeZ45Wq8LhVgXH92ySqtMZbkMZFqqjyCuduhBR8MORtNEPZAxsQFJz0YQN/fS127AtzuAoHYMibeRYriJawXp4GycD5xKCxi3iDQar0fRgSD6y9unJRYmMNNqPQLaXnSlmHkyETzFVtMhFNfT8rpZwFrs7Rv4U4LpinMo3OU3SMwGkgvMJZQ2IZGYlizA//lDrGRnkVr2LnoBnYPzIivx0JHvvOYkQ0Tsq8rHwIDAQAB",
+  "permissions": [
+    "alarms",
+    "cookies",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://youtube.com/*",
+    "https://*.youtube.com/*",
+    "https://google.com/*",
+    "https://*.google.com/*",
+    "https://googleusercontent.com/*",
+    "https://*.googleusercontent.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

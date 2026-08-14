@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Images,
   ListVideo,
   Loader2,
   SlidersHorizontal,
@@ -21,12 +22,16 @@ export function FormatPicker() {
     setSelectedFormat,
     startDownload,
     startBatchDownload,
+    startImageDownload,
     clearVideoInfo,
   } = useDownloadStore();
 
   if (!videoInfo) return null;
 
   const platform = detectPlatform(videoInfo.webpage_url);
+  const isImage = videoInfo.media_type === "Image";
+  const imageCount = videoInfo.playlist_count || 1;
+  const currentImage = Math.min(videoInfo.current_index || 1, imageCount);
   const combinedFormats = videoInfo.formats.filter(
     (format) => format.vcodec !== "none" && format.acodec !== "none"
   );
@@ -57,7 +62,9 @@ export function FormatPicker() {
     if (pendingAction) return;
     setPendingAction(playlist ? "playlist" : "single");
     try {
-      if (playlist) {
+      if (isImage) {
+        await startImageDownload(playlist);
+      } else if (playlist) {
         await startBatchDownload(
           videoInfo.playlist_url || videoInfo.webpage_url,
           selectedFormat
@@ -73,8 +80,11 @@ export function FormatPicker() {
     }
   };
 
-  const primaryLabel =
-    selectedFormat === "best" || selectedFormat === "bestvideo+bestaudio"
+  const primaryLabel = isImage
+    ? imageCount > 1
+      ? "下载当前图片"
+      : "下载图片"
+    : selectedFormat === "best" || selectedFormat === "bestvideo+bestaudio"
       ? "下载最高画质"
       : "下载所选格式";
 
@@ -98,7 +108,12 @@ export function FormatPicker() {
               >
                 {platform.icon} {platform.name}
               </span>
-              {videoInfo.is_playlist && (
+              {isImage && (
+                <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
+                  {imageCount > 1 ? `图片集 (${imageCount} 张)` : "图片"}
+                </span>
+              )}
+              {!isImage && videoInfo.is_playlist && (
                 <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
                   播放列表 ({videoInfo.playlist_count || "多"} 项)
                 </span>
@@ -109,7 +124,12 @@ export function FormatPicker() {
                 ? videoInfo.playlist_title || videoInfo.title
                 : videoInfo.title}
             </h3>
-            {videoInfo.is_playlist &&
+            {isImage && imageCount > 1 && (
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                当前第 {currentImage} 张，共 {imageCount} 张
+              </p>
+            )}
+            {!isImage && videoInfo.is_playlist &&
               videoInfo.playlist_title &&
               videoInfo.playlist_title !== videoInfo.title && (
                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -144,7 +164,7 @@ export function FormatPicker() {
           {pendingAction === "single" ? "正在创建任务..." : primaryLabel}
         </button>
 
-        {videoInfo.is_playlist && (
+        {((isImage && imageCount > 1) || (!isImage && videoInfo.is_playlist)) && (
           <button
             type="button"
             onClick={() => void runDownload(true)}
@@ -154,14 +174,14 @@ export function FormatPicker() {
             {pendingAction === "playlist" ? (
               <Loader2 size={16} className="animate-spin" />
             ) : (
-              <ListVideo size={16} />
+              isImage ? <Images size={16} /> : <ListVideo size={16} />
             )}
-            下载整个列表
+            {isImage ? "下载全部图片" : "下载整个列表"}
           </button>
         )}
       </div>
 
-      <button
+      {!isImage && <button
         type="button"
         onClick={() => setShowAdvanced((visible) => !visible)}
         className="mt-3 flex h-8 items-center gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
@@ -169,9 +189,9 @@ export function FormatPicker() {
         <SlidersHorizontal size={14} />
         高级选项
         {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-      </button>
+      </button>}
 
-      {showAdvanced && (
+      {!isImage && showAdvanced && (
         <div className="space-y-3 border-t pt-3">
           <FormatGroup title="自动选择">
             <FormatButton

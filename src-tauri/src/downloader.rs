@@ -48,6 +48,13 @@ pub struct VideoFormat {
     pub acodec: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum MediaType {
+    #[default]
+    Video,
+    Image,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub id: String,
@@ -59,10 +66,13 @@ pub struct VideoInfo {
     pub playlist_url: Option<String>,
     pub playlist_title: Option<String>,
     pub formats: Vec<VideoFormat>,
+    pub media_type: MediaType,
     pub is_playlist: bool,
     pub playlist_count: Option<u32>,
+    pub current_index: Option<u32>,
     pub ffmpeg_available: bool,
     pub browser_used: Option<String>,
+    pub browser_cookie_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -79,6 +89,7 @@ pub enum TaskStatus {
 pub enum TaskType {
     #[default]
     Video,
+    Image,
     File,
     Torrent,
 }
@@ -114,6 +125,10 @@ pub struct DownloadTask {
     pub format_id: String,
     #[serde(default)]
     pub is_playlist: bool,
+    #[serde(default)]
+    pub playlist_index: Option<u32>,
+    #[serde(default)]
+    pub playlist_count: Option<u32>,
     pub status: TaskStatus,
     pub progress: f64,
     pub speed: String,
@@ -123,6 +138,8 @@ pub struct DownloadTask {
     pub filepath: Option<String>,
     #[serde(default)]
     pub browser: Option<String>,
+    #[serde(default)]
+    pub browser_cookie_file: Option<String>,
     #[serde(default)]
     pub downloaded_bytes: u64,
     #[serde(default)]
@@ -248,6 +265,7 @@ pub struct DownloadManager {
 #[derive(Clone)]
 struct DownloadRuntime {
     ytdlp_path: PathBuf,
+    ytdlp_plugin_dir: Option<PathBuf>,
     ffmpeg_path: Option<PathBuf>,
     deno_path: Option<PathBuf>,
     douyin_cookie_gate: Arc<Mutex<()>>,
@@ -267,12 +285,15 @@ struct ActiveParse {
 struct DownloadJob {
     task_id: String,
     url: String,
+    task_type: TaskType,
     format_id: String,
     is_playlist: bool,
+    playlist_index: Option<u32>,
     download_path: String,
     filename_template: String,
     proxy: String,
     browser: Option<String>,
+    browser_cookie_file: Option<String>,
 }
 
 struct DownloadOutcome {
@@ -321,6 +342,51 @@ fn append_output_encoding_args(args: &mut Vec<String>) {
     args.push("utf-8".to_string());
 }
 
+fn append_plugin_args(args: &mut Vec<String>, plugin_dir: Option<&Path>) {
+    let Some(plugin_dir) = plugin_dir else {
+        return;
+    };
+
+    args.push("--plugin-dirs".to_string());
+    args.push(plugin_dir.to_string_lossy().to_string());
+}
+
+fn instagram_carousel_index(value: &str) -> Option<u32> {
+    let parsed = url::Url::parse(value).ok()?;
+    let host = parsed.host_str()?;
+    if host != "instagram.com" && !host.ends_with(".instagram.com") {
+        return None;
+    }
+    if !parsed.path_segments()?.any(|segment| segment == "p") {
+        return None;
+    }
+
+    parsed
+        .query_pairs()
+        .find(|(key, _)| key == "img_index")
+        .and_then(|(_, value)| value.parse::<u32>().ok())
+        .filter(|index| *index > 0)
+}
+
+fn append_parse_item_args(args: &mut Vec<String>, url: &str) {
+    if let Some(index) = instagram_carousel_index(url) {
+        args.push("--playlist-items".to_string());
+        args.push(index.to_string());
+    } else {
+        args.push("--playlist-end".to_string());
+        args.push("1".to_string());
+    }
+}
+
+fn append_download_item_args(args: &mut Vec<String>, playlist_index: Option<u32>) {
+    let Some(index) = playlist_index else {
+        return;
+    };
+
+    args.push("--playlist-items".to_string());
+    args.push(index.to_string());
+}
+
 fn append_cookie_args(args: &mut Vec<String>, source: Option<CookieSource<'_>>) {
     match source {
         Some(CookieSource::Browser(browser)) => {
@@ -359,6 +425,7 @@ impl DownloadManager {
             qbittorrent: QbittorrentClient::new(crate::sidecar::find_qbittorrent()),
             runtime: DownloadRuntime {
                 ytdlp_path: crate::sidecar::find_ytdlp(),
+                ytdlp_plugin_dir: crate::sidecar::find_ytdlp_plugin_dir(),
                 ffmpeg_path: crate::sidecar::find_ffmpeg(),
                 deno_path: crate::sidecar::find_deno(),
                 douyin_cookie_gate: Arc::new(Mutex::new(())),
@@ -399,7 +466,7 @@ impl DownloadManager {
                 task.status,
                 TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
             ) {
-                task.status = if task.task_type != TaskType::Video {
+                task.status = if matches!(task.task_type, TaskType::File | TaskType::Torrent) {
                     TaskStatus::Paused
                 } else {
                     TaskStatus::Cancelled
@@ -455,6 +522,7 @@ impl DownloadManager {
         url: &str,
         proxy: &str,
         browser: Option<&str>,
+        cookie_file: Option<&Path>,
     ) -> Result<VideoInfo, String> {
         let url = normalize_media_url(url);
         validate_media_url(&url)?;
@@ -468,7 +536,7 @@ impl DownloadManager {
         }
 
         let result = self
-            .parse_url_for_request(request_id, &url, proxy, browser)
+            .parse_url_for_request(request_id, &url, proxy, browser, cookie_file)
             .await;
         finish_parse_request(&self.active_parse, request_id).await;
         result
@@ -480,6 +548,7 @@ impl DownloadManager {
         url: &str,
         proxy: &str,
         browser: Option<&str>,
+        cookie_file: Option<&Path>,
     ) -> Result<VideoInfo, String> {
         if crate::zhihu::is_answer_url(url) {
             let answer =
@@ -504,17 +573,24 @@ impl DownloadManager {
         } else {
             None
         };
-        let mut output = self
-            .video_info_output(
-                request_id,
-                url,
-                proxy,
+        let browser_cookie_path = cookie_file
+            .map(Path::to_path_buf)
+            .or_else(|| crate::browser_cookies::existing_cookie_file_for_url(url));
+        let initial_cookie_source = browser_cookie_path
+            .as_deref()
+            .map(CookieSource::File)
+            .or_else(|| {
                 initial_douyin_cookie_path
                     .as_deref()
-                    .map(CookieSource::File),
-            )
+                    .map(CookieSource::File)
+            });
+        let mut output = self
+            .video_info_output(request_id, url, proxy, initial_cookie_source)
             .await?;
         let mut browser_used = None;
+        let browser_cookie_file = browser_cookie_path
+            .as_deref()
+            .map(|path| path.to_string_lossy().to_string());
         if !output.status.success()
             && crate::douyin_cookies::is_douyin_url(url)
             && is_fresh_cookie_error(&String::from_utf8_lossy(&output.stderr))
@@ -548,6 +624,9 @@ impl DownloadManager {
             }
             if let Some(error) = classify_media_access_error(&stderr) {
                 if error.starts_with(DRM_PROTECTED_MARKER) {
+                    return Err(error);
+                }
+                if browser_cookie_path.is_some() {
                     return Err(error);
                 }
                 let Some(browser) = browser else {
@@ -593,6 +672,7 @@ impl DownloadManager {
             url,
             self.runtime.ffmpeg_path.is_some(),
             browser_used,
+            browser_cookie_file,
         ))
     }
 
@@ -607,10 +687,12 @@ impl DownloadManager {
             "--dump-single-json".to_string(),
             "--no-download".to_string(),
             "--no-warnings".to_string(),
-            "--playlist-end".to_string(),
-            "1".to_string(),
+            "-f".to_string(),
+            "image/bv*+ba/b".to_string(),
         ];
+        append_parse_item_args(&mut args, url);
         append_output_encoding_args(&mut args);
+        append_plugin_args(&mut args, self.runtime.ytdlp_plugin_dir.as_deref());
         if !proxy.is_empty() {
             args.push("--proxy".to_string());
             args.push(proxy.to_string());
@@ -682,8 +764,111 @@ impl DownloadManager {
         title: Option<String>,
         thumbnail: Option<String>,
         browser: Option<String>,
+        browser_cookie_file: Option<String>,
         format_id: &str,
         is_playlist: bool,
+        download_path: &str,
+        filename_template: &str,
+        proxy: &str,
+        max_concurrent: u32,
+    ) -> Result<String, String> {
+        self.enqueue_ytdlp_download(
+            app,
+            url,
+            title,
+            thumbnail,
+            browser,
+            browser_cookie_file,
+            format_id,
+            TaskType::Video,
+            is_playlist,
+            None,
+            None,
+            download_path,
+            filename_template,
+            proxy,
+            max_concurrent,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_image_download(
+        &self,
+        app: &AppHandle,
+        url: &str,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        browser: Option<String>,
+        browser_cookie_file: Option<String>,
+        current_index: u32,
+        playlist_count: u32,
+        all: bool,
+        download_path: &str,
+        filename_template: &str,
+        proxy: &str,
+        max_concurrent: u32,
+    ) -> Result<Vec<String>, String> {
+        let playlist_count = playlist_count.clamp(1, 100);
+        let current_index = current_index.clamp(1, playlist_count);
+        let indexes: Vec<u32> = if all {
+            (1..=playlist_count).collect()
+        } else {
+            vec![current_index]
+        };
+        let base_title = title
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| image_base_title(&value).to_string())
+            .unwrap_or_else(|| url.to_string());
+        let mut task_ids = Vec::with_capacity(indexes.len());
+
+        for index in indexes {
+            let item_title = if playlist_count > 1 {
+                format!("{base_title} (图片 {index}/{playlist_count})")
+            } else {
+                base_title.clone()
+            };
+            let item_filename_template =
+                image_filename_template(filename_template, index, playlist_count);
+            let task_id = self
+                .enqueue_ytdlp_download(
+                    app,
+                    url,
+                    Some(item_title),
+                    thumbnail.clone(),
+                    browser.clone(),
+                    browser_cookie_file.clone(),
+                    "image",
+                    TaskType::Image,
+                    false,
+                    Some(index),
+                    Some(playlist_count),
+                    download_path,
+                    &item_filename_template,
+                    proxy,
+                    max_concurrent,
+                )
+                .await?;
+            task_ids.push(task_id);
+        }
+
+        Ok(task_ids)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn enqueue_ytdlp_download(
+        &self,
+        app: &AppHandle,
+        url: &str,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        browser: Option<String>,
+        browser_cookie_file: Option<String>,
+        format_id: &str,
+        task_type: TaskType,
+        is_playlist: bool,
+        playlist_index: Option<u32>,
+        playlist_count: Option<u32>,
         download_path: &str,
         filename_template: &str,
         proxy: &str,
@@ -707,12 +892,14 @@ impl DownloadManager {
             id: task_id.clone(),
             created_at: unix_timestamp_millis(),
             url: url.clone(),
-            task_type: TaskType::Video,
+            task_type: task_type.clone(),
             title: title
                 .filter(|value| !value.trim().is_empty())
                 .unwrap_or_else(|| url.clone()),
             format_id: format_id.to_string(),
             is_playlist,
+            playlist_index,
+            playlist_count,
             status: TaskStatus::Pending,
             progress: 0.0,
             speed: String::new(),
@@ -721,6 +908,7 @@ impl DownloadManager {
             thumbnail,
             filepath: None,
             browser: browser.clone(),
+            browser_cookie_file: browser_cookie_file.clone(),
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: None,
@@ -746,12 +934,15 @@ impl DownloadManager {
         let job = DownloadJob {
             task_id: task_id.clone(),
             url,
+            task_type,
             format_id: format_id.to_string(),
             is_playlist,
+            playlist_index,
             download_path: download_path.to_string(),
             filename_template: filename_template.to_string(),
             proxy: proxy.to_string(),
             browser,
+            browser_cookie_file,
         };
 
         tauri::async_runtime::spawn(run_download(
@@ -797,6 +988,8 @@ impl DownloadManager {
             title: filename,
             format_id: "direct".to_string(),
             is_playlist: false,
+            playlist_index: None,
+            playlist_count: None,
             status: TaskStatus::Pending,
             progress: 0.0,
             speed: String::new(),
@@ -805,6 +998,7 @@ impl DownloadManager {
             thumbnail: None,
             filepath: Some(filepath.to_string_lossy().to_string()),
             browser: None,
+            browser_cookie_file: None,
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: Some(temp_filepath.to_string_lossy().to_string()),
@@ -850,6 +1044,8 @@ impl DownloadManager {
             title: "正在获取种子元数据".to_string(),
             format_id: "torrent".to_string(),
             is_playlist: false,
+            playlist_index: None,
+            playlist_count: None,
             status: TaskStatus::Pending,
             progress: 0.0,
             speed: String::new(),
@@ -858,6 +1054,7 @@ impl DownloadManager {
             thumbnail: None,
             filepath: None,
             browser: None,
+            browser_cookie_file: None,
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: None,
@@ -1385,6 +1582,8 @@ impl DownloadManager {
             },
         ];
         append_output_encoding_args(&mut args);
+        append_plugin_args(&mut args, self.runtime.ytdlp_plugin_dir.as_deref());
+        append_download_item_args(&mut args, task.playlist_index);
         append_metadata_override_args(&mut args, &source);
         if !config.proxy.is_empty() {
             args.push("--proxy".to_string());
@@ -1392,6 +1591,14 @@ impl DownloadManager {
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
         if let Some(cookie_path) = crate::douyin_cookies::existing_cookie_file(&task.url) {
+            args.push("--cookies".to_string());
+            args.push(cookie_path.to_string_lossy().to_string());
+        } else if let Some(cookie_path) = task
+            .browser_cookie_file
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+        {
             args.push("--cookies".to_string());
             args.push(cookie_path.to_string_lossy().to_string());
         } else if let Some(browser) = task.browser.as_deref() {
@@ -1441,6 +1648,38 @@ impl DownloadManager {
             return Err(error);
         }
         Ok(())
+    }
+
+    pub async fn clear_history(&self) -> Result<usize, String> {
+        let mut tasks = self.tasks.lock().await;
+        let terminal_ids = tasks
+            .iter()
+            .filter(|(_, task)| {
+                matches!(
+                    task.status,
+                    TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
+                )
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+
+        if terminal_ids.is_empty() {
+            return Ok(0);
+        }
+
+        let removed = terminal_ids
+            .into_iter()
+            .filter_map(|id| tasks.remove(&id).map(|task| (id, task)))
+            .collect::<Vec<_>>();
+
+        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+            for (id, task) in removed {
+                tasks.insert(id, task);
+            }
+            return Err(error);
+        }
+
+        Ok(removed.len())
     }
 }
 
@@ -2537,8 +2776,6 @@ async fn execute_download(
         "--no-simulate".to_string(),
         "--progress".to_string(),
         "--newline".to_string(),
-        "--embed-metadata".to_string(),
-        "--embed-thumbnail".to_string(),
         "--no-write-info-json".to_string(),
         "--no-write-subs".to_string(),
         "--no-write-thumbnail".to_string(),
@@ -2549,7 +2786,13 @@ async fn execute_download(
         },
     ];
     append_output_encoding_args(&mut args);
+    append_plugin_args(&mut args, runtime.ytdlp_plugin_dir.as_deref());
+    append_download_item_args(&mut args, job.playlist_index);
     append_metadata_override_args(&mut args, &source);
+    if job.task_type == TaskType::Video {
+        args.push("--embed-metadata".to_string());
+        args.push("--embed-thumbnail".to_string());
+    }
 
     if let Some(path) = runtime
         .ffmpeg_path
@@ -2565,6 +2808,14 @@ async fn execute_download(
         args.push(job.proxy.clone());
     }
     if let Some(cookie_path) = douyin_cookie_path.as_deref() {
+        args.push("--cookies".to_string());
+        args.push(cookie_path.to_string_lossy().to_string());
+    } else if let Some(cookie_path) = job
+        .browser_cookie_file
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+    {
         args.push("--cookies".to_string());
         args.push(cookie_path.to_string_lossy().to_string());
     } else if let Some(browser) = job.browser.as_deref() {
@@ -2951,6 +3202,31 @@ fn format_requires_ffmpeg(format_id: &str) -> bool {
     format_id.contains('+')
 }
 
+fn image_base_title(title: &str) -> &str {
+    title
+        .rsplit_once(" (图片 ")
+        .filter(|(_, suffix)| suffix.ends_with(')') && suffix.contains('/'))
+        .map(|(base, _)| base)
+        .unwrap_or(title)
+}
+
+fn image_filename_template(template: &str, index: u32, playlist_count: u32) -> String {
+    if playlist_count <= 1 {
+        return template.to_string();
+    }
+
+    let suffix = format!(" [图片 {index:02}]");
+    match template.rfind(".%(ext)s") {
+        Some(extension_start) => format!(
+            "{}{}{}",
+            &template[..extension_start],
+            suffix,
+            &template[extension_start..]
+        ),
+        None => format!("{template}{suffix}"),
+    }
+}
+
 fn normalize_media_url(value: &str) -> String {
     let Ok(parsed) = url::Url::parse(value) else {
         return value.to_string();
@@ -2983,7 +3259,7 @@ fn validate_media_url(value: &str) -> Result<(), String> {
 }
 
 fn validate_browser(browser: &str) -> Result<(), String> {
-    if matches!(browser, "chrome" | "edge") {
+    if matches!(browser, "chrome" | "edge" | "firefox") {
         Ok(())
     } else {
         Err("Unsupported browser selection".to_string())
@@ -3169,10 +3445,13 @@ fn video_info_from_zhihu(
         playlist_url: None,
         playlist_title: None,
         formats,
+        media_type: MediaType::Video,
         is_playlist: false,
         playlist_count: None,
+        current_index: None,
         ffmpeg_available,
         browser_used: None,
+        browser_cookie_file: None,
     }
 }
 
@@ -3181,6 +3460,7 @@ fn parse_video_info(
     fallback_url: &str,
     ffmpeg_available: bool,
     browser_used: Option<String>,
+    browser_cookie_file: Option<String>,
 ) -> VideoInfo {
     let entries = json.get("entries").and_then(|value| value.as_array());
     let is_playlist =
@@ -3205,6 +3485,25 @@ fn parse_video_info(
     });
     let playlist_title = is_playlist
         .then(|| string_field(json, "title").unwrap_or_else(|| "Unknown playlist".to_string()));
+
+    let formats = parse_formats(media);
+    let media_type = if string_field(media, "media_type").as_deref() == Some("image")
+        || formats
+            .iter()
+            .any(|format| format.format_note.as_deref() == Some("image"))
+    {
+        MediaType::Image
+    } else {
+        MediaType::Video
+    };
+    let current_index = (media_type == MediaType::Image).then(|| {
+        media
+            .get("playlist_index")
+            .and_then(|value| value.as_u64())
+            .map(|value| value as u32)
+            .or_else(|| instagram_carousel_index(fallback_url))
+            .unwrap_or(1)
+    });
 
     VideoInfo {
         id: string_field(media, "id")
@@ -3232,11 +3531,14 @@ fn parse_video_info(
         },
         playlist_url,
         playlist_title,
-        formats: parse_formats(media),
+        formats,
+        media_type,
         is_playlist,
         playlist_count,
+        current_index,
         ffmpeg_available,
         browser_used,
+        browser_cookie_file,
     }
 }
 
@@ -3315,6 +3617,8 @@ mod tests {
             title: "Video".to_string(),
             format_id: "best".to_string(),
             is_playlist: false,
+            playlist_index: None,
+            playlist_count: None,
             status,
             progress: 0.0,
             speed: String::new(),
@@ -3323,6 +3627,7 @@ mod tests {
             thumbnail: None,
             filepath: None,
             browser: None,
+            browser_cookie_file: None,
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: None,
@@ -3405,6 +3710,50 @@ mod tests {
     }
 
     #[test]
+    fn selects_the_requested_instagram_carousel_item_for_parsing() {
+        let mut args = Vec::new();
+
+        append_parse_item_args(
+            &mut args,
+            "https://www.instagram.com/p/DVC9w-nEm2o/?img_index=2",
+        );
+
+        assert_eq!(args, ["--playlist-items", "2"]);
+    }
+
+    #[test]
+    fn defaults_regular_parsing_to_the_first_playlist_item() {
+        let mut args = Vec::new();
+
+        append_parse_item_args(&mut args, "https://example.com/playlist");
+
+        assert_eq!(args, ["--playlist-end", "1"]);
+    }
+
+    #[test]
+    fn adds_the_bundled_ytdlp_plugin_directory() {
+        let plugin_dir = crate::sidecar::find_ytdlp_plugin_dir().unwrap();
+        let mut args = Vec::new();
+
+        append_plugin_args(&mut args, Some(&plugin_dir));
+
+        assert_eq!(args[0], "--plugin-dirs");
+        assert_eq!(Path::new(&args[1]), plugin_dir);
+    }
+
+    #[test]
+    fn bundles_the_douyin_note_extractor() {
+        let plugin_dir = crate::sidecar::find_ytdlp_plugin_dir().unwrap();
+        let extractor = plugin_dir
+            .join("superdownloader")
+            .join("yt_dlp_plugins")
+            .join("extractor")
+            .join("superdownloader_douyin_note.py");
+
+        assert!(extractor.is_file());
+    }
+
+    #[test]
     fn rejects_non_progress_output() {
         assert!(parse_progress_line("[download] Destination: video.mp4", "task").is_none());
         assert!(parse_progress_line("101%|1MiB/s|00:00", "task").is_none());
@@ -3435,7 +3784,7 @@ mod tests {
             }]
         });
 
-        let info = parse_video_info(&json, "fallback", true, None);
+        let info = parse_video_info(&json, "fallback", true, None, None);
 
         assert!(info.is_playlist);
         assert_eq!(info.playlist_count, Some(25));
@@ -3450,6 +3799,111 @@ mod tests {
         assert_eq!(info.formats[0].fps, Some(29.97));
         assert_eq!(info.formats[0].filesize, Some(1024));
         assert!(info.ffmpeg_available);
+    }
+
+    #[test]
+    fn parses_instagram_image_media_and_current_carousel_index() {
+        let json = json!({
+            "_type": "playlist",
+            "id": "post-id",
+            "title": "Post by creator",
+            "playlist_count": 2,
+            "webpage_url": "https://www.instagram.com/p/post-id/?img_index=2",
+            "entries": [{
+                "id": "image-id",
+                "title": "Image by creator",
+                "media_type": "image",
+                "playlist_index": 2,
+                "thumbnail": "https://example.com/image.jpg",
+                "formats": [{
+                    "format_id": "image",
+                    "ext": "jpg",
+                    "format_note": "image",
+                    "vcodec": "none",
+                    "acodec": "none"
+                }]
+            }]
+        });
+
+        let info = parse_video_info(
+            &json,
+            "https://www.instagram.com/p/post-id/?img_index=2",
+            true,
+            None,
+            None,
+        );
+
+        assert_eq!(info.media_type, MediaType::Image);
+        assert_eq!(info.current_index, Some(2));
+        assert_eq!(info.playlist_count, Some(2));
+        assert_eq!(info.formats[0].format_id, "image");
+    }
+
+    #[test]
+    fn parses_douyin_note_as_an_image_playlist() {
+        let json = json!({
+            "_type": "playlist",
+            "id": "7673155319459126949",
+            "title": "Douyin image note",
+            "playlist_count": 2,
+            "webpage_url": "https://www.douyin.com/note/7673155319459126949",
+            "original_url": "https://v.douyin.com/Ky2agkKYp4E/",
+            "entries": [{
+                "id": "7673155319459126949_2",
+                "title": "Douyin image note",
+                "uploader": "Creator",
+                "media_type": "image",
+                "playlist_index": 2,
+                "thumbnail": "https://example.com/douyin-2.webp",
+                "formats": [{
+                    "format_id": "image",
+                    "ext": "webp",
+                    "width": 1439,
+                    "height": 3101,
+                    "format_note": "image",
+                    "vcodec": "none",
+                    "acodec": "none"
+                }]
+            }]
+        });
+
+        let info = parse_video_info(&json, "https://v.douyin.com/Ky2agkKYp4E/", true, None, None);
+
+        assert_eq!(info.media_type, MediaType::Image);
+        assert_eq!(info.current_index, Some(2));
+        assert_eq!(info.playlist_count, Some(2));
+        assert_eq!(info.formats[0].ext, "webp");
+        assert_eq!(info.formats[0].width, Some(1439));
+        assert_eq!(info.formats[0].height, Some(3101));
+        assert_eq!(
+            info.playlist_url.as_deref(),
+            Some("https://www.douyin.com/note/7673155319459126949")
+        );
+    }
+
+    #[test]
+    fn adds_an_index_to_a_single_carousel_download() {
+        let mut args = Vec::new();
+
+        append_download_item_args(&mut args, Some(2));
+
+        assert_eq!(args, ["--playlist-items", "2"]);
+    }
+
+    #[test]
+    fn gives_carousel_images_unique_filenames() {
+        assert_eq!(
+            image_filename_template("%(title)s.%(ext)s", 2, 12),
+            "%(title)s [图片 02].%(ext)s"
+        );
+        assert_eq!(
+            image_filename_template("%(uploader)s/%(title)s", 2, 12),
+            "%(uploader)s/%(title)s [图片 02]"
+        );
+        assert_eq!(
+            image_filename_template("%(title)s.%(ext)s", 1, 1),
+            "%(title)s.%(ext)s"
+        );
     }
 
     #[test]
@@ -3700,7 +4154,7 @@ mod tests {
         ));
         assert!(validate_browser("chrome").is_ok());
         assert!(validate_browser("edge").is_ok());
-        assert!(validate_browser("firefox").is_err());
+        assert!(validate_browser("firefox").is_ok());
     }
 
     #[test]
@@ -3770,6 +4224,44 @@ mod tests {
             .insert("task".to_string(), download_task(TaskStatus::Downloading));
         assert!(manager.remove_task("task").await.is_err());
         assert!(manager.tasks.lock().await.contains_key("task"));
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn clears_terminal_history_and_persists_active_tasks() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        let history_path = directory.join("tasks.json");
+        let manager = DownloadManager::with_history_path(history_path.clone());
+        {
+            let mut tasks = manager.tasks.lock().await;
+            for (id, status) in [
+                ("completed", TaskStatus::Completed),
+                ("failed", TaskStatus::Failed),
+                ("cancelled", TaskStatus::Cancelled),
+                ("downloading", TaskStatus::Downloading),
+                ("paused", TaskStatus::Paused),
+            ] {
+                let mut task = download_task(status);
+                task.id = id.to_string();
+                tasks.insert(id.to_string(), task);
+            }
+        }
+
+        let removed = manager.clear_history().await.unwrap();
+
+        assert_eq!(removed, 3);
+        let tasks = manager.tasks.lock().await;
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.contains_key("downloading"));
+        assert!(tasks.contains_key("paused"));
+        drop(tasks);
+        let persisted = load_tasks_from_path(&history_path);
+        assert_eq!(persisted.len(), 2);
+        assert!(persisted.contains_key("downloading"));
+        assert!(persisted.contains_key("paused"));
 
         drop(manager);
         std::fs::remove_dir_all(directory).unwrap();

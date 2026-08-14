@@ -38,10 +38,13 @@ function videoInfo(title: string): VideoInfo {
     playlist_url: null,
     playlist_title: null,
     formats: [],
+    media_type: "Video",
     is_playlist: false,
     playlist_count: null,
+    current_index: null,
     ffmpeg_available: true,
     browser_used: null,
+    browser_cookie_file: null,
   };
 }
 
@@ -54,6 +57,8 @@ function task(id: string, createdAt = 0): DownloadTask {
     title: id,
     format_id: "best",
     is_playlist: false,
+    playlist_index: null,
+    playlist_count: null,
     status: "Completed",
     progress: 100,
     speed: "",
@@ -62,6 +67,7 @@ function task(id: string, createdAt = 0): DownloadTask {
     thumbnail: null,
     filepath: `C:\\Downloads\\${id}.mp4`,
     browser: null,
+    browser_cookie_file: null,
     downloaded_bytes: 0,
     total_bytes: 0,
     temp_filepath: null,
@@ -214,6 +220,23 @@ describe("downloadStore", () => {
     expect(useDownloadStore.getState().videoInfo?.title).toBe("same");
   });
 
+  it("passes an imported cookie file to the parser", async () => {
+    invokeMock.mockResolvedValue(videoInfo("cookie-file"));
+    const url = "https://www.youtube.com/shorts/example";
+    const cookieFile = "C:\\Users\\test\\youtube-cookies.txt";
+
+    await useDownloadStore.getState().parseUrl(url, undefined, cookieFile);
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      "parse_url",
+      expect.objectContaining({
+        url,
+        browser: null,
+        cookieFile,
+      })
+    );
+  });
+
   it("creates a direct file task and refreshes the queue", async () => {
     invokeMock.mockImplementation((command) =>
       command === "get_tasks" ? Promise.resolve([]) : Promise.resolve("file-task")
@@ -226,6 +249,34 @@ describe("downloadStore", () => {
     expect(invokeMock).toHaveBeenCalledWith("start_file_download", {
       url: "https://example.com/archive.zip",
       filename: "archive.zip",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("get_tasks");
+  });
+
+  it("creates indexed Instagram image tasks", async () => {
+    const image: VideoInfo = Object.assign(videoInfo("instagram-image"), {
+      current_index: 2,
+      media_type: "Image" as const,
+      playlist_count: 3,
+      playlist_url: "https://www.instagram.com/p/post-id/?img_index=2",
+      webpage_url: "https://www.instagram.com/p/post-id/?img_index=2",
+    });
+    useDownloadStore.setState({ videoInfo: image });
+    invokeMock.mockImplementation((command) =>
+      command === "get_tasks" ? Promise.resolve([]) : Promise.resolve(["image-task"])
+    );
+
+    await useDownloadStore.getState().startImageDownload(true);
+
+    expect(invokeMock).toHaveBeenCalledWith("start_image_download", {
+      url: image.playlist_url,
+      title: image.title,
+      thumbnail: null,
+      browser: null,
+      browserCookieFile: null,
+      currentIndex: 2,
+      playlistCount: 3,
+      all: true,
     });
     expect(invokeMock).toHaveBeenCalledWith("get_tasks");
   });
@@ -362,5 +413,31 @@ describe("downloadStore", () => {
     await useDownloadStore.getState().refreshTasks();
 
     expect(useDownloadStore.getState().tasks[0].progress).toBe(72);
+  });
+
+  it("clears terminal history in one command and preserves active tasks", async () => {
+    const completed = task("completed");
+    const failed = { ...task("failed"), status: "Failed" as const };
+    const active = { ...task("active"), status: "Downloading" as const };
+    useDownloadStore.setState({ tasks: [completed, failed, active] });
+    invokeMock.mockResolvedValue(2);
+
+    const removed = await useDownloadStore.getState().clearHistory();
+
+    expect(invokeMock).toHaveBeenCalledWith("clear_history");
+    expect(removed).toBe(2);
+    expect(useDownloadStore.getState().tasks).toEqual([active]);
+  });
+
+  it("keeps local history when bulk cleanup fails", async () => {
+    const completed = task("completed");
+    useDownloadStore.setState({ tasks: [completed] });
+    invokeMock.mockRejectedValue(new Error("disk full"));
+
+    await expect(useDownloadStore.getState().clearHistory()).rejects.toThrow(
+      "disk full"
+    );
+
+    expect(useDownloadStore.getState().tasks).toEqual([completed]);
   });
 });

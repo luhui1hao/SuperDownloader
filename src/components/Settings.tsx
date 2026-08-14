@@ -267,6 +267,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 <option value="">需要时询问</option>
                 <option value="chrome">Chrome</option>
                 <option value="edge">Edge</option>
+                <option value="firefox">Firefox</option>
               </select>
             </div>
 

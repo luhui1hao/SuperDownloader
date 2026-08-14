@@ -4,6 +4,15 @@ SuperDownloader is a desktop media downloader built with Tauri, React,
 TypeScript, Rust, and yt-dlp. Windows and macOS installers bundle yt-dlp, so
 end users can download media immediately after installation.
 
+Instagram image posts are supported alongside videos. For carousel posts, the
+app follows the `img_index` in a shared URL and offers both **Download current
+image** and **Download all images**. Each carousel image is saved as an
+independent task with a unique numbered filename.
+
+Douyin image notes are supported through both short share links and canonical
+`/note/` URLs. They use the same current-image and all-images workflow while
+reusing the app's anonymous Douyin session handling.
+
 ## Requirements
 
 - Windows 10 or later
@@ -35,6 +44,11 @@ npm run tauri build
 Tauri runs `prepare:sidecars` before development and production builds, so a
 clean checkout can produce the same sidecar set described by
 `src-tauri/sidecars/manifest.json`.
+
+The trusted Instagram and Douyin image extractor extensions under
+`src-tauri/yt-dlp-plugins` are also bundled as application resources. They add
+original-image formats to yt-dlp without requiring Python, gallery-dl, or a
+separate user installation.
 
 ### Release packages
 

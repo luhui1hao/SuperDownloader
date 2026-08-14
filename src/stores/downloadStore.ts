@@ -3,6 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
+import { isTerminalTask } from "@/lib/taskFilters";
 
 export interface VideoFormat {
   format_id: string;
@@ -26,10 +27,13 @@ export interface VideoInfo {
   playlist_url: string | null;
   playlist_title: string | null;
   formats: VideoFormat[];
+  media_type: "Video" | "Image";
   is_playlist: boolean;
   playlist_count: number | null;
+  current_index: number | null;
   ffmpeg_available: boolean;
   browser_used: string | null;
+  browser_cookie_file: string | null;
 }
 
 export type TaskStatus =
@@ -40,7 +44,7 @@ export type TaskStatus =
   | "Failed"
   | "Cancelled";
 
-export type TaskType = "Video" | "File" | "Torrent";
+export type TaskType = "Video" | "Image" | "File" | "Torrent";
 
 export interface DownloadTask {
   id: string;
@@ -50,6 +54,8 @@ export interface DownloadTask {
   title: string;
   format_id: string;
   is_playlist: boolean;
+  playlist_index: number | null;
+  playlist_count: number | null;
   status: TaskStatus;
   progress: number;
   speed: string;
@@ -58,6 +64,7 @@ export interface DownloadTask {
   thumbnail: string | null;
   filepath: string | null;
   browser: string | null;
+  browser_cookie_file: string | null;
   downloaded_bytes: number;
   total_bytes: number;
   temp_filepath: string | null;
@@ -117,10 +124,15 @@ interface DownloadState {
   selectedFormat: string;
 
   // Actions
-  parseUrl: (url: string, browser?: "chrome" | "edge") => Promise<void>;
+  parseUrl: (
+    url: string,
+    browser?: "chrome" | "edge" | "firefox",
+    cookieFile?: string
+  ) => Promise<void>;
   cancelParse: () => Promise<void>;
   startDownload: (url: string, formatId: string) => Promise<void>;
   startBatchDownload: (url: string, formatId: string) => Promise<void>;
+  startImageDownload: (all: boolean) => Promise<void>;
   startFileDownload: (url: string, filename?: string) => Promise<void>;
   startTorrentDownload: (magnet: string) => Promise<void>;
   pauseFileDownload: (taskId: string) => Promise<void>;
@@ -135,6 +147,7 @@ interface DownloadState {
   openDownload: (taskId: string) => Promise<void>;
   revealDownload: (taskId: string) => Promise<void>;
   removeTask: (taskId: string) => Promise<void>;
+  clearHistory: () => Promise<number>;
   refreshTasks: () => Promise<void>;
   loadConfig: () => Promise<void>;
   loadAppVersion: () => Promise<void>;
@@ -204,7 +217,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   appVersion: null,
   selectedFormat: "best",
 
-  parseUrl: async (url: string, browser) => {
+  parseUrl: async (url: string, browser, cookieFile) => {
     const requestId = String(++parseRequestId);
     set({
       isParsing: true,
@@ -217,11 +230,14 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         url,
         requestId,
         browser: browser || null,
+        cookieFile: cookieFile || null,
       });
       if (requestId !== String(parseRequestId)) return;
       const preferredFormat = get().config?.default_format || "best";
       const selectedFormat =
-        preferredFormat.includes("+") && !info.ffmpeg_available
+        info.media_type === "Image"
+          ? "image"
+          : preferredFormat.includes("+") && !info.ffmpeg_available
           ? "best"
           : preferredFormat;
       set({
@@ -237,7 +253,13 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       if (requestId !== String(parseRequestId)) return;
       const message = e instanceof Error ? e.message : String(e);
       const browserLabel =
-        browser === "chrome" ? "Chrome" : browser === "edge" ? "Edge" : null;
+        browser === "chrome"
+          ? "Chrome"
+          : browser === "edge"
+            ? "Edge"
+            : browser === "firefox"
+              ? "Firefox"
+              : null;
       if (message.startsWith("DOUYIN_SESSION_ERROR:")) {
         set({
           isParsing: false,
@@ -299,6 +321,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         title: videoInfo?.title || null,
         thumbnail: videoInfo?.thumbnail || null,
         browser: videoInfo?.browser_used || null,
+        browserCookieFile: videoInfo?.browser_cookie_file || null,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -325,6 +348,31 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
           : null,
         thumbnail: videoInfo?.thumbnail || null,
         browser: videoInfo?.browser_used || null,
+        browserCookieFile: videoInfo?.browser_cookie_file || null,
+      });
+      await get().refreshTasks();
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      set({ parseError: error });
+      throw new Error(error);
+    }
+  },
+
+  startImageDownload: async (all: boolean) => {
+    try {
+      const { videoInfo } = get();
+      if (!videoInfo || videoInfo.media_type !== "Image") {
+        throw new Error("当前解析结果不是图片");
+      }
+      await invoke<string[]>("start_image_download", {
+        url: videoInfo.playlist_url || videoInfo.webpage_url,
+        title: videoInfo.title || null,
+        thumbnail: videoInfo.thumbnail || null,
+        browser: videoInfo.browser_used || null,
+        browserCookieFile: videoInfo.browser_cookie_file || null,
+        currentIndex: videoInfo.current_index || 1,
+        playlistCount: videoInfo.playlist_count || 1,
+        all,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -424,6 +472,14 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   removeTask: async (taskId: string) => {
     await invoke("remove_task", { taskId });
     await get().refreshTasks();
+  },
+
+  clearHistory: async () => {
+    const removed = await invoke<number>("clear_history");
+    set((state) => ({
+      tasks: state.tasks.filter((task) => !isTerminalTask(task)),
+    }));
+    return removed;
   },
 
   refreshTasks: async () => {

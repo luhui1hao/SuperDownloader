@@ -1,5 +1,6 @@
 mod aria2;
 mod atomic_file;
+pub mod browser_cookies;
 mod commands;
 mod config;
 mod douyin_cookies;
@@ -38,6 +39,7 @@ pub fn run() {
             commands::update_ytdlp,
             commands::start_download,
             commands::start_batch_download,
+            commands::start_image_download,
             commands::start_file_download,
             commands::start_torrent_download,
             commands::retry_download,
@@ -53,6 +55,7 @@ pub fn run() {
             commands::open_download,
             commands::reveal_download,
             commands::remove_task,
+            commands::clear_history,
             commands::get_config,
             commands::set_config,
         ])

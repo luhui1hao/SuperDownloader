@@ -172,6 +172,11 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           <div className="flex items-center gap-2">
             <StatusIcon status={task.status} />
             <p className="truncate text-sm font-medium">{task.title || task.url}</p>
+            {task.task_type === "Image" && (
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+                图片
+              </span>
+            )}
           </div>
 
           {(task.status === "Downloading" || task.status === "Pending") && (

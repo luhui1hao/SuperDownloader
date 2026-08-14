@@ -1,36 +1,263 @@
-import { History as HistoryIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  History as HistoryIcon,
+  Loader2,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  filterHistoryTasks,
+  historyTaskCounts,
+  type HistoryTaskStatusFilter,
+  type HistoryTaskTypeFilter,
+} from "@/lib/taskFilters";
+import { cn } from "@/lib/utils";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { TaskItem } from "./TaskItem";
 
-export function History() {
-  const { tasks } = useDownloadStore();
-  const historyTasks = tasks.filter(
-    (task) =>
-      task.status === "Completed" ||
-      task.status === "Failed" ||
-      task.status === "Cancelled"
-  );
+const TYPE_FILTERS: ReadonlyArray<{
+  value: HistoryTaskTypeFilter;
+  label: string;
+}> = [
+  { value: "all", label: "全部" },
+  { value: "Video", label: "视频" },
+  { value: "Image", label: "图片" },
+  { value: "File", label: "文件" },
+  { value: "Torrent", label: "BT" },
+];
 
-  if (historyTasks.length === 0) {
+const STATUS_FILTERS: ReadonlyArray<{
+  value: HistoryTaskStatusFilter;
+  label: string;
+}> = [
+  { value: "all", label: "全部状态" },
+  { value: "Completed", label: "已完成" },
+  { value: "Failed", label: "失败" },
+  { value: "Cancelled", label: "已取消" },
+];
+
+export function History() {
+  const { tasks, clearHistory } = useDownloadStore();
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] =
+    useState<HistoryTaskTypeFilter>("all");
+  const [statusFilter, setStatusFilter] =
+    useState<HistoryTaskStatusFilter>("all");
+  const [isClearing, setIsClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
+
+  const counts = useMemo(() => historyTaskCounts(tasks), [tasks]);
+  const historyTasks = useMemo(
+    () =>
+      filterHistoryTasks(tasks, {
+        query,
+        type: typeFilter,
+        status: statusFilter,
+      }),
+    [query, statusFilter, tasks, typeFilter]
+  );
+  const hasFilters =
+    query.trim() !== "" || typeFilter !== "all" || statusFilter !== "all";
+
+  const resetFilters = () => {
+    setQuery("");
+    setTypeFilter("all");
+    setStatusFilter("all");
+  };
+
+  const handleClearHistory = async () => {
+    if (isClearing || counts.total === 0) return;
+    const confirmed = window.confirm(
+      `确认清空 ${counts.total} 条下载历史？\n\n已下载的文件不会被删除，进行中和已暂停的任务会保留。`
+    );
+    if (!confirmed) return;
+
+    setIsClearing(true);
+    setClearError(null);
+    try {
+      await clearHistory();
+      resetFilters();
+    } catch (error) {
+      setClearError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsClearing(false);
+    }
+  };
+
+  if (counts.total === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
         <HistoryIcon size={48} strokeWidth={1} className="mb-4 opacity-40" />
         <p className="text-sm">暂无下载记录</p>
-        <p className="mt-1 text-xs opacity-60">完成的任务会显示在这里</p>
+        <p className="mt-1 text-xs opacity-60">完成、失败或取消的任务会显示在这里</p>
       </div>
     );
   }
 
+  const typeCount = (value: HistoryTaskTypeFilter) =>
+    value === "all" ? counts.total : counts.byType[value];
+  const statusCount = (value: HistoryTaskStatusFilter) =>
+    value === "all" ? counts.total : counts.byStatus[value];
+
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-sm font-medium text-muted-foreground">
-          下载历史 ({historyTasks.length})
-        </h2>
-      </div>
-      {historyTasks.map((task) => (
-        <TaskItem key={task.id} task={task} />
-      ))}
+    <div className="space-y-3">
+      <section className="rounded-xl border bg-card p-3 shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <HistoryIcon size={16} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">下载历史</h2>
+              <p className="text-xs text-muted-foreground">
+                共 {counts.total} 条 · 当前显示 {historyTasks.length} 条
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleClearHistory()}
+            disabled={isClearing}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+            title="清空所有已完成、失败和已取消的记录；不会删除文件"
+          >
+            {isClearing ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Trash2 size={14} />
+            )}
+            {isClearing ? "正在清理" : "清空历史"}
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-2.5 border-t pt-3">
+          <div className="relative">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索标题、来源链接或保存路径"
+              aria-label="搜索下载历史"
+              className="h-9 w-full rounded-md border bg-background pl-9 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="清除搜索"
+                title="清除搜索"
+                className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterGroup label="任务类型">
+              {TYPE_FILTERS.map((filter) => (
+                <FilterButton
+                  key={filter.value}
+                  active={typeFilter === filter.value}
+                  onClick={() => setTypeFilter(filter.value)}
+                >
+                  {filter.label}
+                  <span className="opacity-60">{typeCount(filter.value)}</span>
+                </FilterButton>
+              ))}
+            </FilterGroup>
+
+            <FilterGroup label="任务状态">
+              {STATUS_FILTERS.map((filter) => (
+                <FilterButton
+                  key={filter.value}
+                  active={statusFilter === filter.value}
+                  onClick={() => setStatusFilter(filter.value)}
+                >
+                  {filter.label}
+                  <span className="opacity-60">{statusCount(filter.value)}</span>
+                </FilterButton>
+              ))}
+            </FilterGroup>
+          </div>
+        </div>
+
+        {clearError && (
+          <p className="mt-2 text-xs text-destructive" role="alert">
+            清理失败：{clearError}
+          </p>
+        )}
+      </section>
+
+      {historyTasks.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-12 text-center text-muted-foreground">
+          <Search size={32} strokeWidth={1.25} className="mb-3 opacity-45" />
+          <p className="text-sm">没有符合条件的记录</p>
+          <button
+            type="button"
+            onClick={resetFilters}
+            disabled={!hasFilters}
+            className="mt-2 text-xs font-medium text-primary hover:underline disabled:opacity-50"
+          >
+            重置筛选
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {historyTasks.map((task) => (
+            <TaskItem key={task.id} task={task} />
+          ))}
+        </div>
+      )}
     </div>
+  );
+}
+
+function FilterGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex items-center gap-0.5 rounded-lg bg-secondary p-0.5"
+    >
+      {children}
+    </div>
+  );
+}
+
+function FilterButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
+        active
+          ? "bg-background font-medium text-foreground shadow-sm"
+          : "text-muted-foreground hover:text-foreground"
+      )}
+    >
+      {children}
+    </button>
   );
 }

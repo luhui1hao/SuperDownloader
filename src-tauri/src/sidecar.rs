@@ -198,6 +198,39 @@ pub(crate) fn find_ytdlp() -> PathBuf {
     }
 }
 
+pub(crate) fn find_ytdlp_plugin_dir() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let mut candidates = vec![
+                dir.join("yt-dlp-plugins"),
+                dir.join("resources").join("yt-dlp-plugins"),
+            ];
+            if let Some(contents_dir) = dir.parent() {
+                candidates.push(contents_dir.join("Resources").join("yt-dlp-plugins"));
+            }
+
+            for candidate in candidates {
+                if candidate
+                    .join("superdownloader")
+                    .join("yt_dlp_plugins")
+                    .join("extractor")
+                    .is_dir()
+                {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    let development = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("yt-dlp-plugins");
+    development
+        .join("superdownloader")
+        .join("yt_dlp_plugins")
+        .join("extractor")
+        .is_dir()
+        .then_some(development)
+}
+
 fn find_binary(binary_name: &str, target_name: &str) -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

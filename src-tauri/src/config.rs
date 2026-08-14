@@ -72,7 +72,10 @@ impl AppConfig {
         if self.filename_template.trim().is_empty() {
             return Err("Filename template cannot be empty".to_string());
         }
-        if !matches!(self.preferred_browser.as_str(), "" | "chrome" | "edge") {
+        if !matches!(
+            self.preferred_browser.as_str(),
+            "" | "chrome" | "edge" | "firefox"
+        ) {
             return Err("Unsupported browser selection".to_string());
         }
         Ok(())

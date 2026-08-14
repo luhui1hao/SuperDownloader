@@ -52,7 +52,8 @@
       "sidecars/swscale-10.dll": "swscale-10.dll",
       "sidecars/ffmpeg-LICENSE.txt": "ffmpeg-LICENSE.txt",
       "sidecars/deno-LICENSE.txt": "deno-LICENSE.txt",
-      "sidecars/aria2-LICENSE.txt": "aria2-LICENSE.txt"
+      "sidecars/aria2-LICENSE.txt": "aria2-LICENSE.txt",
+      "yt-dlp-plugins": "yt-dlp-plugins"
     },
     "windows": {
       "nsis": {

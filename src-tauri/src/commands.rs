@@ -2,6 +2,7 @@ use crate::config::AppConfig;
 use crate::downloader::{
     sort_tasks_newest_first, DownloadManager, DownloadTask, TaskType, VideoInfo,
 };
+use std::path::Path;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
@@ -10,6 +11,7 @@ pub async fn parse_url(
     url: String,
     request_id: String,
     browser: Option<String>,
+    cookie_file: Option<String>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<VideoInfo, String> {
@@ -18,7 +20,14 @@ pub async fn parse_url(
         .as_deref()
         .or((!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str()));
     let info = manager
-        .parse_url(&app, &request_id, &url, &config.proxy, selected_browser)
+        .parse_url(
+            &app,
+            &request_id,
+            &url,
+            &config.proxy,
+            selected_browser,
+            cookie_file.as_deref().map(Path::new),
+        )
         .await?;
     if let Some(browser) = browser {
         config.preferred_browser = browser;
@@ -42,12 +51,14 @@ pub async fn update_ytdlp(manager: State<'_, DownloadManager>) -> Result<String,
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_download(
     url: String,
     format_id: String,
     title: Option<String>,
     thumbnail: Option<String>,
     browser: Option<String>,
+    browser_cookie_file: Option<String>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
@@ -63,6 +74,7 @@ pub async fn start_download(
             title,
             thumbnail,
             browser,
+            browser_cookie_file,
             &format_id,
             false,
             &config.download_path,
@@ -74,12 +86,14 @@ pub async fn start_download(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_batch_download(
     url: String,
     format_id: String,
     title: Option<String>,
     thumbnail: Option<String>,
     browser: Option<String>,
+    browser_cookie_file: Option<String>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
@@ -95,8 +109,47 @@ pub async fn start_batch_download(
             title,
             thumbnail,
             browser,
+            browser_cookie_file,
             &format_id,
             true,
+            &config.download_path,
+            &config.filename_template,
+            &config.proxy,
+            config.max_concurrent,
+        )
+        .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn start_image_download(
+    url: String,
+    title: Option<String>,
+    thumbnail: Option<String>,
+    browser: Option<String>,
+    browser_cookie_file: Option<String>,
+    current_index: u32,
+    playlist_count: u32,
+    all: bool,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    std::fs::create_dir_all(&config.download_path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+
+    manager
+        .start_image_download(
+            &app,
+            &url,
+            title,
+            thumbnail,
+            browser,
+            browser_cookie_file,
+            current_index,
+            playlist_count,
+            all,
             &config.download_path,
             &config.filename_template,
             &config.proxy,
@@ -194,6 +247,31 @@ pub async fn retry_download(
         return Ok(task_id);
     }
 
+    if original_task.task_type == TaskType::Image {
+        let task_ids = manager
+            .start_image_download(
+                &app,
+                &original_task.url,
+                Some(original_task.title),
+                original_task.thumbnail,
+                original_task.browser,
+                original_task.browser_cookie_file,
+                original_task.playlist_index.unwrap_or(1),
+                original_task.playlist_count.unwrap_or(1),
+                false,
+                &config.download_path,
+                &config.filename_template,
+                &config.proxy,
+                config.max_concurrent,
+            )
+            .await?;
+        manager.remove_task(&task_id).await?;
+        return task_ids
+            .into_iter()
+            .next()
+            .ok_or_else(|| "Image download task was not created".to_string());
+    }
+
     let new_task_id = manager
         .start_download(
             &app,
@@ -201,6 +279,7 @@ pub async fn retry_download(
             Some(original_task.title),
             original_task.thumbnail,
             original_task.browser,
+            original_task.browser_cookie_file,
             &original_task.format_id,
             original_task.is_playlist,
             &config.download_path,
@@ -328,6 +407,11 @@ pub async fn remove_task(
     manager: State<'_, DownloadManager>,
 ) -> Result<(), String> {
     manager.remove_task(&task_id).await
+}
+
+#[tauri::command]
+pub async fn clear_history(manager: State<'_, DownloadManager>) -> Result<usize, String> {
+    manager.clear_history().await
 }
 
 #[tauri::command]
