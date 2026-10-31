@@ -175,10 +175,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ```
 
-The Instagram and X extractors' offline regression tests require the pinned Python
-test dependency (`yt-dlp==2026.8.19`) and run with
-`python scripts/test-instagram-extractor.py` and
-`python scripts/test-twitter-extractor.py`. Python is not required to use the
+The Instagram, X and YouTube extractors' offline regression tests require the
+pinned Python test dependency (`yt-dlp==2026.8.19`) and run with
+`python scripts/test-instagram-extractor.py`,
+`python scripts/test-twitter-extractor.py`, and
+`python scripts/test-youtube-extractor.py`. Python is not required to use the
 packaged application.
 
 Third-party license texts bundled with the application are stored in
