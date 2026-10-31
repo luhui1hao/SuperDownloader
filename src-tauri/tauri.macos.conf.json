@@ -8,7 +8,8 @@
     "targets": ["app", "dmg"],
     "externalBin": ["sidecars/yt-dlp"],
     "resources": {
-      "yt-dlp-plugins": "yt-dlp-plugins"
+      "yt-dlp-plugins": "yt-dlp-plugins",
+      "../browser-extension": "browser-extension"
     },
     "windows": null
   },

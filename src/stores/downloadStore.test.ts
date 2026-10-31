@@ -339,6 +339,42 @@ describe("downloadStore", () => {
     expect(useDownloadStore.getState().parseError).toContain("不是关闭浏览器能解决");
   });
 
+  it("offers the Chrome bridge for a locked Instagram login session", async () => {
+    invokeMock.mockRejectedValue("BROWSER_COOKIE_ERROR:The browser cookie database is unavailable");
+    const url = "https://www.instagram.com/p/DdWYGcgzWjW/";
+
+    await useDownloadStore.getState().parseUrl(url, "chrome");
+
+    expect(useDownloadStore.getState().authRequiredUrl).toBe(url);
+    expect(useDownloadStore.getState().parseError).toContain("连接 Chrome");
+    expect(useDownloadStore.getState().parseError).not.toContain("完全退出");
+  });
+
+  it.each(["BROWSER_COOKIE_ERROR", "BROWSER_COOKIE_ENCRYPTED"])("offers X session synchronization for %s", async (marker) => {
+    invokeMock.mockRejectedValue(`${marker}:Chrome session unavailable`);
+    const url = "https://x.com/SBK10453131/status/2115308720179851414";
+    await useDownloadStore.getState().parseUrl(url, "chrome");
+    expect(useDownloadStore.getState().authRequiredUrl).toBe(url);
+    expect(useDownloadStore.getState().parseError).toContain("连接 Chrome");
+  });
+
+  it("offers the Chrome bridge when Chrome encrypts an Instagram session", async () => {
+    invokeMock.mockRejectedValue("BROWSER_COOKIE_ENCRYPTED:The browser prevents direct cookie decryption");
+    await useDownloadStore.getState().parseUrl("https://www.instagram.com/p/DdWYGcgzWjW/", "chrome");
+    expect(useDownloadStore.getState().parseError).toContain("连接 Chrome");
+  });
+
+  it("offers the bridge when Chrome was selected in settings", async () => {
+    useDownloadStore.setState({ config: {
+      download_path: "C:\\Downloads", max_concurrent: 3, default_format: "best",
+      filename_template: "%(title)s.%(ext)s", proxy: "", preferred_browser: "chrome",
+      auto_update_ytdlp: true,
+    } });
+    invokeMock.mockRejectedValue("BROWSER_COOKIE_ERROR:The browser cookie database is unavailable");
+    await useDownloadStore.getState().parseUrl("https://www.instagram.com/p/DdWYGcgzWjW/");
+    expect(useDownloadStore.getState().parseError).toContain("连接 Chrome");
+  });
+
   it("does not offer browser login for an anonymous Douyin session failure", async () => {
     invokeMock.mockRejectedValue(
       "DOUYIN_SESSION_ERROR:Unable to create an anonymous Douyin session"

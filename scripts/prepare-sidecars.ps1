@@ -21,7 +21,15 @@ $destinationPath = [System.IO.Path]::GetFullPath($Destination)
 $cachePath = [System.IO.Path]::GetFullPath($CacheDirectory)
 
 function Get-Sha256([string]$Path) {
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        return (($algorithm.ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) -join "")
+    }
+    finally {
+        $stream.Dispose()
+        $algorithm.Dispose()
+    }
 }
 
 function Test-ExpectedFile($File, [string]$Root) {

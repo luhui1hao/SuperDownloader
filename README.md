@@ -9,6 +9,16 @@ app follows the `img_index` in a shared URL and offers both **Download current
 image** and **Download all images**. Each carousel image is saved as an
 independent task with a unique numbered filename.
 
+If Instagram restricts a post to certain audiences, the app offers browser
+login and cookie-file retries. First confirm that the signed-in account can
+view the post; login does not remove restrictions on that account.
+The **Connect Chrome** action opens the bundled session extension and registers
+its native host. After loading the extension once, Instagram and YouTube login
+sessions synchronize locally while Chrome stays open. The same bridge supports
+X posts using X's login and CSRF cookies; reload extension version 1.2.0 and allow
+X access after upgrading. Cookie-file import and
+other browser selections remain available.
+
 Douyin image notes are supported through both short share links and canonical
 `/note/` URLs. They use the same current-image and all-images workflow while
 reusing the app's anonymous Douyin session handling.
@@ -164,6 +174,12 @@ npm run verify:sidecars
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ```
+
+The Instagram and X extractors' offline regression tests require the pinned Python
+test dependency (`yt-dlp==2026.8.19`) and run with
+`python scripts/test-instagram-extractor.py` and
+`python scripts/test-twitter-extractor.py`. Python is not required to use the
+packaged application.
 
 Third-party license texts bundled with the application are stored in
 `src-tauri/sidecars`.

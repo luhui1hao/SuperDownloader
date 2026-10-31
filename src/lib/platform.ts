@@ -60,6 +60,20 @@ export function isValidUrl(str: string): boolean {
   }
 }
 
+export function supportsChromeSessionBridge(value: string): boolean {
+  try {
+    const { hostname, protocol } = new URL(value);
+    return (protocol === "http:" || protocol === "https:") && (
+      hostname === "youtu.be" ||
+      ["youtube.com", "instagram.com", "x.com", "twitter.com"].some(
+        (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isDownloadSourceUrl(str: string): boolean {
   try {
     const url = new URL(str);

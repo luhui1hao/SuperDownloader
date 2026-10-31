@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPlatform, isDownloadSourceUrl } from "./platform";
+import { detectPlatform, isDownloadSourceUrl, supportsChromeSessionBridge } from "./platform";
 
 describe("detectPlatform", () => {
   it("recognizes Zhihu answer links", () => {
@@ -9,6 +9,21 @@ describe("detectPlatform", () => {
 
     expect(platform.id).toBe("zhihu");
     expect(platform.name).toBe("知乎");
+  });
+});
+
+describe("supportsChromeSessionBridge", () => {
+  it("accepts supported website hosts without matching lookalike domains or URL text", () => {
+    expect(supportsChromeSessionBridge("https://www.instagram.com/p/DdWYGcgzWjW/")).toBe(true);
+    expect(supportsChromeSessionBridge("https://youtu.be/example")).toBe(true);
+    expect(supportsChromeSessionBridge("https://m.youtube.com/watch?v=example")).toBe(true);
+    expect(supportsChromeSessionBridge("https://x.com/user/status/123")).toBe(true);
+    expect(supportsChromeSessionBridge("https://twitter.com/user/status/123")).toBe(true);
+    expect(supportsChromeSessionBridge("https://x.com.evil.example/")).toBe(false);
+    expect(supportsChromeSessionBridge("https://example.com/?url=x.com")).toBe(false);
+    expect(supportsChromeSessionBridge("https://instagram.com.evil.example/")).toBe(false);
+    expect(supportsChromeSessionBridge("https://example.com/?url=instagram.com")).toBe(false);
+    expect(supportsChromeSessionBridge("file:///instagram.com")).toBe(false);
   });
 });
 

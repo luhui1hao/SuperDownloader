@@ -1,6 +1,6 @@
 const NATIVE_HOST = "com.luhui.super_downloader.cookie_host";
 
-const COOKIE_NAMES = new Set([
+const YOUTUBE_COOKIE_NAMES = new Set([
   "SID",
   "SSID",
   "HSID",
@@ -27,30 +27,44 @@ const COOKIE_NAMES = new Set([
   "NID",
 ]);
 
-const COOKIE_URLS = [
-  "https://www.youtube.com/",
-  "https://youtube.com/",
-  "https://accounts.google.com/",
-  "https://www.google.com/",
+const COOKIE_SITES = [
+  {
+    kind: "twitterCookies",
+    domains: ["x.com"],
+    names: new Set(["auth_token", "ct0"]),
+  },
+  {
+    kind: "youtubeCookies",
+    domains: ["youtube.com", "google.com", "googleusercontent.com"],
+    names: YOUTUBE_COOKIE_NAMES,
+  },
+  {
+    kind: "instagramCookies",
+    domains: ["instagram.com"],
+    names: new Set([
+      "sessionid", "ds_user_id", "csrftoken", "ig_did", "mid", "rur", "datr",
+    ]),
+  },
 ];
 
 let syncInFlight = null;
+let syncRequested = false;
 
-async function collectCookies() {
+async function collectCookies(site) {
   const cookies = [];
   const seen = new Set();
-  for (const url of COOKIE_URLS) {
+  for (const domain of site.domains) {
     let batch;
     try {
-      batch = await chrome.cookies.getAll({ url });
+      batch = await chrome.cookies.getAll({ domain });
     } catch {
       continue;
     }
     for (const cookie of batch) {
       const domain = cookie.domain.replace(/^\./, "").toLowerCase();
       if (
-        !isAllowedDomain(domain) ||
-        !COOKIE_NAMES.has(cookie.name)
+        !isAllowedDomain(site, domain) ||
+        !site.names.has(cookie.name)
       ) {
         continue;
       }
@@ -71,26 +85,26 @@ async function collectCookies() {
   return cookies;
 }
 
-function isAllowedDomain(domain) {
-  return (
-    domain === "youtube.com" ||
-    domain.endsWith(".youtube.com") ||
-    domain === "google.com" ||
-    domain.endsWith(".google.com") ||
-    domain === "googleusercontent.com" ||
-    domain.endsWith(".googleusercontent.com")
-  );
+function isAllowedDomain(site, domain) {
+  return site.domains.some((base) => domain === base || domain.endsWith(`.${base}`));
 }
 
 async function syncCookies() {
+  syncRequested = true;
   if (syncInFlight) return syncInFlight;
   syncInFlight = (async () => {
-    const cookies = await collectCookies();
-    if (!cookies.length) return;
-    await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-      kind: "youtubeCookies",
-      cookies,
-    });
+    do {
+      syncRequested = false;
+      for (const site of COOKIE_SITES) {
+        const cookies = await collectCookies(site);
+        // Empty snapshots clear sessions after logout. Each site synchronizes
+        // independently so that one unavailable session does not block another.
+        await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
+          kind: site.kind,
+          cookies,
+        }).catch(() => undefined);
+      }
+    } while (syncRequested);
   })()
     .catch(() => undefined)
     .finally(() => {
@@ -105,13 +119,12 @@ chrome.tabs?.onActivated.addListener(() => void syncCookies());
 chrome.cookies.onChanged.addListener(({ cookie }) => {
   const domain = cookie.domain.replace(/^\./, "").toLowerCase();
   if (
-    isAllowedDomain(domain) &&
-    COOKIE_NAMES.has(cookie.name)
+    COOKIE_SITES.some((site) => isAllowedDomain(site, domain) && site.names.has(cookie.name))
   ) {
     void syncCookies();
   }
 });
-chrome.alarms.create("sync-youtube-cookies", { periodInMinutes: 5 });
+chrome.alarms.create("sync-browser-cookies", { periodInMinutes: 5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "sync-youtube-cookies") void syncCookies();
+  if (alarm.name === "sync-browser-cookies") void syncCookies();
 });

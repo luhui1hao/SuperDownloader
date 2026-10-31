@@ -7,6 +7,15 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
+pub async fn setup_chrome_session_bridge(
+    app: tauri::AppHandle,
+) -> Result<crate::browser_session_bridge::BridgeSetup, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::browser_session_bridge::setup(&app))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn parse_url(
     url: String,
     request_id: String,

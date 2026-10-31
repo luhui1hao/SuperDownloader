@@ -170,7 +170,33 @@ fn install_bundled_ytdlp(bundled: &Path, managed: &Path) -> Result<(), String> {
         let _ = fs::remove_file(&staged);
         return Err("Staged yt-dlp failed its version check".to_string());
     }
-    activate_staged_file(&staged, managed)
+    let result = activate_staged_file(&staged, managed);
+    if result.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    result
+}
+
+fn select_ytdlp_path(
+    bundled: &Path,
+    managed: &Path,
+    should_install: bool,
+    install_succeeded: bool,
+    managed_available: bool,
+) -> PathBuf {
+    if should_install {
+        return if install_succeeded {
+            managed.to_path_buf()
+        } else {
+            bundled.to_path_buf()
+        };
+    }
+
+    if managed_available {
+        managed.to_path_buf()
+    } else {
+        bundled.to_path_buf()
+    }
 }
 
 pub(crate) fn find_ytdlp() -> PathBuf {
@@ -180,6 +206,7 @@ pub(crate) fn find_ytdlp() -> PathBuf {
     }
 
     let managed = managed_ytdlp_path();
+    let managed_available = ytdlp_version(&managed).is_some();
     let should_install = match (ytdlp_version(&bundled), ytdlp_version(&managed)) {
         (Some(bundled_version), Some(managed_version)) => {
             bundled_is_newer(&bundled_version, &managed_version)
@@ -188,14 +215,25 @@ pub(crate) fn find_ytdlp() -> PathBuf {
         _ => false,
     };
 
-    if should_install && install_bundled_ytdlp(&bundled, &managed).is_ok() {
-        return managed;
-    }
-    if ytdlp_version(&managed).is_some() {
-        managed
+    let install_succeeded = if should_install {
+        match install_bundled_ytdlp(&bundled, &managed) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("Failed to activate bundled yt-dlp; using it directly: {error}");
+                false
+            }
+        }
     } else {
-        bundled
-    }
+        false
+    };
+
+    select_ytdlp_path(
+        &bundled,
+        &managed,
+        should_install,
+        install_succeeded,
+        managed_available,
+    )
 }
 
 pub(crate) fn find_ytdlp_plugin_dir() -> Option<PathBuf> {
@@ -334,6 +372,17 @@ mod tests {
     fn compares_release_versions_numerically() {
         assert!(bundled_is_newer("2026.10.01", "2026.9.30"));
         assert!(!bundled_is_newer("2026.07.04", "2026.07.04"));
+    }
+
+    #[test]
+    fn uses_bundled_ytdlp_when_managed_update_fails() {
+        let bundled = PathBuf::from("bundled-yt-dlp.exe");
+        let managed = PathBuf::from("managed-yt-dlp.exe");
+
+        assert_eq!(
+            select_ytdlp_path(&bundled, &managed, true, false, true),
+            bundled
+        );
     }
 
     #[test]

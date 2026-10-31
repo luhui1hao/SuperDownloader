@@ -575,7 +575,7 @@ impl DownloadManager {
         };
         let browser_cookie_path = cookie_file
             .map(Path::to_path_buf)
-            .or_else(|| crate::browser_cookies::existing_cookie_file_for_url(url));
+            .or_else(|| crate::browser_cookies::existing_cookie_file_for_browser(url, browser));
         let initial_cookie_source = browser_cookie_path
             .as_deref()
             .map(CookieSource::File)

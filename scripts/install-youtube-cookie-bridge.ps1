@@ -12,6 +12,7 @@ $manifestPath = Join-Path $configDirectory "chrome-native-host.json"
 
 if ([string]::IsNullOrWhiteSpace($HostExecutable)) {
   $candidates = @(
+    (Join-Path $env:LOCALAPPDATA "Programs\SuperDownloader\super-downloader-cookie-host.exe"),
     (Join-Path $root "src-tauri\target\release\super-downloader-cookie-host.exe"),
     (Join-Path $root "src-tauri\target\debug\super-downloader-cookie-host.exe"),
     (Join-Path $root "src-tauri\target\release\super-downloader-cookie-host.exe")
@@ -28,7 +29,7 @@ New-Item -ItemType Directory -Force -Path $configDirectory | Out-Null
 
 $manifest = [ordered]@{
   name = $hostName
-  description = "SuperDownloader YouTube cookie bridge"
+  description = "SuperDownloader YouTube, Instagram and X session bridge"
   path = $HostExecutable
   type = "stdio"
   allowed_origins = @("chrome-extension://$extensionId/")
@@ -42,6 +43,12 @@ New-Item -Path $registryPath -Force | Out-Null
 Set-Item -Path $registryPath -Value $manifestPath
 
 Write-Host "Native Messaging host registered: $manifestPath"
-Write-Host "Extension directory: $(Join-Path $root 'browser-extension')"
+$installedExtension = Join-Path $env:LOCALAPPDATA "Programs\SuperDownloader\browser-extension"
+$extensionDirectory = if (Test-Path -LiteralPath (Join-Path $installedExtension 'manifest.json')) {
+  $installedExtension
+} else {
+  Join-Path $root 'browser-extension'
+}
+Write-Host "Extension directory: $extensionDirectory"
 Write-Host "Open chrome://extensions, enable Developer mode, and load the directory above."
 Start-Process "chrome://extensions" -ErrorAction SilentlyContinue

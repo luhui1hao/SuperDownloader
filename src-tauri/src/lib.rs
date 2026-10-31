@@ -1,6 +1,7 @@
 mod aria2;
 mod atomic_file;
 pub mod browser_cookies;
+mod browser_session_bridge;
 mod commands;
 mod config;
 mod douyin_cookies;
@@ -35,6 +36,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::parse_url,
+            commands::setup_chrome_session_bridge,
             commands::cancel_parse,
             commands::update_ytdlp,
             commands::start_download,

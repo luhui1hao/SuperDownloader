@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { isTerminalTask } from "@/lib/taskFilters";
+import { supportsChromeSessionBridge } from "@/lib/platform";
 
 export interface VideoFormat {
   format_id: string;
@@ -252,14 +253,16 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     } catch (e) {
       if (requestId !== String(parseRequestId)) return;
       const message = e instanceof Error ? e.message : String(e);
+      const attemptedBrowser = browser || get().config?.preferred_browser;
       const browserLabel =
-        browser === "chrome"
+        attemptedBrowser === "chrome"
           ? "Chrome"
-          : browser === "edge"
+          : attemptedBrowser === "edge"
             ? "Edge"
-            : browser === "firefox"
+            : attemptedBrowser === "firefox"
               ? "Firefox"
               : null;
+      const canConnectChrome = attemptedBrowser === "chrome" && supportsChromeSessionBridge(url);
       if (message.startsWith("DOUYIN_SESSION_ERROR:")) {
         set({
           isParsing: false,
@@ -272,7 +275,9 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         set({
           isParsing: false,
           authRequiredUrl: url,
-          parseError: browserLabel
+          parseError: canConnectChrome
+            ? "Chrome 阻止直接读取登录状态，请点击“连接 Chrome”启用登录同步，或导入 cookies.txt；连接后无需关闭浏览器"
+            : browserLabel
             ? `${browserLabel} 的新版安全机制阻止应用直接读取 Cookie，这不是关闭浏览器能解决的问题，请尝试其他浏览器`
             : "浏览器的新版安全机制阻止应用直接读取 Cookie，请尝试其他浏览器",
         });
@@ -282,7 +287,9 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         set({
           isParsing: false,
           authRequiredUrl: url,
-          parseError: browserLabel
+          parseError: canConnectChrome
+            ? "Chrome 登录状态暂时无法读取，请点击“连接 Chrome”启用登录同步，或导入 cookies.txt；连接后无需关闭浏览器"
+            : browserLabel
             ? `无法读取 ${browserLabel} Cookie。请完全退出 ${browserLabel}（包括后台进程）后重试，或改用其他浏览器`
             : "无法读取浏览器 Cookie，请完全退出对应浏览器后重试",
         });

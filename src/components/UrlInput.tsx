@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { ClipboardPaste, FileKey, Link, Loader2, LogIn } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { invoke } from "@tauri-apps/api/core";
 import { useDownloadStore } from "@/stores/downloadStore";
-import { detectPlatform, isValidUrl } from "@/lib/platform";
+import { detectPlatform, isValidUrl, supportsChromeSessionBridge } from "@/lib/platform";
 import { readClipboardUrl } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 export function UrlInput() {
   const [url, setUrl] = useState("");
   const [clipboardError, setClipboardError] = useState<string | null>(null);
+  const [bridgeDirectory, setBridgeDirectory] = useState<string | null>(null);
+  const [isConnectingChrome, setIsConnectingChrome] = useState(false);
   const {
     parseUrl,
     isParsing,
@@ -19,6 +22,20 @@ export function UrlInput() {
 
   const platform = url.trim() ? detectPlatform(url.trim()) : null;
   const valid = isValidUrl(url.trim());
+  const supportsChromeBridge = !!authRequiredUrl && supportsChromeSessionBridge(authRequiredUrl);
+
+  const handleConnectChrome = async () => {
+    setClipboardError(null);
+    setIsConnectingChrome(true);
+    try {
+      const result = await invoke<{ extension_dir: string }>("setup_chrome_session_bridge");
+      setBridgeDirectory(result.extension_dir);
+    } catch (error) {
+      setClipboardError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsConnectingChrome(false);
+    }
+  };
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -108,6 +125,17 @@ export function UrlInput() {
       )}
       {authRequiredUrl && (
         <div className="mt-2 flex flex-wrap gap-2">
+          {supportsChromeBridge && (
+            <button
+              type="button"
+              onClick={() => void handleConnectChrome()}
+              disabled={isConnectingChrome}
+              className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
+            >
+              {isConnectingChrome ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
+              连接 Chrome
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void parseUrl(authRequiredUrl, "chrome")}
@@ -141,6 +169,12 @@ export function UrlInput() {
             选择 cookies.txt
           </button>
         </div>
+      )}
+      {supportsChromeBridge && bridgeDirectory && (
+        <p className="mt-2 break-all text-xs text-muted-foreground">
+          在已打开的 Chrome 扩展页面开启“开发者模式”，点击“加载已解压的扩展程序”，选择：
+          {bridgeDirectory}。如已安装此扩展，请点击重新加载。完成后保持网站已登录，点击“使用 Chrome 登录状态”重试。
+        </p>
       )}
     </div>
   );
