@@ -476,4 +476,57 @@ describe("downloadStore", () => {
 
     expect(useDownloadStore.getState().tasks).toEqual([completed]);
   });
+
+  it("clears exactly the invalid records returned by the backend", async () => {
+    const completed = task("completed");
+    const failed = { ...task("failed"), status: "Failed" as const };
+    const cancelled = { ...task("cancelled"), status: "Cancelled" as const };
+    const active = { ...task("active"), status: "Downloading" as const };
+    const paused = { ...task("paused"), status: "Paused" as const };
+    const missing = { ...task("missing"), file_missing: true };
+    useDownloadStore.setState({ tasks: [completed, failed, cancelled, active, paused, missing] });
+    invokeMock.mockResolvedValue(["failed", "cancelled", "missing"]);
+
+    expect(await useDownloadStore.getState().clearInvalidRecords()).toBe(3);
+
+    expect(invokeMock).toHaveBeenCalledWith("clear_invalid_records");
+    expect(useDownloadStore.getState().tasks).toEqual([completed, active, paused]);
+  });
+
+  it("preserves records that fail after the backend cleanup snapshot", async () => {
+    const failed = { ...task("failed"), status: "Failed" as const };
+    let finish!: (ids: string[]) => void;
+    invokeMock.mockImplementationOnce(() => new Promise<string[]>((resolve) => { finish = resolve; }));
+    useDownloadStore.setState({ tasks: [failed] });
+    const cleanup = useDownloadStore.getState().clearInvalidRecords();
+    const newlyFailed = { ...task("newly-failed"), status: "Failed" as const };
+    useDownloadStore.setState({ tasks: [failed, newlyFailed] });
+    finish(["failed"]);
+    await cleanup;
+
+    expect(useDownloadStore.getState().tasks).toEqual([newlyFailed]);
+  });
+
+  it("does not resurrect removed records from an older refresh", async () => {
+    const failed = { ...task("failed"), status: "Failed" as const };
+    let finishRefresh!: (tasks: DownloadTask[]) => void;
+    invokeMock.mockImplementationOnce(() => new Promise<DownloadTask[]>((resolve) => { finishRefresh = resolve; }));
+    useDownloadStore.setState({ tasks: [failed] });
+    const refresh = useDownloadStore.getState().refreshTasks();
+    invokeMock.mockResolvedValueOnce(["failed"]);
+    await useDownloadStore.getState().clearInvalidRecords();
+    finishRefresh([failed]);
+    await refresh;
+
+    expect(useDownloadStore.getState().tasks).toEqual([]);
+  });
+
+  it("preserves invalid records when saving cleanup fails", async () => {
+    const failed = { ...task("failed"), status: "Failed" as const };
+    useDownloadStore.setState({ tasks: [failed] });
+    invokeMock.mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(useDownloadStore.getState().clearInvalidRecords()).rejects.toThrow("disk full");
+    expect(useDownloadStore.getState().tasks).toEqual([failed]);
+  });
 });

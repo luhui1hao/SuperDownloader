@@ -1,6 +1,6 @@
 use crate::config::AppConfig;
 use crate::downloader::{
-    sort_tasks_newest_first, DownloadManager, DownloadTask, TaskType, VideoInfo,
+    sort_tasks_newest_first, DownloadManager, TaskRecord, TaskType, VideoInfo,
 };
 use std::path::Path;
 use tauri::State;
@@ -379,11 +379,21 @@ pub async fn cancel_download(
 }
 
 #[tauri::command]
-pub async fn get_tasks(manager: State<'_, DownloadManager>) -> Result<Vec<DownloadTask>, String> {
-    let tasks = manager.tasks.lock().await;
-    let mut tasks = tasks.values().cloned().collect::<Vec<_>>();
+pub async fn get_tasks(manager: State<'_, DownloadManager>) -> Result<Vec<TaskRecord>, String> {
+    let mut tasks = {
+        let tasks = manager.tasks.lock().await;
+        tasks.values().cloned().collect::<Vec<_>>()
+    };
     sort_tasks_newest_first(&mut tasks);
-    Ok(tasks)
+    let download_path = AppConfig::load().download_path;
+    tauri::async_runtime::spawn_blocking(move || {
+        tasks
+            .into_iter()
+            .map(|task| TaskRecord::new(task, &download_path))
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -421,6 +431,13 @@ pub async fn remove_task(
 #[tauri::command]
 pub async fn clear_history(manager: State<'_, DownloadManager>) -> Result<usize, String> {
     manager.clear_history().await
+}
+
+#[tauri::command]
+pub async fn clear_invalid_records(
+    manager: State<'_, DownloadManager>,
+) -> Result<Vec<String>, String> {
+    manager.clear_invalid_records().await
 }
 
 #[tauri::command]

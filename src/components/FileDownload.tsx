@@ -21,6 +21,7 @@ import { formatBytes, cn } from "@/lib/utils";
 import { isDownloadSourceUrl } from "@/lib/platform";
 import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
+import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
 
 type ActionName = "open" | "reveal" | "pause" | "resume" | "cancel" | "retry" | "remove";
 
@@ -338,9 +339,9 @@ export function FileDownload() {
       </form>
 
       <section className="border bg-card px-4">
-        <div className="flex h-11 items-center justify-between border-b">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b py-2">
           <h2 className="text-sm font-medium">文件与 BT 任务</h2>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-muted-foreground">
               {fileTasks.filter((task) => task.status === "Downloading" || task.status === "Pending").length} 个进行中
             </span>
@@ -354,6 +355,7 @@ export function FileDownload() {
               {isOpeningQbittorrent ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
               qBittorrent
             </button>
+            <ClearInvalidRecordsButton />
           </div>
         </div>
         {fileTasks.length === 0 ? (

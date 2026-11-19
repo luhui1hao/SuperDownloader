@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { TaskItem } from "./TaskItem";
+import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
 
 const TYPE_FILTERS: ReadonlyArray<{
   value: HistoryTaskTypeFilter;
@@ -103,7 +104,7 @@ export function History() {
   return (
     <div className="space-y-3">
       <section className="rounded-xl border bg-card p-3 shadow-sm">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <HistoryIcon size={16} />
@@ -115,20 +116,23 @@ export function History() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleClearHistory()}
-            disabled={isClearing}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-            title="清空所有已完成、失败和已取消的记录；不会删除文件"
-          >
-            {isClearing ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <Trash2 size={14} />
-            )}
-            {isClearing ? "正在清理" : "清空历史"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ClearInvalidRecordsButton disabled={isClearing} />
+            <button
+              type="button"
+              onClick={() => void handleClearHistory()}
+              disabled={isClearing}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+              title="清空所有已完成、失败和已取消的记录；不会删除文件"
+            >
+              {isClearing ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Trash2 size={14} />
+              )}
+              {isClearing ? "正在清理" : "清空历史"}
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 space-y-2.5 border-t pt-3">

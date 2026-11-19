@@ -35,5 +35,11 @@ export function useDownloader() {
     };
   }, [initProgressListener, loadConfig, refreshTasks]);
 
+  useEffect(() => {
+    const refresh = () => void refreshTasks();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refreshTasks]);
+
   return useDownloadStore();
 }

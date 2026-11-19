@@ -64,6 +64,7 @@ export interface DownloadTask {
   error: string | null;
   thumbnail: string | null;
   filepath: string | null;
+  file_missing?: boolean;
   browser: string | null;
   browser_cookie_file: string | null;
   downloaded_bytes: number;
@@ -149,6 +150,7 @@ interface DownloadState {
   revealDownload: (taskId: string) => Promise<void>;
   removeTask: (taskId: string) => Promise<void>;
   clearHistory: () => Promise<number>;
+  clearInvalidRecords: () => Promise<number>;
   refreshTasks: () => Promise<void>;
   loadConfig: () => Promise<void>;
   loadAppVersion: () => Promise<void>;
@@ -487,6 +489,14 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       tasks: state.tasks.filter((task) => !isTerminalTask(task)),
     }));
     return removed;
+  },
+
+  clearInvalidRecords: async () => {
+    const removedIds = new Set(await invoke<string[]>("clear_invalid_records"));
+    // Ignore refreshes started before cleanup so deleted records stay deleted.
+    taskRefreshRequestId += 1;
+    set((state) => ({ tasks: state.tasks.filter((task) => !removedIds.has(task.id)) }));
+    return removedIds.size;
   },
 
   refreshTasks: async () => {

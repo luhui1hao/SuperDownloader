@@ -1,6 +1,7 @@
 import { DownloadCloud } from "lucide-react";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { TaskItem } from "./TaskItem";
+import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
 
 export function TaskList() {
   const { tasks } = useDownloadStore();
@@ -22,17 +23,20 @@ export function TaskList() {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <h2 className="text-sm font-medium text-muted-foreground">
           下载任务 ({mediaTasks.length})
         </h2>
-        <span className="text-xs text-muted-foreground">
-          {
-            mediaTasks.filter(
-              (t) => t.status === "Downloading" || t.status === "Pending"
-            ).length
-          } 个进行中
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-muted-foreground">
+            {
+              mediaTasks.filter(
+                (t) => t.status === "Downloading" || t.status === "Pending"
+              ).length
+            } 个进行中
+          </span>
+          <ClearInvalidRecordsButton />
+        </div>
       </div>
       {mediaTasks.map((task) => (
         <TaskItem key={task.id} task={task} />

@@ -4,6 +4,7 @@ import {
   filterHistoryTasks,
   historyTaskCounts,
   isTerminalTask,
+  isInvalidTask,
 } from "./taskFilters";
 
 function task(
@@ -54,6 +55,15 @@ const tasks = [
 ];
 
 describe("history task filters", () => {
+  it("marks only failed, cancelled and confirmed missing downloads as invalid", () => {
+    expect(isInvalidTask(task("valid"))).toBe(false);
+    expect(isInvalidTask(task("missing", { file_missing: true }))).toBe(true);
+    expect(isInvalidTask(task("failed", { status: "Failed" }))).toBe(true);
+    expect(isInvalidTask(task("cancelled", { status: "Cancelled" }))).toBe(true);
+    for (const status of ["Pending", "Downloading", "Paused"] as const) {
+      expect(isInvalidTask(task(status, { status, file_missing: true }))).toBe(false);
+    }
+  });
   it("recognizes only terminal tasks as history", () => {
     expect(tasks.map(isTerminalTask)).toEqual([true, true, true, false]);
   });

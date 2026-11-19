@@ -21,6 +21,11 @@ export function isTerminalTask(task: DownloadTask): boolean {
   return TERMINAL_STATUSES.has(task.status);
 }
 
+export function isInvalidTask(task: DownloadTask): boolean {
+  return task.status === "Failed" || task.status === "Cancelled" ||
+    (task.status === "Completed" && task.file_missing === true);
+}
+
 export function filterHistoryTasks(
   tasks: DownloadTask[],
   filters: HistoryTaskFilters

@@ -58,6 +58,7 @@ pub fn run() {
             commands::reveal_download,
             commands::remove_task,
             commands::clear_history,
+            commands::clear_invalid_records,
             commands::get_config,
             commands::set_config,
         ])

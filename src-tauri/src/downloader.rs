@@ -1651,20 +1651,28 @@ impl DownloadManager {
     }
 
     pub async fn clear_history(&self) -> Result<usize, String> {
+        self.clear_terminal_records(true).await.map(|ids| ids.len())
+    }
+
+    pub async fn clear_invalid_records(&self) -> Result<Vec<String>, String> {
+        self.clear_terminal_records(false).await
+    }
+
+    async fn clear_terminal_records(&self, include_completed: bool) -> Result<Vec<String>, String> {
+        let download_path = crate::config::AppConfig::load().download_path;
         let mut tasks = self.tasks.lock().await;
         let terminal_ids = tasks
             .iter()
             .filter(|(_, task)| {
-                matches!(
-                    task.status,
-                    TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
-                )
+                matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
+                    || (include_completed && task.status == TaskStatus::Completed)
+                    || (!include_completed && completed_file_missing(task, &download_path))
             })
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
 
         if terminal_ids.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
 
         let removed = terminal_ids
@@ -1679,8 +1687,54 @@ impl DownloadManager {
             return Err(error);
         }
 
-        Ok(removed.len())
+        Ok(removed.into_iter().map(|(id, _)| id).collect())
     }
+}
+
+#[derive(Serialize)]
+pub struct TaskRecord {
+    #[serde(flatten)]
+    task: DownloadTask,
+    file_missing: bool,
+}
+
+impl TaskRecord {
+    pub(crate) fn new(task: DownloadTask, download_path: &str) -> Self {
+        let file_missing = completed_file_missing(&task, download_path);
+        Self { task, file_missing }
+    }
+}
+
+fn completed_file_missing(task: &DownloadTask, download_path: &str) -> bool {
+    if task.status != TaskStatus::Completed {
+        return false;
+    }
+    if let Some(path) = task.filepath.as_deref().filter(|path| !path.is_empty()) {
+        match std::fs::metadata(path) {
+            Ok(_) => return false,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            // Inaccessible storage does not prove that the file was deleted.
+            Err(_) => return false,
+        }
+    }
+    if task.task_type == TaskType::Video {
+        // Match the existing Open Download recovery before declaring an old
+        // record invalid. Do not perform network extraction during cleanup.
+        match std::fs::read_dir(download_path) {
+            Ok(_) => {
+                if find_file_by_title(download_path, &task.title).is_some() {
+                    return false;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
 async fn run_torrent_monitor(
@@ -4262,6 +4316,125 @@ mod tests {
         assert_eq!(persisted.len(), 2);
         assert!(persisted.contains_key("downloading"));
         assert!(persisted.contains_key("paused"));
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn clears_only_invalid_records_and_preserves_downloaded_files() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let history_path = directory.join("tasks.json");
+        let media_path = directory.join("keep.mp4");
+        std::fs::write(&media_path, b"existing download").unwrap();
+        let manager = DownloadManager::with_history_path(history_path.clone());
+        {
+            let mut tasks = manager.tasks.lock().await;
+            for (id, status) in [
+                ("failed", TaskStatus::Failed),
+                ("cancelled", TaskStatus::Cancelled),
+                ("missing", TaskStatus::Completed),
+                ("completed", TaskStatus::Completed),
+                ("pending", TaskStatus::Pending),
+                ("downloading", TaskStatus::Downloading),
+                ("paused", TaskStatus::Paused),
+            ] {
+                let mut task = download_task(status);
+                task.id = id.to_string();
+                task.filepath = Some(media_path.to_string_lossy().into_owned());
+                if id == "missing" {
+                    task.task_type = TaskType::File;
+                    task.filepath =
+                        Some(directory.join("missing.zip").to_string_lossy().into_owned());
+                }
+                tasks.insert(id.to_string(), task);
+            }
+        }
+
+        let mut removed = manager.clear_invalid_records().await.unwrap();
+        removed.sort();
+        assert_eq!(removed, ["cancelled", "failed", "missing"]);
+        let persisted = load_tasks_from_path(&history_path);
+        assert_eq!(persisted.len(), 4);
+        for id in ["completed", "pending", "downloading", "paused"] {
+            assert!(manager.tasks.lock().await.contains_key(id));
+            assert!(persisted.contains_key(id));
+        }
+        assert_eq!(std::fs::read(&media_path).unwrap(), b"existing download");
+        assert!(manager.clear_invalid_records().await.unwrap().is_empty());
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rechecks_restored_files_before_clearing_records() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let media_path = directory.join("restored.zip");
+        let manager = DownloadManager::with_history_path(directory.join("tasks.json"));
+        let mut task = download_task(TaskStatus::Completed);
+        task.task_type = TaskType::File;
+        task.filepath = Some(media_path.to_string_lossy().into_owned());
+        assert!(completed_file_missing(&task, directory.to_str().unwrap()));
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("restored".to_string(), task);
+        std::fs::write(&media_path, b"restored download").unwrap();
+
+        assert!(manager.clear_invalid_records().await.unwrap().is_empty());
+        assert!(manager.tasks.lock().await.contains_key("restored"));
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn task_availability_preserves_recoverable_videos_and_torrent_directories() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("recoverable.mp4"), b"video").unwrap();
+        let mut video = download_task(TaskStatus::Completed);
+        video.title = "recoverable".into();
+        video.filepath = None;
+        let record = TaskRecord::new(video, directory.to_str().unwrap());
+        let json = serde_json::to_value(record).unwrap();
+        assert_eq!(json["file_missing"], false);
+        assert_eq!(json["status"], "Completed");
+        assert!(json.get("task").is_none());
+
+        let mut torrent = download_task(TaskStatus::Completed);
+        torrent.task_type = TaskType::Torrent;
+        torrent.filepath = Some(directory.to_string_lossy().into_owned());
+        assert!(!completed_file_missing(
+            &torrent,
+            directory.to_str().unwrap()
+        ));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn restores_invalid_records_when_cleanup_cannot_be_saved() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let blocker = directory.join("not-a-directory");
+        std::fs::write(&blocker, b"block persistence").unwrap();
+        let manager = DownloadManager::with_history_path(blocker.join("tasks.json"));
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("failed".to_string(), download_task(TaskStatus::Failed));
+
+        assert!(manager.clear_invalid_records().await.is_err());
+        assert!(manager.tasks.lock().await.contains_key("failed"));
 
         drop(manager);
         std::fs::remove_dir_all(directory).unwrap();
