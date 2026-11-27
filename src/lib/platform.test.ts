@@ -19,6 +19,8 @@ describe("supportsChromeSessionBridge", () => {
     expect(supportsChromeSessionBridge("https://m.youtube.com/watch?v=example")).toBe(true);
     expect(supportsChromeSessionBridge("https://x.com/user/status/123")).toBe(true);
     expect(supportsChromeSessionBridge("https://twitter.com/user/status/123")).toBe(true);
+    expect(supportsChromeSessionBridge("https://www.reddit.com/r/BeAmazed/s/hZqJzJnDfF")).toBe(true);
+    expect(supportsChromeSessionBridge("https://reddit.com.evil.example/r/BeAmazed")).toBe(false);
     expect(supportsChromeSessionBridge("https://x.com.evil.example/")).toBe(false);
     expect(supportsChromeSessionBridge("https://example.com/?url=x.com")).toBe(false);
     expect(supportsChromeSessionBridge("https://instagram.com.evil.example/")).toBe(false);

@@ -29,6 +29,11 @@ const YOUTUBE_COOKIE_NAMES = new Set([
 
 const COOKIE_SITES = [
   {
+    kind: "redditCookies",
+    domains: ["reddit.com"],
+    names: new Set(["reddit_session"]),
+  },
+  {
     kind: "twitterCookies",
     domains: ["x.com"],
     names: new Set(["auth_token", "ct0"]),

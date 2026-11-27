@@ -19,6 +19,10 @@ X posts using X's login and CSRF cookies; reload extension version 1.2.0 and all
 X access after upgrading. Cookie-file import and
 other browser selections remain available.
 
+Reddit `/s/` share links use the same sign-in retry when Reddit blocks anonymous
+requests. Reload the bundled session extension (version 1.3.0), allow Reddit
+access, and sign in to Reddit in Chrome.
+
 Douyin image notes are supported through both short share links and canonical
 `/note/` URLs. They use the same current-image and all-images workflow while
 reusing the app's anonymous Douyin session handling.
@@ -180,10 +184,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ```
 
-The Instagram, X and YouTube extractors' offline regression tests require the
+The Instagram, X, Reddit and YouTube extractors' offline regression tests require the
 pinned Python test dependency (`yt-dlp==2026.8.19`) and run with
 `python scripts/test-instagram-extractor.py`,
-`python scripts/test-twitter-extractor.py`, and
+`python scripts/test-twitter-extractor.py`, `python scripts/test-reddit-extractor.py`, and
 `python scripts/test-youtube-extractor.py`. Python is not required to use the
 packaged application.
 

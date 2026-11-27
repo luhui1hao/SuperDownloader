@@ -65,7 +65,7 @@ export function supportsChromeSessionBridge(value: string): boolean {
     const { hostname, protocol } = new URL(value);
     return (protocol === "http:" || protocol === "https:") && (
       hostname === "youtu.be" ||
-      ["youtube.com", "instagram.com", "x.com", "twitter.com"].some(
+      ["youtube.com", "instagram.com", "x.com", "twitter.com", "reddit.com"].some(
         (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
       )
     );

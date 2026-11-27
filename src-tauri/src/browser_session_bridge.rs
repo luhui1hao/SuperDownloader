@@ -64,7 +64,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) -> Result<BridgeSetup, String> {
 fn host_manifest(executable: &Path) -> serde_json::Value {
     serde_json::json!({
         "name": HOST_NAME,
-        "description": "SuperDownloader YouTube, Instagram and X session bridge",
+        "description": "SuperDownloader YouTube, Instagram, X and Reddit session bridge",
         "path": executable,
         "type": "stdio",
         "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],

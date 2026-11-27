@@ -34,6 +34,31 @@ const cookie = (domain, name, value = 'fixture-value') => ({
   domain, name, value, path: '/', storeId: '0', secure: true, hostOnly: false,
 });
 
+test('syncs the Reddit login cookie and clears its snapshot on logout', async () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.host_permissions.includes('https://*.reddit.com/*'));
+
+  let loggedIn = true;
+  const instance = bridge((domain) => {
+    assert.ok(domain !== 'redd.it', 'the Reddit session belongs to reddit.com');
+    return loggedIn && domain === 'reddit.com' ? [
+      cookie('.reddit.com', 'reddit_session'),
+      cookie('.reddit.com', 'loid'),
+      cookie('.reddit.com.evil.example', 'reddit_session'),
+    ] : [];
+  });
+  const snapshots = () => instance.messages.filter(message => message.kind === 'redditCookies');
+  await instance.sync();
+  assert.deepEqual(Array.from(snapshots().at(-1).cookies, item => [item.domain, item.name]), [
+    ['.reddit.com', 'reddit_session'],
+  ]);
+
+  loggedIn = false;
+  instance.events.cookieChanged({ cookie: cookie('.reddit.com', 'reddit_session') });
+  await instance.sync();
+  assert.equal(snapshots().at(-1).cookies.length, 0);
+});
+
 test('exports only X authentication cookies and clears them on logout', async () => {
   let loggedIn = true;
   const instance = bridge(() => loggedIn ? [

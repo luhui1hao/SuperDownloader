@@ -5,12 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const COOKIE_FILE_NAME: &str = "youtube-browser-cookies.txt";
 pub const INSTAGRAM_COOKIE_FILE_NAME: &str = "instagram-browser-cookies.txt";
 pub const TWITTER_COOKIE_FILE_NAME: &str = "twitter-browser-cookies.txt";
+const REDDIT_COOKIE_FILE_NAME: &str = "reddit-browser-cookies.txt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CookieSite {
     YouTube,
     Instagram,
     Twitter,
+    Reddit,
 }
 
 impl CookieSite {
@@ -19,6 +21,7 @@ impl CookieSite {
             "youtubeCookies" => Some(Self::YouTube),
             "instagramCookies" => Some(Self::Instagram),
             "twitterCookies" => Some(Self::Twitter),
+            "redditCookies" => Some(Self::Reddit),
             _ => None,
         }
     }
@@ -30,6 +33,8 @@ impl CookieSite {
             Some(Self::YouTube)
         } else if host == "instagram.com" || host.ends_with(".instagram.com") {
             Some(Self::Instagram)
+        } else if host == "reddit.com" || host.ends_with(".reddit.com") {
+            Some(Self::Reddit)
         } else if ["x.com", "twitter.com"]
             .iter()
             .any(|base| host == *base || host.ends_with(&format!(".{base}")))
@@ -45,6 +50,7 @@ impl CookieSite {
             Self::YouTube => COOKIE_FILE_NAME,
             Self::Instagram => INSTAGRAM_COOKIE_FILE_NAME,
             Self::Twitter => TWITTER_COOKIE_FILE_NAME,
+            Self::Reddit => REDDIT_COOKIE_FILE_NAME,
         }
     }
 
@@ -54,6 +60,7 @@ impl CookieSite {
             Self::YouTube => &["youtube.com", "google.com", "googleusercontent.com"],
             Self::Instagram => &["instagram.com"],
             Self::Twitter => &["x.com"],
+            Self::Reddit => &["reddit.com"],
         };
         bases
             .iter()
@@ -63,6 +70,7 @@ impl CookieSite {
     pub fn accepts_cookie(self, name: &str) -> bool {
         match self {
             Self::Twitter => matches!(name, "auth_token" | "ct0"),
+            Self::Reddit => name == "reddit_session",
             Self::Instagram => matches!(
                 name,
                 "sessionid" | "ds_user_id" | "csrftoken" | "ig_did" | "mid" | "rur" | "datr"
@@ -167,6 +175,38 @@ fn cookie_text_is_usable(site: CookieSite, content: &str, now: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reddit_share_links_use_only_an_active_reddit_session() {
+        let site = CookieSite::from_request_kind("redditCookies").unwrap();
+        let url = "https://www.reddit.com/r/BeAmazed/s/hZqJzJnDfF";
+        assert_eq!(CookieSite::from_url(url), Some(site));
+        assert_eq!(
+            CookieSite::from_url("https://reddit.com.evil.example/"),
+            None
+        );
+        assert_eq!(site.file_name(), "reddit-browser-cookies.txt");
+        assert!(existing_cookie_file_for_browser(url, Some("firefox")).is_none());
+
+        let header = "# Netscape HTTP Cookie File\n";
+        let session = "#HttpOnly_.reddit.com\tTRUE\t/\tTRUE\t200\treddit_session\tfixture\n";
+        assert!(cookie_text_is_usable(
+            site,
+            &format!("{header}{session}"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            site,
+            &format!("{header}{session}"),
+            200
+        ));
+        assert!(!cookie_text_is_usable(site, header, 100));
+        assert!(!cookie_text_is_usable(
+            site,
+            &format!("{header}{}", session.replace("reddit_session", "loid")),
+            100
+        ));
+    }
 
     #[test]
     fn x_session_requires_both_current_tokens_and_uses_an_isolated_file() {

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SuperDownloader Session Bridge",
-  "description": "Synchronizes YouTube, Instagram and X login sessions with SuperDownloader on this computer.",
-  "version": "1.2.0",
+  "description": "Synchronizes YouTube, Instagram, X and Reddit login sessions with SuperDownloader on this computer.",
+  "version": "1.3.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7A8Ffr6Xel4m5Dj9Ym6kh3yctHkgH5vR/OaPHmn4SUr4Tc8wGCTZFnMjRW9SD6X/FVyXFMQCTGG5ul75Fg5x4hbGWGkPoUuuXYS3oroIBeJaWhtJfeZ45Wq8LhVgXH92ySqtMZbkMZFqqjyCuduhBR8MORtNEPZAxsQFJz0YQN/fS127AtzuAoHYMibeRYriJawXp4GycD5xKCxi3iDQar0fRgSD6y9unJRYmMNNqPQLaXnSlmHkyETzFVtMhFNfT8rpZwFrs7Rv4U4LpinMo3OU3SMwGkgvMJZQ2IZGYlizA//lDrGRnkVr2LnoBnYPzIivx0JHvvOYkQ0Tsq8rHwIDAQAB",
   "permissions": [
     "alarms",
@@ -19,7 +19,9 @@
     "https://googleusercontent.com/*",
     "https://*.googleusercontent.com/*",
     "https://instagram.com/*",
-    "https://*.instagram.com/*"
+    "https://*.instagram.com/*",
+    "https://reddit.com/*",
+    "https://*.reddit.com/*"
   ],
   "background": {
     "service_worker": "background.js"
