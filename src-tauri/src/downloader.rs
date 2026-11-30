@@ -1,18 +1,16 @@
 use crate::aria2::{Aria2Client, Aria2TaskStatus};
+use crate::direct_file::{self, TransferError};
 use crate::qbittorrent::{QbittorrentClient, QbittorrentTaskStatus};
 use crate::task_store::{load_tasks_from_path, persist_tasks_to_path, task_history_path};
-use reqwest::header::{HeaderValue, RANGE};
-use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
-use tokio::fs::OpenOptions;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
@@ -146,6 +144,8 @@ pub struct DownloadTask {
     pub total_bytes: u64,
     #[serde(default)]
     pub temp_filepath: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    direct_file_validator: Option<String>,
     #[serde(default)]
     pub aria2_gid: Option<String>,
     #[serde(default)]
@@ -309,6 +309,7 @@ struct DirectFileJob {
     filepath: PathBuf,
     temp_filepath: PathBuf,
     proxy: String,
+    validator: Option<String>,
 }
 
 enum DirectFileOutcome {
@@ -588,9 +589,25 @@ impl DownloadManager {
             .video_info_output(request_id, url, proxy, initial_cookie_source)
             .await?;
         let mut browser_used = None;
-        let browser_cookie_file = browser_cookie_path
+        let mut browser_cookie_file = browser_cookie_path
             .as_deref()
             .map(|path| path.to_string_lossy().to_string());
+        if !output.status.success()
+            && cookie_file.is_none()
+            && browser_cookie_path.is_some()
+            && crate::browser_cookies::CookieSite::from_url(url)
+                == Some(crate::browser_cookies::CookieSite::YouTube)
+            && String::from_utf8_lossy(&output.stderr)
+                .to_ascii_lowercase()
+                .contains("the page needs to be reloaded")
+        {
+            let anonymous = self.video_info_output(request_id, url, proxy, None).await?;
+            if anonymous.status.success() {
+                output = anonymous;
+                // Download with the same session choice that produced the formats.
+                browser_cookie_file = None;
+            }
+        }
         if !output.status.success()
             && crate::douyin_cookies::is_douyin_url(url)
             && is_fresh_cookie_error(&String::from_utf8_lossy(&output.stderr))
@@ -912,6 +929,7 @@ impl DownloadManager {
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: None,
+            direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
         };
@@ -978,7 +996,9 @@ impl DownloadManager {
             .map(sanitize_filename)
             .filter(|filename| !filename.is_empty())
             .unwrap_or_else(|| filename_from_url(url));
-        let (filepath, temp_filepath) = allocate_direct_file_paths(download_path, &filename)?;
+        let mut tasks = self.tasks.lock().await;
+        let (filepath, temp_filepath) =
+            allocate_direct_file_paths(download_path, &filename, &tasks)?;
         let task_id = uuid::Uuid::new_v4().to_string();
         let task = DownloadTask {
             id: task_id.clone(),
@@ -1002,18 +1022,17 @@ impl DownloadManager {
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: Some(temp_filepath.to_string_lossy().to_string()),
+            direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
         };
 
-        {
-            let mut tasks = self.tasks.lock().await;
-            tasks.insert(task_id.clone(), task.clone());
-            if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
-                tasks.remove(&task_id);
-                return Err(error);
-            }
+        tasks.insert(task_id.clone(), task.clone());
+        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+            tasks.remove(&task_id);
+            return Err(error);
         }
+        drop(tasks);
 
         let job = DirectFileJob {
             task_id: task_id.clone(),
@@ -1021,6 +1040,7 @@ impl DownloadManager {
             filepath,
             temp_filepath,
             proxy: proxy.to_string(),
+            validator: None,
         };
         self.spawn_direct_file_download(app, job).await?;
         let _ = app.emit("download-task-added", task);
@@ -1058,6 +1078,7 @@ impl DownloadManager {
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: None,
+            direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
         };
@@ -1294,12 +1315,12 @@ impl DownloadManager {
                 (task.downloaded_bytes, task.total_bytes, task.progress)
             };
             persist_tasks_to_path(&self.history_path, &tasks)?;
+            if let Some(sender) = self.cancel_senders.lock().await.get(task_id) {
+                let _ = sender.send(true);
+            }
             details
         };
 
-        if let Some(sender) = self.cancel_senders.lock().await.get(task_id).cloned() {
-            let _ = sender.send(true);
-        }
         self.limiter.notify();
         emit_progress_with_bytes(
             app,
@@ -1334,9 +1355,9 @@ impl DownloadManager {
     }
 
     pub async fn cancel_file_download(&self, app: &AppHandle, task_id: &str) -> Result<(), String> {
-        let (temp_filepath, downloaded_bytes, total_bytes, progress) = {
+        {
             let mut tasks = self.tasks.lock().await;
-            let details = {
+            let temp_filepath = {
                 let task = tasks
                     .get_mut(task_id)
                     .ok_or_else(|| "Task not found".to_string())?;
@@ -1353,32 +1374,27 @@ impl DownloadManager {
                 task.progress = 0.0;
                 task.downloaded_bytes = 0;
                 task.total_bytes = 0;
-                (
-                    task.temp_filepath.clone(),
-                    task.downloaded_bytes,
-                    task.total_bytes,
-                    task.progress,
-                )
+                task.direct_file_validator = None;
+                task.temp_filepath.clone()
             };
             persist_tasks_to_path(&self.history_path, &tasks)?;
-            details
-        };
+            if let Some(sender) = self.cancel_senders.lock().await.get(task_id) {
+                let _ = sender.send(true);
+            }
+            if let Some(temp_filepath) = temp_filepath {
+                let _ = tokio::fs::remove_file(temp_filepath).await;
+            }
+        }
 
-        if let Some(sender) = self.cancel_senders.lock().await.get(task_id).cloned() {
-            let _ = sender.send(true);
-        }
-        if let Some(temp_filepath) = temp_filepath {
-            let _ = tokio::fs::remove_file(temp_filepath).await;
-        }
         self.limiter.notify();
         emit_progress_with_bytes(
             app,
             task_id,
-            progress,
+            0.0,
             "",
             "",
-            downloaded_bytes,
-            total_bytes,
+            0,
+            0,
             TaskStatus::Cancelled,
             None,
         );
@@ -1440,6 +1456,7 @@ impl DownloadManager {
                     filepath,
                     temp_filepath,
                     proxy: proxy.to_string(),
+                    validator: task.direct_file_validator.clone(),
                 }
             };
             persist_tasks_to_path(&self.history_path, &tasks)?;
@@ -2174,220 +2191,80 @@ async fn download_direct_file(
     job: &DirectFileJob,
     cancelled: &mut watch::Receiver<bool>,
 ) -> DirectFileOutcome {
-    let mut client_builder = Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent("SuperDownloader/0.2");
-    if !job.proxy.trim().is_empty() {
-        let proxy = match reqwest::Proxy::all(&job.proxy) {
-            Ok(proxy) => proxy,
-            Err(error) => return DirectFileOutcome::Failed(format!("Invalid proxy: {error}")),
-        };
-        client_builder = client_builder.proxy(proxy);
-    }
-    let client = match client_builder.build() {
-        Ok(client) => client,
-        Err(error) => {
-            return DirectFileOutcome::Failed(format!("Failed to create download client: {error}"))
-        }
-    };
-
-    let mut downloaded = tokio::fs::metadata(&job.temp_filepath)
-        .await
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
-    let mut response = match request_direct_file(&client, &job.url, downloaded, cancelled).await {
-        Ok(Some(response)) => response,
-        Ok(None) => return DirectFileOutcome::Interrupted,
-        Err(error) => return DirectFileOutcome::Failed(error),
-    };
-
-    if downloaded > 0 && response.status() != StatusCode::PARTIAL_CONTENT {
-        if !response.status().is_success() {
-            return DirectFileOutcome::Failed(format!(
-                "Server returned HTTP {} while resuming download",
-                response.status()
-            ));
-        }
-        if let Err(error) = tokio::fs::remove_file(&job.temp_filepath).await {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return DirectFileOutcome::Failed(format!(
-                    "Failed to restart partial download: {error}"
-                ));
-            }
-        }
-        downloaded = 0;
-        response = match request_direct_file(&client, &job.url, 0, cancelled).await {
-            Ok(Some(response)) => response,
-            Ok(None) => return DirectFileOutcome::Interrupted,
-            Err(error) => return DirectFileOutcome::Failed(error),
-        };
-    }
-
-    if !response.status().is_success() {
-        return DirectFileOutcome::Failed(format!("Server returned HTTP {}", response.status()));
-    }
-
-    let total_bytes = response
-        .content_length()
-        .map(|length| length.saturating_add(downloaded))
-        .unwrap_or(0);
-    let mut options = OpenOptions::new();
-    options.create(true).write(true);
-    if downloaded > 0 {
-        options.append(true);
-    } else {
-        options.truncate(true);
-    }
-    let mut file = match options.open(&job.temp_filepath).await {
-        Ok(file) => file,
-        Err(error) => {
-            return DirectFileOutcome::Failed(format!("Failed to create partial file: {error}"))
-        }
-    };
-
-    update_direct_file_progress(
-        tasks,
-        history_path,
-        &job.task_id,
-        downloaded,
-        total_bytes,
-        "",
-        "",
-    )
-    .await;
-    emit_progress_with_bytes(
-        app,
-        &job.task_id,
-        percentage(downloaded, total_bytes),
-        "",
-        "",
-        downloaded,
-        total_bytes,
-        TaskStatus::Downloading,
-        None,
-    );
-
-    let mut sample_started = Instant::now();
-    let mut sample_downloaded = downloaded;
-    let mut last_emitted = Instant::now();
-    loop {
-        let chunk = tokio::select! {
-            changed = cancelled.changed() => {
-                if changed.is_err() || *cancelled.borrow() {
-                    return DirectFileOutcome::Interrupted;
-                }
-                continue;
-            }
-            chunk = response.chunk() => chunk,
-        };
-        let chunk = match chunk {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => break,
-            Err(error) => {
-                return DirectFileOutcome::Failed(format!("Network read failed: {error}"))
-            }
-        };
-        if let Err(error) = file.write_all(&chunk).await {
-            return DirectFileOutcome::Failed(format!("Failed to write download data: {error}"));
-        }
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
-
-        if last_emitted.elapsed() >= Duration::from_millis(350) {
-            let elapsed = sample_started.elapsed().as_secs_f64().max(0.001);
-            let bytes_per_second = downloaded.saturating_sub(sample_downloaded) as f64 / elapsed;
+    let result = direct_file::download(
+        &job.url,
+        &job.proxy,
+        &job.temp_filepath,
+        job.validator.clone(),
+        cancelled,
+        |progress: direct_file::Progress| async move {
+            let bytes_per_second = progress.bytes_per_second;
             let speed = format_transfer_rate(bytes_per_second);
-            let eta = if total_bytes > downloaded && bytes_per_second > 1.0 {
-                format_remaining_time((total_bytes - downloaded) as f64 / bytes_per_second)
+            let eta = if progress.total > progress.downloaded && bytes_per_second > 1.0 {
+                format_remaining_time(
+                    (progress.total - progress.downloaded) as f64 / bytes_per_second,
+                )
             } else {
                 String::new()
             };
-            update_direct_file_progress(
-                tasks,
-                history_path,
-                &job.task_id,
-                downloaded,
-                total_bytes,
-                &speed,
-                &eta,
-            )
-            .await;
-            emit_progress_with_bytes(
-                app,
-                &job.task_id,
-                percentage(downloaded, total_bytes),
-                &speed,
-                &eta,
-                downloaded,
-                total_bytes,
-                TaskStatus::Downloading,
-                None,
-            );
-            sample_started = Instant::now();
-            sample_downloaded = downloaded;
-            last_emitted = Instant::now();
-        }
-    }
-
-    if let Err(error) = file.flush().await {
-        return DirectFileOutcome::Failed(format!("Failed to finalize partial file: {error}"));
-    }
-    update_direct_file_progress(
-        tasks,
-        history_path,
-        &job.task_id,
-        downloaded,
-        total_bytes,
-        "",
-        "",
+            if report_direct_file_progress(tasks, history_path, &job.task_id, &progress, &speed, &eta)
+                .await?
+            {
+                emit_progress_with_bytes(
+                    app,
+                    &job.task_id,
+                    percentage(progress.downloaded, progress.total),
+                    &speed,
+                    &eta,
+                    progress.downloaded,
+                    progress.total,
+                    TaskStatus::Downloading,
+                    None,
+                );
+            }
+            Ok(())
+        },
     )
     .await;
-    DirectFileOutcome::Completed
-}
 
-async fn request_direct_file(
-    client: &Client,
-    url: &str,
-    offset: u64,
-    cancelled: &mut watch::Receiver<bool>,
-) -> Result<Option<reqwest::Response>, String> {
-    let mut request = client.get(url);
-    if offset > 0 {
-        let range = HeaderValue::from_str(&format!("bytes={offset}-"))
-            .map_err(|error| format!("Invalid byte range: {error}"))?;
-        request = request.header(RANGE, range);
-    }
-    tokio::select! {
-        _ = cancelled.changed() => Ok(None),
-        response = request.send() => response
-            .map(Some)
-            .map_err(|error| format!("Request failed: {error}")),
+    match result {
+        Ok(()) => DirectFileOutcome::Completed,
+        Err(TransferError::Interrupted) => DirectFileOutcome::Interrupted,
+        Err(TransferError::Failed(error)) => DirectFileOutcome::Failed(error),
     }
 }
 
-async fn update_direct_file_progress(
+async fn report_direct_file_progress(
     tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
     history_path: &Path,
     task_id: &str,
-    downloaded_bytes: u64,
-    total_bytes: u64,
+    progress: &direct_file::Progress,
     speed: &str,
     eta: &str,
-) {
+) -> Result<bool, String> {
     let mut tasks = tasks.lock().await;
     let Some(task) = tasks.get_mut(task_id) else {
-        return;
+        return Ok(false);
     };
     if task.task_type != TaskType::File || task.status != TaskStatus::Downloading {
-        return;
+        return Ok(false);
     }
-    task.downloaded_bytes = downloaded_bytes;
-    task.total_bytes = total_bytes;
-    task.progress = percentage(downloaded_bytes, total_bytes);
+    task.downloaded_bytes = progress.downloaded;
+    task.total_bytes = progress.total;
+    task.progress = percentage(progress.downloaded, progress.total);
     task.speed = speed.to_string();
     task.eta = eta.to_string();
-    let _ = persist_tasks_to_path(history_path, &tasks);
+    let previous_validator =
+        std::mem::replace(&mut task.direct_file_validator, progress.validator.clone());
+    if let Err(error) = persist_tasks_to_path(history_path, &tasks) {
+        if previous_validator != progress.validator {
+            if let Some(task) = tasks.get_mut(task_id) {
+                task.direct_file_validator = previous_validator;
+            }
+            return Err(error);
+        }
+    }
+    Ok(true)
 }
 
 async fn finalize_direct_file_task(
@@ -2397,24 +2274,6 @@ async fn finalize_direct_file_task(
     job: &DirectFileJob,
     outcome: DirectFileOutcome,
 ) {
-    let active = {
-        let tasks = tasks.lock().await;
-        tasks
-            .get(&job.task_id)
-            .is_some_and(|task| task.status == TaskStatus::Downloading)
-    };
-    let outcome = match outcome {
-        DirectFileOutcome::Completed if active => {
-            match tokio::fs::rename(&job.temp_filepath, &job.filepath).await {
-                Ok(()) => DirectFileOutcome::Completed,
-                Err(error) => {
-                    DirectFileOutcome::Failed(format!("Failed to finish download: {error}"))
-                }
-            }
-        }
-        outcome => outcome,
-    };
-
     let (status, progress, speed, eta, downloaded_bytes, total_bytes, filepath) = {
         let mut tasks = tasks.lock().await;
         let details = {
@@ -2424,7 +2283,21 @@ async fn finalize_direct_file_task(
             if task.task_type != TaskType::File {
                 return;
             }
+            if task.status == TaskStatus::Cancelled {
+                let _ = tokio::fs::remove_file(&job.temp_filepath).await;
+            }
             if task.status == TaskStatus::Downloading {
+                let outcome = match outcome {
+                    DirectFileOutcome::Completed => {
+                        match tokio::fs::rename(&job.temp_filepath, &job.filepath).await {
+                            Ok(()) => DirectFileOutcome::Completed,
+                            Err(error) => DirectFileOutcome::Failed(format!(
+                                "Failed to finish download: {error}"
+                            )),
+                        }
+                    }
+                    outcome => outcome,
+                };
                 match outcome {
                     DirectFileOutcome::Completed => {
                         task.status = TaskStatus::Completed;
@@ -2434,6 +2307,7 @@ async fn finalize_direct_file_task(
                         task.eta.clear();
                         task.error = None;
                         task.temp_filepath = None;
+                        task.direct_file_validator = None;
                     }
                     DirectFileOutcome::Interrupted => {
                         task.status = TaskStatus::Paused;
@@ -2543,6 +2417,7 @@ fn sanitize_filename(filename: &str) -> String {
 fn allocate_direct_file_paths(
     download_path: &str,
     filename: &str,
+    tasks: &HashMap<String, DownloadTask>,
 ) -> Result<(PathBuf, PathBuf), String> {
     let directory = PathBuf::from(download_path);
     std::fs::create_dir_all(&directory)
@@ -2555,7 +2430,16 @@ fn allocate_direct_file_paths(
         };
         let filepath = directory.join(candidate_name);
         let temp_filepath = direct_part_path(&filepath);
-        if !filepath.exists() && !temp_filepath.exists() {
+        let reserved = tasks.values().any(|task| {
+            task.task_type == TaskType::File
+                && task.status != TaskStatus::Completed
+                && [task.filepath.as_deref(), task.temp_filepath.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .map(Path::new)
+                    .any(|path| path == filepath || path == temp_filepath)
+        });
+        if !reserved && !filepath.exists() && !temp_filepath.exists() {
             return Ok((filepath, temp_filepath));
         }
     }
@@ -3685,6 +3569,7 @@ mod tests {
             downloaded_bytes: 0,
             total_bytes: 0,
             temp_filepath: None,
+            direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
         }

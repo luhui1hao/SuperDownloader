@@ -1,0 +1,630 @@
+use reqwest::header::{
+    HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE,
+    RANGE,
+};
+use reqwest::{Client, Response, StatusCode, Url};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tokio::fs::{File, OpenOptions};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+const RANGE_SIZE: u64 = 2 * 1024 * 1024;
+const MAX_CONNECTIONS: u64 = 4;
+const MIN_PARALLEL_SIZE: u64 = RANGE_SIZE * MAX_CONNECTIONS;
+
+#[derive(Debug)]
+pub(super) enum TransferError {
+    Interrupted,
+    Failed(String),
+}
+
+pub(super) struct Progress {
+    pub downloaded: u64,
+    pub total: u64,
+    pub validator: Option<String>,
+    pub bytes_per_second: f64,
+}
+
+struct PartialFile {
+    file: File,
+    downloaded: u64,
+    total: Option<u64>,
+    validator: Option<String>,
+    sample: (Instant, u64),
+}
+
+impl PartialFile {
+    async fn append(&mut self, bytes: &[u8]) -> Result<(), TransferError> {
+        let end = self.downloaded + bytes.len() as u64;
+        if self.total.is_some_and(|total| end > total) {
+            return Err(TransferError::Failed(
+                "Server sent more data than expected".into(),
+            ));
+        }
+        self.file.write_all(bytes).await.map_err(|error| {
+            TransferError::Failed(format!("Failed to write download data: {error}"))
+        })?;
+        self.downloaded = end;
+        Ok(())
+    }
+
+    async fn report<Report: Future<Output = Result<(), String>> + Send>(
+        &mut self,
+        checkpoint: bool,
+        report: &mut impl FnMut(Progress) -> Report,
+    ) -> Result<(), TransferError> {
+        let now = Instant::now();
+        let (sample_at, sample_bytes) = self.sample;
+        let elapsed = now.duration_since(sample_at);
+        if !checkpoint && elapsed < Duration::from_millis(350) {
+            return Ok(());
+        }
+        self.sample = (now, self.downloaded);
+        let bytes_per_second = if checkpoint {
+            0.0
+        } else {
+            (self.downloaded - sample_bytes) as f64 / elapsed.as_secs_f64()
+        };
+        report(Progress {
+            downloaded: self.downloaded,
+            total: self.total.unwrap_or(0),
+            validator: self.validator.clone(),
+            bytes_per_second,
+        })
+        .await
+        .map_err(TransferError::Failed)
+    }
+}
+
+pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>(
+    url: &str,
+    proxy: &str,
+    path: &Path,
+    mut validator: Option<String>,
+    cancelled: &mut watch::Receiver<bool>,
+    mut report: impl FnMut(Progress) -> Report,
+) -> Result<(), TransferError> {
+    let client = download_client(proxy)?;
+    let mut allow_parallel = true;
+    loop {
+        let existing = match tokio::fs::metadata(path).await {
+            Ok(metadata) => metadata.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(error) => {
+                return Err(TransferError::Failed(format!(
+                    "Failed to read partial file: {error}"
+                )))
+            }
+        };
+        let (mut response, downloaded, total) =
+            prepare_transfer(&client, url, existing, validator.as_deref(), cancelled).await?;
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(downloaded > 0)
+            .truncate(downloaded == 0)
+            .open(path)
+            .await
+            .map_err(|error| {
+                TransferError::Failed(format!("Failed to open partial file: {error}"))
+            })?;
+        let mut partial = PartialFile {
+            file,
+            downloaded,
+            total,
+            validator: response_validator(&response),
+            sample: (Instant::now(), downloaded),
+        };
+        partial.report(true, &mut report).await?;
+
+        let range_source = total
+            .filter(|total| allow_parallel && total - downloaded >= MIN_PARALLEL_SIZE)
+            .filter(|_| identity_encoding(&response))
+            .filter(|_| {
+                downloaded > 0
+                    || response
+                        .headers()
+                        .get(ACCEPT_RANGES)
+                        .and_then(|value| value.to_str().ok())
+                        .is_some_and(|value| {
+                            value
+                                .split(',')
+                                .any(|unit| unit.trim().eq_ignore_ascii_case("bytes"))
+                        })
+            })
+            .and_then(|total| {
+                strong_etag(&response).map(|etag| RangeSource {
+                    url: response.url().clone(),
+                    etag: etag.clone(),
+                    total,
+                })
+            });
+        let result = if let Some(source) = range_source {
+            drop(response);
+            download_ranges(&client, source, &mut partial, cancelled, &mut report).await
+        } else {
+            stream_response(&mut response, &mut partial, cancelled, &mut report)
+                .await
+                .map(|()| true)
+        };
+        let flushed = partial.file.flush().await;
+        let completed = result?;
+        flushed.map_err(|error| {
+            TransferError::Failed(format!("Failed to flush partial file: {error}"))
+        })?;
+        if completed {
+            return partial.report(true, &mut report).await;
+        }
+
+        // Only the contiguous prefix has reached disk. Verify it again before appending.
+        validator = partial.validator;
+        allow_parallel = false;
+    }
+}
+
+fn download_client(proxy: &str) -> Result<Client, TransferError> {
+    let mut builder = Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(90))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .user_agent("SuperDownloader/0.2");
+    if !proxy.trim().is_empty() {
+        builder = builder.proxy(
+            reqwest::Proxy::all(proxy)
+                .map_err(|error| TransferError::Failed(format!("Invalid proxy: {error}")))?,
+        );
+    }
+    builder.build().map_err(|error| {
+        TransferError::Failed(format!("Failed to create download client: {error}"))
+    })
+}
+
+async fn prepare_transfer(
+    client: &Client,
+    url: &str,
+    existing: u64,
+    validator: Option<&str>,
+    cancelled: &mut watch::Receiver<bool>,
+) -> Result<(Response, u64, Option<u64>), TransferError> {
+    let request = client.get(url).header(ACCEPT_ENCODING, "identity");
+    let response = if existing > 0 {
+        let ranged = client
+            .get(url)
+            .header(ACCEPT_ENCODING, "identity")
+            .header(RANGE, format!("bytes={existing}-"));
+        let response = send_request(ranged, cancelled).await?;
+        let validator_matches = validator
+            .is_none_or(|expected| response_validator(&response).as_deref() == Some(expected));
+        if let Some((start, end, total)) = content_range(&response) {
+            if start == existing && end + 1 == total && validator_matches {
+                return Ok((response, existing, Some(total)));
+            }
+        }
+        if response.status() == StatusCode::OK {
+            response
+        } else {
+            drop(response);
+            send_request(request, cancelled).await?
+        }
+    } else {
+        send_request(request, cancelled).await?
+    };
+    if !response.status().is_success() || response.status() == StatusCode::PARTIAL_CONTENT {
+        return Err(TransferError::Failed(format!(
+            "Server returned HTTP {}",
+            response.status()
+        )));
+    }
+    let total = response.content_length();
+    Ok((response, 0, total))
+}
+
+async fn send_request(
+    request: reqwest::RequestBuilder,
+    cancelled: &mut watch::Receiver<bool>,
+) -> Result<Response, TransferError> {
+    tokio::select! {
+        biased;
+        _ = cancelled.wait_for(|value| *value) => Err(TransferError::Interrupted),
+        response = request.send() => response.map_err(|error| TransferError::Failed(format!("Request failed: {error}"))),
+    }
+}
+
+async fn stream_response<Report: Future<Output = Result<(), String>> + Send>(
+    response: &mut Response,
+    partial: &mut PartialFile,
+    cancelled: &mut watch::Receiver<bool>,
+    report: &mut impl FnMut(Progress) -> Report,
+) -> Result<(), TransferError> {
+    loop {
+        let chunk = tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|value| *value) => return Err(TransferError::Interrupted),
+            chunk = response.chunk() => chunk,
+        };
+        let Some(chunk) = chunk
+            .map_err(|error| TransferError::Failed(format!("Network read failed: {error}")))?
+        else {
+            break;
+        };
+        partial.append(&chunk).await?;
+        partial.report(false, report).await?;
+    }
+    if partial
+        .total
+        .is_some_and(|total| total != partial.downloaded)
+    {
+        return Err(TransferError::Failed(
+            "Download ended before the expected size".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct RangeSource {
+    url: Url,
+    etag: HeaderValue,
+    total: u64,
+}
+
+async fn download_ranges<Report: Future<Output = Result<(), String>> + Send>(
+    client: &Client,
+    source: RangeSource,
+    partial: &mut PartialFile,
+    cancelled: &mut watch::Receiver<bool>,
+    report: &mut impl FnMut(Progress) -> Report,
+) -> Result<bool, TransferError> {
+    let total = source.total;
+    let mut workers = JoinSet::new();
+    let mut ready = BTreeMap::new();
+    let mut next = partial.downloaded;
+    while partial.downloaded < total {
+        let limit = total.min(
+            partial
+                .downloaded
+                .saturating_add(RANGE_SIZE * MAX_CONNECTIONS),
+        );
+        while next < limit {
+            let end = total.min(next.saturating_add(RANGE_SIZE)) - 1;
+            let start = next;
+            let request = client
+                .get(source.url.clone())
+                .header(ACCEPT_ENCODING, "identity")
+                .header(IF_RANGE, source.etag.clone())
+                .header(RANGE, format!("bytes={start}-{end}"));
+            let source = source.clone();
+            workers.spawn(async move {
+                let bytes = fetch_range(request, &source, start, end).await;
+                (start, bytes)
+            });
+            next = end + 1;
+        }
+
+        let joined = tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|value| *value) => return Err(TransferError::Interrupted),
+            joined = workers.join_next() => joined,
+        };
+        let Some(Ok((start, Some(bytes)))) = joined else {
+            workers.shutdown().await;
+            return Ok(false);
+        };
+        ready.insert(start, bytes);
+        // Keep the .part file as a prefix so its length remains a safe resume offset.
+        while let Some(bytes) = ready.remove(&partial.downloaded) {
+            if *cancelled.borrow() {
+                return Err(TransferError::Interrupted);
+            }
+            partial.append(&bytes).await?;
+            partial.report(false, report).await?;
+        }
+    }
+    Ok(true)
+}
+
+async fn fetch_range(
+    request: reqwest::RequestBuilder,
+    source: &RangeSource,
+    start: u64,
+    end: u64,
+) -> Option<Vec<u8>> {
+    let mut response = request.send().await.ok()?;
+    if response.url() != &source.url
+        || strong_etag(&response) != Some(&source.etag)
+        || !identity_encoding(&response)
+        || content_range(&response) != Some((start, end, source.total))
+    {
+        return None;
+    }
+    let length = (end - start + 1) as usize;
+    let mut bytes = Vec::with_capacity(length);
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > length - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    (bytes.len() == length).then_some(bytes)
+}
+
+fn content_range(response: &Response) -> Option<(u64, u64, u64)> {
+    if response.status() != StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    let (unit, value) = response
+        .headers()
+        .get(CONTENT_RANGE)?
+        .to_str()
+        .ok()?
+        .split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (range, total) = value.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let (start, end, total): (u64, u64, u64) =
+        (start.parse().ok()?, end.parse().ok()?, total.parse().ok()?);
+    if start > end
+        || end >= total
+        || response
+            .content_length()
+            .is_some_and(|length| length != end - start + 1)
+    {
+        return None;
+    }
+    Some((start, end, total))
+}
+
+fn identity_encoding(response: &Response) -> bool {
+    response
+        .headers()
+        .get(CONTENT_ENCODING)
+        .is_none_or(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"))
+}
+
+fn strong_etag(response: &Response) -> Option<&HeaderValue> {
+    response.headers().get(ETAG).filter(|etag| {
+        let bytes = etag.as_bytes();
+        bytes.len() >= 2
+            && bytes.first() == Some(&b'"')
+            && bytes.last() == Some(&b'"')
+            && bytes[1..bytes.len() - 1]
+                .iter()
+                .all(|byte| *byte == 0x21 || (0x23..=0x7e).contains(byte) || *byte >= 0x80)
+    })
+}
+
+fn response_validator(response: &Response) -> Option<String> {
+    let etag = strong_etag(response)?;
+    let mut hash = Sha256::new();
+    hash.update(response.url().as_str());
+    hash.update([0]);
+    hash.update(etag.as_bytes());
+    Some(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::ready;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Barrier;
+    use tokio::task::JoinHandle;
+
+    struct TestServer {
+        url: String,
+        data: Arc<Vec<u8>>,
+        ranges: Arc<Mutex<Vec<(u64, Option<u64>)>>>,
+        task: JoinHandle<()>,
+    }
+
+    impl TestServer {
+        async fn start(ignore_bounded_ranges: bool, pause_first_wave: bool) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/file", listener.local_addr().unwrap());
+            let data = Arc::new(
+                (0..MIN_PARALLEL_SIZE + RANGE_SIZE + 173)
+                    .map(|index| (index % 251) as u8)
+                    .collect::<Vec<_>>(),
+            );
+            let ranges = Arc::new(Mutex::new(Vec::new()));
+            let task = tokio::spawn({
+                let data = data.clone();
+                let ranges = ranges.clone();
+                async move {
+                    let first_wave = Arc::new(Barrier::new(MAX_CONNECTIONS as usize));
+                    let resuming = Arc::new(AtomicBool::new(false));
+                    while let Ok((socket, _)) = listener.accept().await {
+                        let (data, ranges, first_wave, resuming) = (
+                            data.clone(),
+                            ranges.clone(),
+                            first_wave.clone(),
+                            resuming.clone(),
+                        );
+                        tokio::spawn(async move {
+                            let mut socket = BufReader::new(socket);
+                            let mut range = None;
+                            loop {
+                                let mut line = String::new();
+                                if socket.read_line(&mut line).await.unwrap_or(0) == 0 {
+                                    return;
+                                }
+                                if line == "\r\n" {
+                                    break;
+                                }
+                                if let Some((name, value)) = line.split_once(':') {
+                                    if name.eq_ignore_ascii_case("range") {
+                                        let value = value.trim().strip_prefix("bytes=").unwrap();
+                                        let (start, end) = value.split_once('-').unwrap();
+                                        range = Some((
+                                            start.parse::<u64>().unwrap(),
+                                            end.parse::<u64>().ok(),
+                                        ));
+                                    }
+                                }
+                            }
+                            if let Some(range) = range {
+                                ranges.lock().unwrap().push(range);
+                                if range.1.is_none() {
+                                    resuming.store(true, Ordering::Relaxed);
+                                }
+                            }
+                            if pause_first_wave && !resuming.load(Ordering::Relaxed) {
+                                if let Some((start, Some(_))) = range {
+                                    if start < MIN_PARALLEL_SIZE {
+                                        first_wave.wait().await;
+                                        let delay = if start == 0 { 400 } else { 2_000 };
+                                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                                    }
+                                }
+                            }
+                            let range =
+                                range.filter(|(_, end)| !ignore_bounded_ranges || end.is_none());
+                            let _ = send_response(socket.into_inner(), &data, range).await;
+                        });
+                    }
+                }
+            });
+            Self {
+                url,
+                data,
+                ranges,
+                task,
+            }
+        }
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn send_response(
+        mut socket: TcpStream,
+        data: &[u8],
+        range: Option<(u64, Option<u64>)>,
+    ) -> std::io::Result<()> {
+        let total = data.len();
+        let (status, content_range, body) = match range {
+            Some((start, end)) => {
+                let start = start as usize;
+                let end = end.map_or(total - 1, |end| end as usize);
+                (
+                    "206 Partial Content",
+                    format!("Content-Range: bytes {start}-{end}/{total}\r\n"),
+                    &data[start..=end],
+                )
+            }
+            None => ("200 OK", String::new(), data),
+        };
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nAccept-Ranges: bytes\r\nETag: \"version\"\r\n{content_range}Content-Length: {}\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(headers.as_bytes()).await?;
+        socket.write_all(body).await
+    }
+
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new() -> Self {
+            Self(
+                std::env::temp_dir().join(format!("superdownloader-{}.part", uuid::Uuid::new_v4())),
+            )
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn downloads_four_ranges_concurrently_and_resumes_from_the_ordered_prefix() {
+        let part = TempFile::new();
+        let server = TestServer::start(false, true).await;
+        let (pause, mut cancelled) = watch::channel(false);
+        let mut validator = None;
+
+        let interrupted = tokio::time::timeout(
+            Duration::from_secs(5),
+            download(&server.url, "", &part.0, None, &mut cancelled, |progress| {
+                validator = progress.validator;
+                if progress.downloaded > 0 {
+                    pause.send(true).unwrap();
+                }
+                ready(Ok(()))
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            matches!(interrupted, Err(TransferError::Interrupted)),
+            "{interrupted:?}"
+        );
+        assert!(validator.is_some());
+        assert_eq!(
+            tokio::fs::read(&part.0).await.unwrap(),
+            server.data[..RANGE_SIZE as usize]
+        );
+        let mut first_ranges = server.ranges.lock().unwrap().clone();
+        first_ranges.sort_unstable();
+        assert_eq!(
+            first_ranges,
+            (0..MAX_CONNECTIONS)
+                .map(|index| (index * RANGE_SIZE, Some((index + 1) * RANGE_SIZE - 1)))
+                .collect::<Vec<_>>()
+        );
+
+        let (_pause, mut cancelled) = watch::channel(false);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            download(&server.url, "", &part.0, validator, &mut cancelled, |_| {
+                ready(Ok(()))
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(server.ranges.lock().unwrap().contains(&(RANGE_SIZE, None)));
+        assert_eq!(tokio::fs::read(&part.0).await.unwrap(), *server.data);
+    }
+
+    #[tokio::test]
+    async fn replaces_a_stale_prefix_and_falls_back_when_the_server_ignores_ranges() {
+        let part = TempFile::new();
+        let server = TestServer::start(true, false).await;
+        let stale = b"stale prefix";
+        tokio::fs::write(&part.0, stale).await.unwrap();
+        let (_pause, mut cancelled) = watch::channel(false);
+        download(
+            &server.url,
+            "",
+            &part.0,
+            Some("old validator".into()),
+            &mut cancelled,
+            |_| ready(Ok(())),
+        )
+        .await
+        .unwrap();
+
+        let ranges = server.ranges.lock().unwrap();
+        assert_eq!(ranges.first(), Some(&(stale.len() as u64, None)));
+        assert!(ranges.iter().any(|(_, end)| end.is_some()));
+        assert_eq!(std::fs::read(&part.0).unwrap(), *server.data);
+    }
+}

@@ -26,7 +26,7 @@ impl CookieSite {
         }
     }
 
-    fn from_url(value: &str) -> Option<Self> {
+    pub(crate) fn from_url(value: &str) -> Option<Self> {
         let url = url::Url::parse(value).ok()?;
         let host = url.host_str()?;
         if host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com") {

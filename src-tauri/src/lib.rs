@@ -5,6 +5,7 @@ mod browser_session_bridge;
 mod commands;
 mod config;
 mod douyin_cookies;
+mod direct_file;
 mod downloader;
 mod qbittorrent;
 mod sidecar;
