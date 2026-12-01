@@ -44,3 +44,12 @@ test("workflow signs and publishes NSIS updater artifacts", async () => {
   assert.match(source, /prerelease:\s*false/);
   assert.match(source, /updaterJsonPreferNsis:\s*true/);
 });
+
+test("workflow also builds and publishes macOS Apple Silicon artifacts after Windows", async () => {
+  const source = await workflow();
+  assert.match(source, /release-macos:/);
+  assert.match(source, /needs:\s*release-windows/);
+  assert.match(source, /runs-on:\s*macos-latest/);
+  assert.match(source, /npm run prepare:sidecars:mac/);
+  assert.match(source, /args:\s*["']--target aarch64-apple-darwin --bundles app,dmg["']/);
+});

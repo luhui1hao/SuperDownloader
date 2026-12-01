@@ -68,7 +68,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY1NzA0MUUyNzBCRUU5ODQKUldTRTZiNXc0a0Z3OWF6cHBkSlg0aGJMOUZaVEgwWmhYWTRSV25aR1ZDd1pCeGdxT1I0OHBIanAK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFQUQzNzM1RUU1QzRBMEQKUldRTlNsenVOVGV0N24wWXY3MjI1SFBKM2JrQmo2cFNRd1YrcFd0TjdXelFMcjVVWDkwMmR1djEK",
       "endpoints": [
         "https://github.com/luhui1hao/SuperDownloader/releases/latest/download/latest.json"
       ],

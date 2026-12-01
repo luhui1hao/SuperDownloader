@@ -1,4 +1,4 @@
-name: Release Windows
+name: Release
 
 on:
   push:
@@ -60,8 +60,59 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: SuperDownloader ${{ github.ref_name }}
-          releaseBody: Windows installer and signed automatic-update package.
+          releaseBody: Windows and macOS (Apple Silicon) installers and signed automatic-update packages.
           releaseDraft: false
           prerelease: false
           updaterJsonPreferNsis: true
           args: "--bundles nsis"
+
+  release-macos:
+    name: Build and publish macOS (Apple Silicon)
+    needs: release-windows
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Validate release tag and project versions
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          npm run release:prepare -- --check "$version"
+
+      - name: Prepare verified macOS sidecars
+        run: npm run prepare:sidecars:mac
+
+      - name: Build and publish macOS installer and signed updater
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: SuperDownloader ${{ github.ref_name }}
+          releaseBody: Windows and macOS (Apple Silicon) installers and signed automatic-update packages.
+          releaseDraft: false
+          prerelease: false
+          args: "--target aarch64-apple-darwin --bundles app,dmg"
