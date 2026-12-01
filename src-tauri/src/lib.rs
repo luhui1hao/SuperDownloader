@@ -7,6 +7,7 @@ mod config;
 mod douyin_cookies;
 mod direct_file;
 mod downloader;
+mod proxy;
 mod qbittorrent;
 mod sidecar;
 mod task_store;
@@ -63,6 +64,7 @@ pub fn run() {
             commands::clear_invalid_records,
             commands::get_config,
             commands::set_config,
+            commands::get_updater_proxy,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");

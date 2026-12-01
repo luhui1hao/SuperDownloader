@@ -478,3 +478,13 @@ pub async fn set_config(
     manager.set_max_concurrent(config.max_concurrent).await;
     Ok(())
 }
+
+#[tauri::command]
+pub async fn get_updater_proxy() -> Result<Option<String>, String> {
+    let configured_proxy = AppConfig::load().proxy;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::proxy::resolve_updater_proxy(&configured_proxy)
+    })
+    .await
+    .map_err(|error| error.to_string())
+}

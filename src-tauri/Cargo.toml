@@ -35,7 +35,7 @@ url = "2"
 base64 = "0.22"
 pbkdf2 = "0.12"
 sha2 = "0.10"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "cookies", "form", "multipart", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "cookies", "form", "multipart", "query", "socks"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-updater = "2"
 

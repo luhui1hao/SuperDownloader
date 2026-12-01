@@ -182,6 +182,49 @@ describe("downloadStore", () => {
     ).rejects.toThrow("更新包签名验证失败");
   });
 
+  it("passes resolved proxy from backend to updater check", async () => {
+    getVersionMock.mockResolvedValue("0.2.3");
+    invokeMock.mockImplementation((command) =>
+      command === "get_updater_proxy"
+        ? Promise.resolve("http://127.0.0.1:7890")
+        : Promise.resolve(null)
+    );
+    checkMock.mockResolvedValue(null);
+
+    await useDownloadStore.getState().installAppUpdate();
+
+    expect(checkMock).toHaveBeenCalledWith({
+      timeout: 30000,
+      proxy: "http://127.0.0.1:7890",
+    });
+  });
+
+  it("falls back to configured proxy when backend proxy lookup fails", async () => {
+    getVersionMock.mockResolvedValue("0.2.3");
+    useDownloadStore.setState({
+      config: {
+        download_path: "/tmp",
+        max_concurrent: 3,
+        file_download_concurrency: 4,
+        video_fragment_concurrency: 1,
+        default_format: "best",
+        filename_template: "%(title)s.%(ext)s",
+        proxy: "socks5://127.0.0.1:1080",
+        preferred_browser: "",
+        auto_update_ytdlp: true,
+      },
+    });
+    invokeMock.mockRejectedValueOnce(new Error("unavailable"));
+    checkMock.mockResolvedValue(null);
+
+    await useDownloadStore.getState().installAppUpdate();
+
+    expect(checkMock).toHaveBeenCalledWith({
+      timeout: 30000,
+      proxy: "socks5://127.0.0.1:1080",
+    });
+  });
+
   it("ignores a stale parse response", async () => {
     const first = deferred<VideoInfo>();
     const second = deferred<VideoInfo>();

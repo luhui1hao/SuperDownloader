@@ -568,9 +568,22 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       set({ appVersion: currentVersion });
     }
 
+    let proxy: string | undefined;
+    try {
+      const resolvedProxy = await invoke<string | null>("get_updater_proxy");
+      if (typeof resolvedProxy === "string" && resolvedProxy.trim()) {
+        proxy = resolvedProxy.trim();
+      }
+    } catch {
+      const configuredProxy = get().config?.proxy?.trim();
+      if (configuredProxy) {
+        proxy = configuredProxy;
+      }
+    }
+
     let update;
     try {
-      update = await check({ timeout: 30000 });
+      update = await check(proxy ? { timeout: 30000, proxy } : { timeout: 30000 });
     } catch (error) {
       throw new Error(`无法检查应用更新：${errorMessage(error)}`);
     }
@@ -614,7 +627,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     };
 
     try {
-      await update.downloadAndInstall(describeProgress, { timeout: 120000 });
+      await update.downloadAndInstall(describeProgress, { timeout: 600000 });
     } catch (error) {
       throw updateInstallError(error);
     }
