@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { listen } from "@tauri-apps/api/event";
 
 const { checkMock, getVersionMock, invokeMock } = vi.hoisted(() => ({
   checkMock: vi.fn(),
@@ -367,6 +368,7 @@ describe("downloadStore", () => {
   it("offers the bridge when Chrome was selected in settings", async () => {
     useDownloadStore.setState({ config: {
       download_path: "C:\\Downloads", max_concurrent: 3, default_format: "best",
+      video_fragment_concurrency: 1,
       filename_template: "%(title)s.%(ext)s", proxy: "", preferred_browser: "chrome",
       auto_update_ytdlp: true,
     } });
@@ -449,6 +451,47 @@ describe("downloadStore", () => {
     await useDownloadStore.getState().refreshTasks();
 
     expect(useDownloadStore.getState().tasks[0].progress).toBe(72);
+  });
+
+  it("keeps the latest file transfer mode when an earlier refresh resolves", async () => {
+    const active: DownloadTask = {
+      ...task("file"),
+      task_type: "File",
+      status: "Downloading",
+      progress: 10,
+      transfer_lanes: 4,
+    };
+    useDownloadStore.setState({ tasks: [active] });
+    const snapshot = deferred<DownloadTask[]>();
+    invokeMock.mockReturnValue(snapshot.promise);
+    vi.mocked(listen).mockResolvedValue(() => {});
+    const unlisten = await useDownloadStore.getState().initProgressListener();
+    const onProgress = vi.mocked(listen).mock.calls.find(
+      ([eventName]) => eventName === "download-progress"
+    )?.[1];
+
+    const refresh = useDownloadStore.getState().refreshTasks();
+    onProgress?.({
+      event: "download-progress",
+      id: 0,
+      payload: {
+        task_id: active.id,
+        status: "Downloading",
+        percent: 10,
+        speed: "",
+        eta: "",
+        downloaded_bytes: 10,
+        total_bytes: 100,
+        transfer_lanes: 1,
+        filepath: null,
+      },
+    });
+    snapshot.resolve([active]);
+    await refresh;
+
+    expect(useDownloadStore.getState().tasks[0].transfer_lanes).toBe(1);
+    unlisten();
+    vi.mocked(listen).mockReset();
   });
 
   it("clears terminal history in one command and preserves active tasks", async () => {

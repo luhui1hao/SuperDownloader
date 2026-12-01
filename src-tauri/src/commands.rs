@@ -1,6 +1,7 @@
 use crate::config::AppConfig;
 use crate::downloader::{
-    sort_tasks_newest_first, DownloadManager, TaskRecord, TaskType, VideoInfo,
+    sort_tasks_newest_first, DownloadDetails, DownloadManager, TaskRecord, TaskStatus, TaskType,
+    VideoInfo,
 };
 use std::path::Path;
 use tauri::State;
@@ -86,10 +87,7 @@ pub async fn start_download(
             browser_cookie_file,
             &format_id,
             false,
-            &config.download_path,
-            &config.filename_template,
-            &config.proxy,
-            config.max_concurrent,
+            &config,
         )
         .await
 }
@@ -121,10 +119,7 @@ pub async fn start_batch_download(
             browser_cookie_file,
             &format_id,
             true,
-            &config.download_path,
-            &config.filename_template,
-            &config.proxy,
-            config.max_concurrent,
+            &config,
         )
         .await
 }
@@ -291,10 +286,7 @@ pub async fn retry_download(
             original_task.browser_cookie_file,
             &original_task.format_id,
             original_task.is_playlist,
-            &config.download_path,
-            &config.filename_template,
-            &config.proxy,
-            config.max_concurrent,
+            &config,
         )
         .await?;
 
@@ -391,6 +383,26 @@ pub async fn get_tasks(manager: State<'_, DownloadManager>) -> Result<Vec<TaskRe
             .into_iter()
             .map(|task| TaskRecord::new(task, &download_path))
             .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_download_details(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+) -> Result<DownloadDetails, String> {
+    let task = {
+        let tasks = manager.tasks.lock().await;
+        let task = tasks.get(&task_id).ok_or("找不到该下载记录")?;
+        if task.status != TaskStatus::Completed {
+            return Err("下载完成后才能查看文件详情".to_string());
+        }
+        task.clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        DownloadDetails::new(task, &AppConfig::load().download_path)
     })
     .await
     .map_err(|error| error.to_string())

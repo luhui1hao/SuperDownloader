@@ -1,4 +1,5 @@
 use crate::aria2::{Aria2Client, Aria2TaskStatus};
+use crate::config::AppConfig;
 use crate::direct_file::{self, TransferError};
 use crate::qbittorrent::{QbittorrentClient, QbittorrentTaskStatus};
 use crate::task_store::{load_tasks_from_path, persist_tasks_to_path, task_history_path};
@@ -109,6 +110,17 @@ pub struct DownloadProgress {
     pub total_bytes: u64,
     pub status: TaskStatus,
     pub filepath: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_lanes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fragments: Option<FragmentProgress>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct FragmentProgress {
+    completed: u64,
+    total: Option<u64>,
+    parallelism: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +128,8 @@ pub struct DownloadTask {
     pub id: String,
     #[serde(default)]
     pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_at: Option<u64>,
     pub url: String,
     #[serde(default)]
     pub task_type: TaskType,
@@ -142,6 +156,10 @@ pub struct DownloadTask {
     pub downloaded_bytes: u64,
     #[serde(default)]
     pub total_bytes: u64,
+    #[serde(skip)]
+    transfer_lanes: Option<u64>,
+    #[serde(skip)]
+    fragments: Option<FragmentProgress>,
     #[serde(default)]
     pub temp_filepath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,6 +307,7 @@ struct DownloadJob {
     format_id: String,
     is_playlist: bool,
     playlist_index: Option<u32>,
+    video_fragment_concurrency: u32,
     download_path: String,
     filename_template: String,
     proxy: String,
@@ -784,10 +803,7 @@ impl DownloadManager {
         browser_cookie_file: Option<String>,
         format_id: &str,
         is_playlist: bool,
-        download_path: &str,
-        filename_template: &str,
-        proxy: &str,
-        max_concurrent: u32,
+        config: &AppConfig,
     ) -> Result<String, String> {
         self.enqueue_ytdlp_download(
             app,
@@ -801,10 +817,11 @@ impl DownloadManager {
             is_playlist,
             None,
             None,
-            download_path,
-            filename_template,
-            proxy,
-            max_concurrent,
+            &config.download_path,
+            &config.filename_template,
+            &config.proxy,
+            config.max_concurrent,
+            config.video_fragment_concurrency,
         )
         .await
     }
@@ -864,6 +881,7 @@ impl DownloadManager {
                     &item_filename_template,
                     proxy,
                     max_concurrent,
+                    1,
                 )
                 .await?;
             task_ids.push(task_id);
@@ -890,6 +908,7 @@ impl DownloadManager {
         filename_template: &str,
         proxy: &str,
         max_concurrent: u32,
+        video_fragment_concurrency: u32,
     ) -> Result<String, String> {
         let url = normalize_media_url(url);
         validate_media_url(&url)?;
@@ -908,6 +927,7 @@ impl DownloadManager {
         let task = DownloadTask {
             id: task_id.clone(),
             created_at: unix_timestamp_millis(),
+            completed_at: None,
             url: url.clone(),
             task_type: task_type.clone(),
             title: title
@@ -928,6 +948,8 @@ impl DownloadManager {
             browser_cookie_file: browser_cookie_file.clone(),
             downloaded_bytes: 0,
             total_bytes: 0,
+            transfer_lanes: None,
+            fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
             aria2_gid: None,
@@ -956,6 +978,7 @@ impl DownloadManager {
             format_id: format_id.to_string(),
             is_playlist,
             playlist_index,
+            video_fragment_concurrency,
             download_path: download_path.to_string(),
             filename_template: filename_template.to_string(),
             proxy: proxy.to_string(),
@@ -1003,6 +1026,7 @@ impl DownloadManager {
         let task = DownloadTask {
             id: task_id.clone(),
             created_at: unix_timestamp_millis(),
+            completed_at: None,
             url: url.to_string(),
             task_type: TaskType::File,
             title: filename,
@@ -1021,6 +1045,8 @@ impl DownloadManager {
             browser_cookie_file: None,
             downloaded_bytes: 0,
             total_bytes: 0,
+            transfer_lanes: None,
+            fragments: None,
             temp_filepath: Some(temp_filepath.to_string_lossy().to_string()),
             direct_file_validator: None,
             aria2_gid: None,
@@ -1059,6 +1085,7 @@ impl DownloadManager {
         let task = DownloadTask {
             id: task_id.clone(),
             created_at: unix_timestamp_millis(),
+            completed_at: None,
             url: magnet.to_string(),
             task_type: TaskType::Torrent,
             title: "正在获取种子元数据".to_string(),
@@ -1077,6 +1104,8 @@ impl DownloadManager {
             browser_cookie_file: None,
             downloaded_bytes: 0,
             total_bytes: 0,
+            transfer_lanes: None,
+            fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
             aria2_gid: None,
@@ -1310,6 +1339,7 @@ impl DownloadManager {
                     return Err("Task is not currently downloading".to_string());
                 }
                 task.status = TaskStatus::Paused;
+                task.transfer_lanes = None;
                 task.speed.clear();
                 task.eta.clear();
                 (task.downloaded_bytes, task.total_bytes, task.progress)
@@ -1368,6 +1398,7 @@ impl DownloadManager {
                     return Err("Completed downloads cannot be cancelled".to_string());
                 }
                 task.status = TaskStatus::Cancelled;
+                task.transfer_lanes = None;
                 task.speed.clear();
                 task.eta.clear();
                 task.error = None;
@@ -1511,6 +1542,7 @@ impl DownloadManager {
             }
 
             task.status = TaskStatus::Cancelled;
+            task.fragments = None;
             task.speed.clear();
             task.eta.clear();
             persist_tasks_to_path(&self.history_path, &tasks)?;
@@ -1713,12 +1745,108 @@ pub struct TaskRecord {
     #[serde(flatten)]
     task: DownloadTask,
     file_missing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transfer_lanes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fragments: Option<FragmentProgress>,
 }
 
 impl TaskRecord {
     pub(crate) fn new(task: DownloadTask, download_path: &str) -> Self {
         let file_missing = completed_file_missing(&task, download_path);
-        Self { task, file_missing }
+        let transfer_lanes = task.transfer_lanes;
+        let fragments = task.fragments;
+        Self {
+            task,
+            file_missing,
+            transfer_lanes,
+            fragments,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DownloadedFileState {
+    Available,
+    Missing,
+    Unreadable,
+}
+
+#[derive(Serialize)]
+pub struct DownloadDetails {
+    filepath: Option<String>,
+    extension: Option<String>,
+    size_bytes: Option<u64>,
+    is_directory: bool,
+    file_state: DownloadedFileState,
+    completed_at: Option<u64>,
+    modified_at: Option<u64>,
+}
+
+impl DownloadDetails {
+    pub(crate) fn new(task: DownloadTask, download_path: &str) -> Self {
+        let mut filepath = task
+            .filepath
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let mut metadata = filepath.as_deref().map(std::fs::metadata);
+        let path_missing = |result: Option<&std::io::Result<std::fs::Metadata>>| {
+            result.is_none_or(|result| {
+                result.as_ref().is_err_and(|error| {
+                    matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    )
+                })
+            })
+        };
+        if task.task_type == TaskType::Video && path_missing(metadata.as_ref()) {
+            if let Some(path) = find_file_by_title(download_path, &task.title) {
+                metadata = Some(std::fs::metadata(&path));
+                filepath = Some(path);
+            }
+        }
+
+        let file_state = if path_missing(metadata.as_ref()) {
+            DownloadedFileState::Missing
+        } else if metadata.as_ref().is_some_and(Result::is_ok) {
+            DownloadedFileState::Available
+        } else {
+            DownloadedFileState::Unreadable
+        };
+        let metadata = metadata.and_then(Result::ok);
+        let is_directory = metadata.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let extension = filepath
+            .as_deref()
+            .filter(|_| !is_directory)
+            .and_then(Path::extension)
+            .and_then(OsStr::to_str)
+            .filter(|ext| !ext.is_empty())
+            .map(str::to_owned);
+        let size_bytes = if task.task_type == TaskType::Torrent && task.total_bytes > 0 {
+            Some(task.total_bytes)
+        } else {
+            metadata
+                .as_ref()
+                .filter(|file| file.is_file())
+                .map(std::fs::Metadata::len)
+        };
+        let modified_at = metadata
+            .filter(|file| file.is_file())
+            .and_then(|file| file.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|duration| duration.as_millis().try_into().ok());
+
+        Self {
+            filepath: filepath.map(|path| path.to_string_lossy().into_owned()),
+            extension,
+            size_bytes,
+            is_directory,
+            file_state,
+            completed_at: task.completed_at,
+            modified_at,
+        }
     }
 }
 
@@ -2016,6 +2144,8 @@ async fn apply_torrent_status(
             aria_status.error_message
         });
     } else if status == TaskStatus::Completed {
+        task.completed_at
+            .get_or_insert_with(unix_timestamp_millis);
         task.error = None;
         task.progress = 100.0;
         task.filepath = aria_status.files.first().map(|file| file.path.clone());
@@ -2089,6 +2219,8 @@ async fn apply_qbittorrent_status(
         task.error = None;
     }
     if status == TaskStatus::Completed {
+        task.completed_at
+            .get_or_insert_with(unix_timestamp_millis);
         task.progress = 100.0;
         if let Some(content_path) = qbittorrent_status
             .content_path
@@ -2207,22 +2339,19 @@ async fn download_direct_file(
             } else {
                 String::new()
             };
-            if report_direct_file_progress(tasks, history_path, &job.task_id, &progress, &speed, &eta)
-                .await?
-            {
-                emit_progress_with_bytes(
-                    app,
-                    &job.task_id,
-                    percentage(progress.downloaded, progress.total),
-                    &speed,
-                    &eta,
-                    progress.downloaded,
-                    progress.total,
-                    TaskStatus::Downloading,
-                    None,
-                );
-            }
-            Ok(())
+            let event = DownloadProgress {
+                task_id: job.task_id.clone(),
+                percent: percentage(progress.downloaded, progress.total),
+                speed,
+                eta,
+                downloaded_bytes: progress.downloaded,
+                total_bytes: progress.total,
+                status: TaskStatus::Downloading,
+                filepath: None,
+                transfer_lanes: progress.transfer_lanes,
+                fragments: None,
+            };
+            report_direct_file_progress(app, tasks, history_path, event, progress.validator).await
         },
     )
     .await;
@@ -2235,36 +2364,37 @@ async fn download_direct_file(
 }
 
 async fn report_direct_file_progress(
+    app: &AppHandle,
     tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
     history_path: &Path,
-    task_id: &str,
-    progress: &direct_file::Progress,
-    speed: &str,
-    eta: &str,
-) -> Result<bool, String> {
+    event: DownloadProgress,
+    validator: Option<String>,
+) -> Result<(), String> {
     let mut tasks = tasks.lock().await;
-    let Some(task) = tasks.get_mut(task_id) else {
-        return Ok(false);
+    let Some(task) = tasks.get_mut(&event.task_id) else {
+        return Ok(());
     };
     if task.task_type != TaskType::File || task.status != TaskStatus::Downloading {
-        return Ok(false);
+        return Ok(());
     }
-    task.downloaded_bytes = progress.downloaded;
-    task.total_bytes = progress.total;
-    task.progress = percentage(progress.downloaded, progress.total);
-    task.speed = speed.to_string();
-    task.eta = eta.to_string();
+    task.downloaded_bytes = event.downloaded_bytes;
+    task.total_bytes = event.total_bytes;
+    task.transfer_lanes = event.transfer_lanes;
+    task.progress = event.percent;
+    task.speed.clone_from(&event.speed);
+    task.eta.clone_from(&event.eta);
     let previous_validator =
-        std::mem::replace(&mut task.direct_file_validator, progress.validator.clone());
+        std::mem::replace(&mut task.direct_file_validator, validator.clone());
     if let Err(error) = persist_tasks_to_path(history_path, &tasks) {
-        if previous_validator != progress.validator {
-            if let Some(task) = tasks.get_mut(task_id) {
+        if previous_validator != validator {
+            if let Some(task) = tasks.get_mut(&event.task_id) {
                 task.direct_file_validator = previous_validator;
             }
             return Err(error);
         }
     }
-    Ok(true)
+    let _ = app.emit("download-progress", event);
+    Ok(())
 }
 
 async fn finalize_direct_file_task(
@@ -2283,6 +2413,7 @@ async fn finalize_direct_file_task(
             if task.task_type != TaskType::File {
                 return;
             }
+            task.transfer_lanes = None;
             if task.status == TaskStatus::Cancelled {
                 let _ = tokio::fs::remove_file(&job.temp_filepath).await;
             }
@@ -2301,6 +2432,7 @@ async fn finalize_direct_file_task(
                 match outcome {
                     DirectFileOutcome::Completed => {
                         task.status = TaskStatus::Completed;
+                        task.completed_at = Some(unix_timestamp_millis());
                         task.progress = 100.0;
                         task.downloaded_bytes = task.total_bytes.max(task.downloaded_bytes);
                         task.speed.clear();
@@ -2591,9 +2723,11 @@ async fn run_download(
         let mut tasks = tasks.lock().await;
         let filepath = if let Some(task) = tasks.get_mut(&job.task_id) {
             task.status = final_status.clone();
+            task.fragments = None;
             task.speed.clear();
             task.eta.clear();
             if final_status == TaskStatus::Completed {
+                task.completed_at = Some(unix_timestamp_millis());
                 task.progress = 100.0;
                 task.error = None;
             } else if final_status == TaskStatus::Failed {
@@ -2706,7 +2840,7 @@ async fn execute_download(
         "-o".to_string(),
         output_template,
         "--progress-template".to_string(),
-        "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s".to_string(),
+        "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.fragment_index)s|%(progress.fragment_count)s".to_string(),
         "--print".to_string(),
         format!("before_dl:{}%(filename)s", FILEPATH_MARKER),
         "--print".to_string(),
@@ -2728,6 +2862,8 @@ async fn execute_download(
     append_download_item_args(&mut args, job.playlist_index);
     append_metadata_override_args(&mut args, &source);
     if job.task_type == TaskType::Video {
+        args.push("--concurrent-fragments".to_string());
+        args.push(job.video_fragment_concurrency.to_string());
         args.push("--embed-metadata".to_string());
         args.push("--embed-thumbnail".to_string());
     }
@@ -2821,10 +2957,19 @@ async fn execute_download(
     let stderr_app = app.clone();
     let stderr_tasks = tasks.clone();
     let stderr_task_id = job.task_id.clone();
+    let fragment_parallelism = job.video_fragment_concurrency;
     let stderr_errors = error_lines.clone();
     let stderr_handle = tauri::async_runtime::spawn(async move {
         while let Ok(Some(line)) = stderr_lines.next_line().await {
-            if !process_output_line(&stderr_app, &stderr_tasks, &stderr_task_id, &line).await {
+            if !process_output_line(
+                &stderr_app,
+                &stderr_tasks,
+                &stderr_task_id,
+                &line,
+                fragment_parallelism,
+            )
+            .await
+            {
                 push_error_line(&stderr_errors, &line).await;
             }
         }
@@ -2836,7 +2981,7 @@ async fn execute_download(
             line = stdout_lines.next_line() => {
                 match line {
                     Ok(Some(line)) => {
-                        process_output_line(app, tasks, &job.task_id, &line).await;
+                        process_output_line(app, tasks, &job.task_id, &line, fragment_parallelism).await;
                     }
                     Ok(None) | Err(_) => break,
                 }
@@ -2888,6 +3033,7 @@ async fn process_output_line(
     tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
     task_id: &str,
     line: &str,
+    fragment_parallelism: u32,
 ) -> bool {
     if let Some(filepath) = extract_reported_filepath(line) {
         let mut tasks = tasks.lock().await;
@@ -2898,19 +3044,21 @@ async fn process_output_line(
     }
 
     if let Some(mut progress) = parse_progress_line(line, task_id) {
-        {
-            let mut tasks = tasks.lock().await;
-            if let Some(task) = tasks.get_mut(task_id) {
-                if task.status == TaskStatus::Cancelled {
-                    return true;
-                }
-                task.progress = monotonic_progress(task.progress, progress.percent);
-                task.speed = progress.speed.clone();
-                task.eta = progress.eta.clone();
-                progress.percent = task.progress;
+        let mut tasks = tasks.lock().await;
+        if let Some(task) = tasks.get_mut(task_id) {
+            if task.status != TaskStatus::Downloading {
+                return true;
             }
+            if let Some(fragments) = progress.fragments.as_mut() {
+                fragments.parallelism = fragment_parallelism;
+            }
+            task.fragments = progress.fragments;
+            task.progress = monotonic_progress(task.progress, progress.percent);
+            task.speed.clone_from(&progress.speed);
+            task.eta.clone_from(&progress.eta);
+            progress.percent = task.progress;
+            let _ = app.emit("download-progress", progress);
         }
-        let _ = app.emit("download-progress", progress);
         return true;
     }
 
@@ -3069,6 +3217,8 @@ fn emit_progress_with_bytes(
             total_bytes,
             status,
             filepath,
+            transfer_lanes: None,
+            fragments: None,
         },
     );
 }
@@ -3296,26 +3446,29 @@ fn parse_progress_line(line: &str, task_id: &str) -> Option<DownloadProgress> {
         return None;
     }
 
-    let percent = parts[0]
+    let number = |index: usize| parts.get(index)?.trim().parse::<u64>().ok();
+    let fragments = number(5).map(|completed| FragmentProgress {
+        completed,
+        total: number(6).filter(|total| *total > 0 && *total >= completed),
+        parallelism: 1,
+    });
+    let reported_percent = parts[0]
         .trim()
         .trim_end_matches('%')
         .trim()
         .parse::<f64>()
-        .ok()?;
-    if !(0.0..=100.0).contains(&percent) {
-        return None;
-    }
+        .ok()
+        .filter(|percent| (0.0..=100.0).contains(percent));
+    let fragment_percent = fragments
+        .and_then(|progress| progress.total.map(|total| percentage(progress.completed, total)));
+    let percent = fragment_percent
+        .or(reported_percent)
+        .or(fragments.map(|_| 0.0))?;
 
     let speed = normalize_progress_text(parts[1]);
     let eta = normalize_progress_text(parts[2]);
-    let downloaded_bytes = parts
-        .get(3)
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    let total_bytes = parts
-        .get(4)
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(0);
+    let downloaded_bytes = number(3).unwrap_or(0);
+    let total_bytes = number(4).unwrap_or(0);
 
     Some(DownloadProgress {
         task_id: task_id.to_string(),
@@ -3326,6 +3479,8 @@ fn parse_progress_line(line: &str, task_id: &str) -> Option<DownloadProgress> {
         total_bytes,
         status: TaskStatus::Downloading,
         filepath: None,
+        transfer_lanes: None,
+        fragments,
     })
 }
 
@@ -3550,6 +3705,7 @@ mod tests {
         DownloadTask {
             id: "task".to_string(),
             created_at: 1,
+            completed_at: None,
             url: "https://example.com/video".to_string(),
             task_type: TaskType::Video,
             title: "Video".to_string(),
@@ -3568,11 +3724,40 @@ mod tests {
             browser_cookie_file: None,
             downloaded_bytes: 0,
             total_bytes: 0,
+            transfer_lanes: None,
+            fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
         }
+    }
+
+    #[test]
+    fn download_details_read_legacy_file_metadata_and_keep_known_completion_time() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("Video.mp4");
+        std::fs::write(&path, []).unwrap();
+        let mut task = download_task(TaskStatus::Completed);
+        task.filepath = Some(path.to_string_lossy().into_owned());
+
+        let details = DownloadDetails::new(task.clone(), directory.to_str().unwrap());
+        assert!(matches!(details.file_state, DownloadedFileState::Available));
+        assert_eq!(details.extension.as_deref(), Some("mp4"));
+        assert_eq!(details.size_bytes, Some(0));
+        assert_eq!(details.completed_at, None);
+        assert!(details.modified_at.is_some());
+
+        std::fs::remove_dir_all(&directory).unwrap();
+        task.completed_at = Some(2);
+        let details = DownloadDetails::new(task, directory.to_str().unwrap());
+        assert!(matches!(details.file_state, DownloadedFileState::Missing));
+        assert_eq!(details.extension.as_deref(), Some("mp4"));
+        assert_eq!(details.size_bytes, None);
+        assert_eq!(details.completed_at, Some(2));
+        assert_eq!(details.modified_at, None);
     }
 
     #[test]
@@ -3585,6 +3770,40 @@ mod tests {
         assert_eq!(progress.downloaded_bytes, 12_345_678);
         assert_eq!(progress.total_bytes, 27_345_678);
         assert_eq!(progress.filepath, None);
+        assert!(progress.fragments.is_none());
+    }
+
+    #[test]
+    fn parses_fragment_progress_without_a_byte_estimate() {
+        let progress = parse_progress_line("NA|1.5MiB/s|NA|4096|NA|3|12", "task").unwrap();
+        let fragments = progress.fragments.unwrap();
+        assert_eq!(progress.percent, 25.0);
+        assert_eq!(fragments.completed, 3);
+        assert_eq!(fragments.total, Some(12));
+
+        let live = parse_progress_line("NA|1.5MiB/s|NA|4096|NA|3|0", "task").unwrap();
+        let fragments = live.fragments.unwrap();
+        assert_eq!(fragments.completed, 3);
+        assert_eq!(fragments.total, None);
+    }
+
+    #[test]
+    fn keeps_video_progress_when_the_fragment_total_changes_or_a_new_stream_starts() {
+        let lines = [
+            "90%|NA|NA|100|110|4|10",
+            "60%|NA|NA|100|170|4|20",
+            "NA|NA|NA|NA|NA|1|0",
+            "NA|NA|NA|100|NA|12|20",
+        ];
+        let mut overall = 0.0;
+        for (line, (expected_progress, expected_completed)) in
+            lines.into_iter().zip([(40.0, 4), (40.0, 4), (40.0, 1), (60.0, 12)])
+        {
+            let progress = parse_progress_line(line, "task").unwrap();
+            overall = monotonic_progress(overall, progress.percent);
+            assert_eq!(overall, expected_progress);
+            assert_eq!(progress.fragments.unwrap().completed, expected_completed);
+        }
     }
 
     #[test]

@@ -27,10 +27,10 @@ Douyin image notes are supported through both short share links and canonical
 `/note/` URLs. They use the same current-image and all-images workflow while
 reusing the app's anonymous Douyin session handling.
 
-The download, file, and history lists include **Clear invalid records**. One
-click removes failed/cancelled records and completed records whose local files
-are missing. Existing files, active tasks, and paused tasks are preserved; file
-availability is checked again when clearing records.
+The download, file, and history lists include **Clear invalid records**. After
+confirmation, the app removes failed or cancelled records and completed records
+whose local files are missing. It rechecks file availability and preserves
+existing files, active tasks, and paused tasks.
 
 ## Requirements
 

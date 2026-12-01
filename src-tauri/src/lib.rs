@@ -55,6 +55,7 @@ pub fn run() {
             commands::cancel_torrent_download,
             commands::show_qbittorrent,
             commands::get_tasks,
+            commands::get_download_details,
             commands::open_download,
             commands::reveal_download,
             commands::remove_task,

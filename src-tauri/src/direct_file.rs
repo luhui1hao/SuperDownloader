@@ -28,6 +28,7 @@ pub(super) struct Progress {
     pub total: u64,
     pub validator: Option<String>,
     pub bytes_per_second: f64,
+    pub transfer_lanes: Option<u64>,
 }
 
 struct PartialFile {
@@ -36,6 +37,7 @@ struct PartialFile {
     total: Option<u64>,
     validator: Option<String>,
     sample: (Instant, u64),
+    transfer_lanes: Option<u64>,
 }
 
 impl PartialFile {
@@ -75,6 +77,7 @@ impl PartialFile {
             total: self.total.unwrap_or(0),
             validator: self.validator.clone(),
             bytes_per_second,
+            transfer_lanes: self.transfer_lanes,
         })
         .await
         .map_err(TransferError::Failed)
@@ -113,15 +116,6 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
             .map_err(|error| {
                 TransferError::Failed(format!("Failed to open partial file: {error}"))
             })?;
-        let mut partial = PartialFile {
-            file,
-            downloaded,
-            total,
-            validator: response_validator(&response),
-            sample: (Instant::now(), downloaded),
-        };
-        partial.report(true, &mut report).await?;
-
         let range_source = total
             .filter(|total| allow_parallel && total - downloaded >= MIN_PARALLEL_SIZE)
             .filter(|_| identity_encoding(&response))
@@ -144,6 +138,16 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
                     total,
                 })
             });
+        let mut partial = PartialFile {
+            file,
+            downloaded,
+            total,
+            validator: response_validator(&response),
+            sample: (Instant::now(), downloaded),
+            transfer_lanes: Some(if range_source.is_some() { MAX_CONNECTIONS } else { 1 }),
+        };
+        partial.report(true, &mut report).await?;
+
         let result = if let Some(source) = range_source {
             drop(response);
             download_ranges(&client, source, &mut partial, cancelled, &mut report).await
@@ -162,6 +166,8 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
         }
 
         // Only the contiguous prefix has reached disk. Verify it again before appending.
+        partial.transfer_lanes = None;
+        partial.report(true, &mut report).await?;
         validator = partial.validator;
         allow_parallel = false;
     }
@@ -558,11 +564,15 @@ mod tests {
         let server = TestServer::start(false, true).await;
         let (pause, mut cancelled) = watch::channel(false);
         let mut validator = None;
+        let mut initial_lanes = None;
 
         let interrupted = tokio::time::timeout(
             Duration::from_secs(5),
             download(&server.url, "", &part.0, None, &mut cancelled, |progress| {
                 validator = progress.validator;
+                if initial_lanes.is_none() {
+                    initial_lanes = progress.transfer_lanes;
+                }
                 if progress.downloaded > 0 {
                     pause.send(true).unwrap();
                 }
@@ -577,6 +587,7 @@ mod tests {
             "{interrupted:?}"
         );
         assert!(validator.is_some());
+        assert_eq!(initial_lanes, Some(MAX_CONNECTIONS));
         assert_eq!(
             tokio::fs::read(&part.0).await.unwrap(),
             server.data[..RANGE_SIZE as usize]
@@ -611,13 +622,19 @@ mod tests {
         let stale = b"stale prefix";
         tokio::fs::write(&part.0, stale).await.unwrap();
         let (_pause, mut cancelled) = watch::channel(false);
+        let mut reported_lanes = Vec::new();
         download(
             &server.url,
             "",
             &part.0,
             Some("old validator".into()),
             &mut cancelled,
-            |_| ready(Ok(())),
+            |progress| {
+                if reported_lanes.last() != Some(&progress.transfer_lanes) {
+                    reported_lanes.push(progress.transfer_lanes);
+                }
+                ready(Ok(()))
+            },
         )
         .await
         .unwrap();
@@ -625,6 +642,7 @@ mod tests {
         let ranges = server.ranges.lock().unwrap();
         assert_eq!(ranges.first(), Some(&(stale.len() as u64, None)));
         assert!(ranges.iter().any(|(_, end)| end.is_some()));
+        assert_eq!(reported_lanes, [Some(MAX_CONNECTIONS), None, Some(1)]);
         assert_eq!(std::fs::read(&part.0).unwrap(), *server.data);
     }
 }

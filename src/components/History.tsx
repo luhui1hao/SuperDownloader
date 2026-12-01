@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { TaskItem } from "./TaskItem";
 import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
+import { useConfirmation } from "./ConfirmationDialog";
 
 const TYPE_FILTERS: ReadonlyArray<{
   value: HistoryTaskTypeFilter;
@@ -47,6 +48,7 @@ export function History() {
     useState<HistoryTaskStatusFilter>("all");
   const [isClearing, setIsClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
+  const { confirmAction, confirmationDialog } = useConfirmation();
 
   const counts = useMemo(() => historyTaskCounts(tasks), [tasks]);
   const historyTasks = useMemo(
@@ -69,11 +71,6 @@ export function History() {
 
   const handleClearHistory = async () => {
     if (isClearing || counts.total === 0) return;
-    const confirmed = window.confirm(
-      `确认清空 ${counts.total} 条下载历史？\n\n已下载的文件不会被删除，进行中和已暂停的任务会保留。`
-    );
-    if (!confirmed) return;
-
     setIsClearing(true);
     setClearError(null);
     try {
@@ -120,7 +117,12 @@ export function History() {
             <ClearInvalidRecordsButton disabled={isClearing} />
             <button
               type="button"
-              onClick={() => void handleClearHistory()}
+              onClick={() => confirmAction({
+                title: "清空下载历史？",
+                description: "已完成、失败和已取消的记录将被移除。已下载的文件、进行中和已暂停的任务会保留。",
+                confirmLabel: "清空历史",
+                onConfirm: () => void handleClearHistory(),
+              })}
               disabled={isClearing}
               className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
               title="清空所有已完成、失败和已取消的记录；不会删除文件"
@@ -218,6 +220,7 @@ export function History() {
           ))}
         </div>
       )}
+      {confirmationDialog}
     </div>
   );
 }

@@ -6,6 +6,8 @@ use std::path::PathBuf;
 pub struct AppConfig {
     pub download_path: String,
     pub max_concurrent: u32,
+    #[serde(default = "default_video_fragment_concurrency")]
+    pub video_fragment_concurrency: u32,
     pub default_format: String,
     pub filename_template: String,
     #[serde(default)]
@@ -20,6 +22,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_video_fragment_concurrency() -> u32 {
+    1
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         let download_path = dirs::download_dir()
@@ -31,6 +37,7 @@ impl Default for AppConfig {
         Self {
             download_path,
             max_concurrent: 3,
+            video_fragment_concurrency: default_video_fragment_concurrency(),
             default_format: "best".to_string(),
             filename_template: "%(title)s.%(ext)s".to_string(),
             proxy: String::new(),
@@ -68,6 +75,9 @@ impl AppConfig {
         }
         if !(1..=10).contains(&self.max_concurrent) {
             return Err("Maximum concurrent downloads must be between 1 and 10".to_string());
+        }
+        if !(1..=32).contains(&self.video_fragment_concurrency) {
+            return Err("视频分片并行数必须是 1 到 32 之间的整数".to_string());
         }
         if self.filename_template.trim().is_empty() {
             return Err("Filename template cannot be empty".to_string());
@@ -132,6 +142,18 @@ mod tests {
 
         assert!(config.auto_update_ytdlp);
         assert!(config.preferred_browser.is_empty());
+        assert_eq!(config.video_fragment_concurrency, 1);
+    }
+
+    #[test]
+    fn validates_video_fragment_concurrency() {
+        for (value, valid) in [(0, false), (1, true), (32, true), (33, false)] {
+            let config = AppConfig {
+                video_fragment_concurrency: value,
+                ..AppConfig::default()
+            };
+            assert_eq!(config.validate().is_ok(), valid);
+        }
     }
 
     #[test]

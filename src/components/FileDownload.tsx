@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -22,6 +22,8 @@ import { isDownloadSourceUrl } from "@/lib/platform";
 import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
 import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
+import { DownloadDetails, DownloadDetailsButton } from "./DownloadDetails";
+import { useConfirmation } from "./ConfirmationDialog";
 
 type ActionName = "open" | "reveal" | "pause" | "resume" | "cancel" | "retry" | "remove";
 
@@ -105,6 +107,9 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
   } = useDownloadStore();
   const [pendingAction, setPendingAction] = useState<ActionName | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const detailsId = useId();
+  const { confirmAction, confirmationDialog } = useConfirmation();
   const { onContextMenu, contextMenu } = useTaskLinkContextMenu(task.url);
   const isTorrent = task.task_type === "Torrent";
   const isActive = task.status === "Pending" || task.status === "Downloading";
@@ -112,6 +117,9 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
     task.status === "Completed" || task.status === "Failed" || task.status === "Cancelled";
   const knownSize = task.total_bytes > 0;
   const loaded = task.downloaded_bytes > 0;
+  const transferLanes = task.task_type === "File" && task.status === "Downloading"
+    ? task.transfer_lanes
+    : undefined;
   const progress = knownSize
     ? Math.min(100, Math.max(0, task.progress))
     : task.progress;
@@ -129,12 +137,22 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
     }
   };
 
+  const confirmCancel = () => confirmAction({
+    title: isTorrent ? "取消 BT 任务？" : "取消下载并删除未完成的数据？",
+    description: isTorrent
+      ? `将停止“${task.title}”的 BT 下载，已下载的数据会保留。`
+      : `将停止下载“${task.title}”并删除本次下载的临时文件。`,
+    confirmLabel: isTorrent ? "取消 BT 任务" : "取消并删除",
+    onConfirm: () => void runAction("cancel", () =>
+      isTorrent ? cancelTorrentDownload(task.id) : cancelFileDownload(task.id)),
+  });
+
   return (
     <article
       onContextMenu={onContextMenu}
       className="group border-b py-3 last:border-b-0"
     >
-      <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
         <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-secondary text-primary">
           <FileIcon size={19} strokeWidth={1.7} />
         </div>
@@ -159,12 +177,25 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
             <div className="mt-2">
               <div className="relative h-1.5 overflow-hidden rounded-full bg-secondary">
                 {knownSize ? (
-                  <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${progress}%` }} />
+                  <div className="h-full rounded-full bg-primary transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${progress}%` }} />
                 ) : (
-                  <div className="download-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-primary" />
+                  <div className="download-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-primary motion-reduce:animate-none" />
                 )}
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                {task.task_type === "File" && (
+                  <span
+                    aria-live="polite"
+                    className={cn(
+                      !transferLanes && "sr-only",
+                      (transferLanes ?? 0) > 1 && "font-medium text-primary",
+                    )}
+                  >
+                    {transferLanes === 1
+                      ? "单路下载"
+                      : transferLanes && `多线程 · 最多 ${transferLanes}\u00a0路`}
+                  </span>
+                )}
                 <span>
                   {knownSize
                     ? `${formatBytes(task.downloaded_bytes)} / ${formatBytes(task.total_bytes)} (${progress.toFixed(1)}%)`
@@ -193,9 +224,14 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
           {actionError && <p className="mt-1 truncate text-xs text-destructive" title={actionError}>{actionError}</p>}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {task.status === "Completed" && (
             <>
+              <DownloadDetailsButton
+                controls={detailsId}
+                expanded={detailsExpanded}
+                onClick={() => setDetailsExpanded((expanded) => !expanded)}
+              />
               <ActionButton label="打开文件" loading={pendingAction === "open"} disabled={pendingAction !== null} onClick={() => void runAction("open", () => openDownload(task.id))}>
                 <FileDown size={15} />
               </ActionButton>
@@ -209,7 +245,7 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
               <ActionButton label="暂停下载" loading={pendingAction === "pause"} disabled={pendingAction !== null} onClick={() => void runAction("pause", () => isTorrent ? pauseTorrentDownload(task.id) : pauseFileDownload(task.id))}>
                 <Pause size={15} />
               </ActionButton>
-              <ActionButton label={isTorrent ? "取消 BT 任务" : "取消并删除未完成数据"} loading={pendingAction === "cancel"} disabled={pendingAction !== null} destructive onClick={() => void runAction("cancel", () => isTorrent ? cancelTorrentDownload(task.id) : cancelFileDownload(task.id))}>
+              <ActionButton label={isTorrent ? "取消 BT 任务" : "取消并删除未完成数据"} loading={pendingAction === "cancel"} disabled={pendingAction !== null} destructive onClick={confirmCancel}>
                 <X size={15} />
               </ActionButton>
             </>
@@ -219,7 +255,7 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
               <ActionButton label="继续下载" loading={pendingAction === "resume"} disabled={pendingAction !== null} onClick={() => void runAction("resume", () => isTorrent ? resumeTorrentDownload(task.id) : resumeFileDownload(task.id))}>
                 <Play size={15} />
               </ActionButton>
-              <ActionButton label={isTorrent ? "取消 BT 任务" : "取消并删除未完成数据"} loading={pendingAction === "cancel"} disabled={pendingAction !== null} destructive onClick={() => void runAction("cancel", () => isTorrent ? cancelTorrentDownload(task.id) : cancelFileDownload(task.id))}>
+              <ActionButton label={isTorrent ? "取消 BT 任务" : "取消并删除未完成数据"} loading={pendingAction === "cancel"} disabled={pendingAction !== null} destructive onClick={confirmCancel}>
                 <X size={15} />
               </ActionButton>
             </>
@@ -230,13 +266,22 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
             </ActionButton>
           )}
           {isTerminal && (
-            <ActionButton label="从列表移除" loading={pendingAction === "remove"} disabled={pendingAction !== null} destructive onClick={() => void runAction("remove", () => removeTask(task.id))}>
+            <ActionButton label="从列表移除" loading={pendingAction === "remove"} disabled={pendingAction !== null} destructive onClick={() => confirmAction({
+              title: "移除下载记录？",
+              description: `“${task.title}”将从列表移除，已下载的文件会保留。`,
+              confirmLabel: "移除记录",
+              onConfirm: () => void runAction("remove", () => removeTask(task.id)),
+            })}>
               <Trash2 size={15} />
             </ActionButton>
           )}
         </div>
       </div>
+      {task.status === "Completed" && (
+        <DownloadDetails task={task} id={detailsId} expanded={detailsExpanded} />
+      )}
       {contextMenu}
+      {confirmationDialog}
     </article>
   );
 }

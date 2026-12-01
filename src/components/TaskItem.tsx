@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,8 @@ import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
+import { DownloadDetails, DownloadDetailsButton } from "./DownloadDetails";
+import { useConfirmation } from "./ConfirmationDialog";
 
 type ActionName = "open" | "reveal" | "retry" | "remove" | "cancel";
 
@@ -110,6 +112,9 @@ export function TaskItem({ task }: { task: DownloadTask }) {
   } = useDownloadStore();
   const [pendingAction, setPendingAction] = useState<ActionName | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const detailsId = useId();
+  const { confirmAction, confirmationDialog } = useConfirmation();
   const { onContextMenu, contextMenu } = useTaskLinkContextMenu(task.url);
   const platform = detectPlatform(task.url);
 
@@ -134,24 +139,33 @@ export function TaskItem({ task }: { task: DownloadTask }) {
     task.status === "Completed" ||
     task.status === "Failed" ||
     task.status === "Cancelled";
-  const hasMeasuredProgress = task.progress > 0;
+  const fragments = task.task_type === "Video" && task.status === "Downloading"
+    ? task.fragments
+    : undefined;
+  const fragmentLabel = fragments && (
+    fragments.total === null
+      ? `已下载 ${fragments.completed} 个分片`
+      : `分片 ${fragments.completed} / ${fragments.total}`
+  );
+  const percent = Math.min(task.progress, task.task_type === "Video" ? 99.9 : 100);
+  const hasMeasuredProgress = percent > 0 || fragments?.total != null;
   const isProcessing =
-    task.status === "Downloading" && task.progress >= 100;
+    task.status === "Downloading" && !fragments && task.progress >= 100;
   const progressLabel =
     task.status === "Pending"
-      ? "等待下载..."
+      ? "等待下载…"
       : isProcessing
-        ? "正在处理文件..."
+        ? "正在处理文件…"
         : hasMeasuredProgress
-          ? `${task.progress.toFixed(1)}%`
-          : "正在准备媒体...";
+          ? `${percent.toFixed(1)}%`
+          : fragments ? null : "正在准备媒体…";
 
   return (
     <div
       onContextMenu={onContextMenu}
       className="group rounded-xl border bg-card p-3 transition-all hover:shadow-sm"
     >
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
         {task.thumbnail ? (
           <img
             src={task.thumbnail}
@@ -181,22 +195,30 @@ export function TaskItem({ task }: { task: DownloadTask }) {
 
           {(task.status === "Downloading" || task.status === "Pending") && (
             <div className="mt-2">
-              <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+              <div
+                role="progressbar"
+                aria-label="下载进度"
+                aria-valuenow={hasMeasuredProgress ? percent : undefined}
+                aria-valuetext={isProcessing ? progressLabel ?? undefined : undefined}
+                className="relative h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+              >
                 {hasMeasuredProgress ? (
                   <div
-                    className="h-full rounded-full bg-primary transition-all duration-300"
-                    style={{ width: `${Math.min(task.progress, 100)}%` }}
+                    className="h-full rounded-full bg-primary transition-[width] duration-300 motion-reduce:transition-none"
+                    style={{ width: `${percent}%` }}
                   />
                 ) : (
-                  <div className="download-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-primary" />
+                  <div className="download-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-primary motion-reduce:animate-none" />
                 )}
               </div>
-              <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
-                <span>{progressLabel}</span>
-                <span className="flex items-center gap-2">
-                  {task.speed && <span>{task.speed}</span>}
-                  {task.eta && <span>剩余 {task.eta}</span>}
-                </span>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                {fragmentLabel && <span className="font-medium text-primary">{fragmentLabel}</span>}
+                {fragments && (
+                  <span>{fragments.parallelism > 1 ? `并行上限 ${fragments.parallelism} 路` : "单路下载"}</span>
+                )}
+                {progressLabel && <span>{progressLabel}</span>}
+                {task.speed && <span>{task.speed}</span>}
+                {task.eta && <span>剩余 {task.eta}</span>}
               </div>
             </div>
           )}
@@ -226,11 +248,16 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex w-full shrink-0 items-center justify-between gap-2 sm:w-auto">
           <StatusBadge status={task.status} />
-          <div className="flex w-32 items-center justify-end gap-1">
+          <div className="flex items-center justify-end gap-1">
             {task.status === "Completed" && (
               <>
+                <DownloadDetailsButton
+                  controls={detailsId}
+                  expanded={detailsExpanded}
+                  onClick={() => setDetailsExpanded((expanded) => !expanded)}
+                />
                 <ActionButton
                   label="打开文件"
                   loading={pendingAction === "open"}
@@ -273,9 +300,12 @@ export function TaskItem({ task }: { task: DownloadTask }) {
                 loading={pendingAction === "cancel"}
                 disabled={pendingAction !== null}
                 destructive
-                onClick={() =>
-                  void runAction("cancel", () => cancelDownload(task.id))
-                }
+                onClick={() => confirmAction({
+                  title: "取消下载？",
+                  description: `将停止下载“${task.title || task.url}”。`,
+                  confirmLabel: "取消下载",
+                  onConfirm: () => void runAction("cancel", () => cancelDownload(task.id)),
+                })}
               >
                 <X size={14} />
               </ActionButton>
@@ -287,9 +317,12 @@ export function TaskItem({ task }: { task: DownloadTask }) {
                 loading={pendingAction === "remove"}
                 disabled={pendingAction !== null}
                 destructive
-                onClick={() =>
-                  void runAction("remove", () => removeTask(task.id))
-                }
+                onClick={() => confirmAction({
+                  title: "移除下载记录？",
+                  description: `“${task.title || task.url}”将从列表移除，已下载的文件会保留。`,
+                  confirmLabel: "移除记录",
+                  onConfirm: () => void runAction("remove", () => removeTask(task.id)),
+                })}
               >
                 <Trash2 size={14} />
               </ActionButton>
@@ -297,7 +330,11 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           </div>
         </div>
       </div>
+      {task.status === "Completed" && (
+        <DownloadDetails task={task} id={detailsId} expanded={detailsExpanded} />
+      )}
       {contextMenu}
+      {confirmationDialog}
     </div>
   );
 }

@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderOpen, RefreshCw, Save, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useDownloadStore, AppConfig } from "@/stores/downloadStore";
+
+const MAX_VIDEO_FRAGMENTS = 32;
 
 export function Settings({ onClose }: { onClose: () => void }) {
   const {
@@ -16,6 +18,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isAppUpdating, setIsAppUpdating] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [fragmentError, setFragmentError] = useState(false);
+  const fragmentInput = useRef<HTMLInputElement>(null);
+  const [fragmentDraft, setFragmentDraft] = useState<string | null>(null);
+  const fragmentValue = fragmentDraft ?? String(config?.video_fragment_concurrency ?? 1);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [appUpdateStatus, setAppUpdateStatus] = useState<string | null>(null);
   const [appUpdateNotes, setAppUpdateNotes] = useState<string | null>(null);
@@ -23,6 +29,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
     config || {
       download_path: "",
       max_concurrent: 3,
+      video_fragment_concurrency: 1,
       default_format: "best",
       filename_template: "%(title)s.%(ext)s",
       proxy: "",
@@ -60,10 +67,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
   const handleSave = async () => {
     if (isSaving) return;
+    const concurrency = Number(fragmentValue);
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_VIDEO_FRAGMENTS) {
+      setFragmentError(true);
+      fragmentInput.current?.focus();
+      return;
+    }
     setIsSaving(true);
     setSaveError(null);
     try {
-      await saveConfig(localConfig);
+      await saveConfig({ ...localConfig, video_fragment_concurrency: concurrency });
       onClose();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
@@ -205,6 +218,39 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 }
                 className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
+            </div>
+
+            <div>
+              <label htmlFor="video-fragment-concurrency" className="mb-1.5 block text-sm font-medium">
+                视频分片并行数
+              </label>
+              <input
+                ref={fragmentInput}
+                id="video-fragment-concurrency"
+                name="video_fragment_concurrency"
+                type="number"
+                inputMode="numeric"
+                autoComplete="off"
+                min={1}
+                max={MAX_VIDEO_FRAGMENTS}
+                step={1}
+                value={fragmentValue}
+                onChange={(event) => {
+                  setFragmentDraft(event.target.value);
+                  setFragmentError(false);
+                }}
+                aria-describedby={fragmentError ? "video-fragment-help video-fragment-error" : "video-fragment-help"}
+                aria-invalid={fragmentError}
+                className="w-full rounded-lg border bg-background px-3 py-2 text-sm tabular-nums focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-invalid:border-destructive"
+              />
+              <p id="video-fragment-help" className="mt-1 text-xs text-muted-foreground">
+                适用于 DASH 和原生 HLS。可填 1–{MAX_VIDEO_FRAGMENTS}，1 为单路下载。
+              </p>
+              {fragmentError && (
+                <p id="video-fragment-error" role="alert" className="mt-1 text-xs text-destructive">
+                  请输入 1 到 {MAX_VIDEO_FRAGMENTS} 之间的整数。
+                </p>
+              )}
             </div>
 
             {/* Filename template */}

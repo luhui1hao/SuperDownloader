@@ -47,6 +47,12 @@ export type TaskStatus =
 
 export type TaskType = "Video" | "Image" | "File" | "Torrent";
 
+interface FragmentProgress {
+  completed: number;
+  total: number | null;
+  parallelism: number;
+}
+
 export interface DownloadTask {
   id: string;
   created_at: number;
@@ -69,6 +75,8 @@ export interface DownloadTask {
   browser_cookie_file: string | null;
   downloaded_bytes: number;
   total_bytes: number;
+  transfer_lanes?: number;
+  fragments?: FragmentProgress;
   temp_filepath: string | null;
   aria2_gid: string | null;
 }
@@ -80,6 +88,8 @@ export interface DownloadProgress {
   eta: string;
   downloaded_bytes: number;
   total_bytes: number;
+  transfer_lanes?: number;
+  fragments?: FragmentProgress;
   status: TaskStatus;
   filepath: string | null;
 }
@@ -87,6 +97,7 @@ export interface DownloadProgress {
 export interface AppConfig {
   download_path: string;
   max_concurrent: number;
+  video_fragment_concurrency: number;
   default_format: string;
   filename_template: string;
   proxy: string;
@@ -171,7 +182,8 @@ function sortTasksNewestFirst(tasks: DownloadTask[]): DownloadTask[] {
 
 function mergeRefreshedTasks(
   currentTasks: DownloadTask[],
-  refreshedTasks: DownloadTask[]
+  refreshedTasks: DownloadTask[],
+  tasksAtRequest: Map<string, DownloadTask>
 ): DownloadTask[] {
   const currentById = new Map(currentTasks.map((task) => [task.id, task]));
   return sortTasksNewestFirst(
@@ -180,6 +192,11 @@ function mergeRefreshedTasks(
       if (!current) return task;
       const refreshedIsActive =
         task.status === "Downloading" || task.status === "Pending";
+      if (task.task_type === "File") {
+        return !isTerminalTask(task) && current !== tasksAtRequest.get(task.id)
+          ? current
+          : task;
+      }
       if (current.status === "Downloading" && refreshedIsActive) {
         const currentIsNewer = current.progress > task.progress;
         return {
@@ -188,6 +205,7 @@ function mergeRefreshedTasks(
           progress: Math.max(current.progress, task.progress),
           speed: currentIsNewer ? current.speed : task.speed,
           eta: currentIsNewer ? current.eta : task.eta,
+          fragments: current !== tasksAtRequest.get(task.id) ? current.fragments : task.fragments,
         };
       }
       if (task.status !== "Downloading") return task;
@@ -501,11 +519,12 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
 
   refreshTasks: async () => {
     const requestId = ++taskRefreshRequestId;
+    const tasksAtRequest = new Map(get().tasks.map((task) => [task.id, task]));
     try {
       const tasks = await invoke<DownloadTask[]>("get_tasks");
       if (requestId === taskRefreshRequestId) {
         set((state) => ({
-          tasks: mergeRefreshedTasks(state.tasks, tasks),
+          tasks: mergeRefreshedTasks(state.tasks, tasks, tasksAtRequest),
         }));
       }
     } catch (e) {
@@ -666,6 +685,8 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
                   speed: progress.speed,
                   eta: progress.eta,
                   status: progress.status,
+                  transfer_lanes: progress.transfer_lanes,
+                  fragments: progress.fragments,
                   filepath: progress.filepath ?? task.filepath,
                   downloaded_bytes:
                     task.task_type !== "Video"
