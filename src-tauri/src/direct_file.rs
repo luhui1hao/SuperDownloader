@@ -14,8 +14,8 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 const RANGE_SIZE: u64 = 2 * 1024 * 1024;
-const MAX_CONNECTIONS: u64 = 4;
-const MIN_PARALLEL_SIZE: u64 = RANGE_SIZE * MAX_CONNECTIONS;
+const MIN_PARALLEL_CHUNKS: u64 = 2;
+const MIN_PARALLEL_SIZE: u64 = RANGE_SIZE * MIN_PARALLEL_CHUNKS;
 
 #[derive(Debug)]
 pub(super) enum TransferError {
@@ -89,11 +89,13 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
     proxy: &str,
     path: &Path,
     mut validator: Option<String>,
+    max_connections: u64,
     cancelled: &mut watch::Receiver<bool>,
     mut report: impl FnMut(Progress) -> Report,
 ) -> Result<(), TransferError> {
     let client = download_client(proxy)?;
-    let mut allow_parallel = true;
+    let max_connections = max_connections.max(1);
+    let mut allow_parallel = max_connections > 1;
     loop {
         let existing = match tokio::fs::metadata(path).await {
             Ok(metadata) => metadata.len(),
@@ -117,7 +119,7 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
                 TransferError::Failed(format!("Failed to open partial file: {error}"))
             })?;
         let range_source = total
-            .filter(|total| allow_parallel && total - downloaded >= MIN_PARALLEL_SIZE)
+            .filter(|total| allow_parallel && total.saturating_sub(downloaded) >= MIN_PARALLEL_SIZE)
             .filter(|_| identity_encoding(&response))
             .filter(|_| {
                 downloaded > 0
@@ -138,19 +140,38 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
                     total,
                 })
             });
+        let effective_connections = range_source
+            .as_ref()
+            .map(|source| {
+                let remaining_chunks = source
+                    .total
+                    .saturating_sub(downloaded)
+                    .div_ceil(RANGE_SIZE)
+                    .max(1);
+                max_connections.min(remaining_chunks)
+            })
+            .unwrap_or(1);
         let mut partial = PartialFile {
             file,
             downloaded,
             total,
             validator: response_validator(&response),
             sample: (Instant::now(), downloaded),
-            transfer_lanes: Some(if range_source.is_some() { MAX_CONNECTIONS } else { 1 }),
+            transfer_lanes: Some(effective_connections),
         };
         partial.report(true, &mut report).await?;
 
         let result = if let Some(source) = range_source {
             drop(response);
-            download_ranges(&client, source, &mut partial, cancelled, &mut report).await
+            download_ranges(
+                &client,
+                source,
+                effective_connections,
+                &mut partial,
+                cancelled,
+                &mut report,
+            )
+            .await
         } else {
             stream_response(&mut response, &mut partial, cancelled, &mut report)
                 .await
@@ -282,6 +303,7 @@ struct RangeSource {
 async fn download_ranges<Report: Future<Output = Result<(), String>> + Send>(
     client: &Client,
     source: RangeSource,
+    max_connections: u64,
     partial: &mut PartialFile,
     cancelled: &mut watch::Receiver<bool>,
     report: &mut impl FnMut(Progress) -> Report,
@@ -294,7 +316,7 @@ async fn download_ranges<Report: Future<Output = Result<(), String>> + Send>(
         let limit = total.min(
             partial
                 .downloaded
-                .saturating_add(RANGE_SIZE * MAX_CONNECTIONS),
+                .saturating_add(RANGE_SIZE.saturating_mul(max_connections)),
         );
         while next < limit {
             let end = total.min(next.saturating_add(RANGE_SIZE)) - 1;
@@ -436,10 +458,11 @@ mod tests {
 
     impl TestServer {
         async fn start(ignore_bounded_ranges: bool, pause_first_wave: bool) -> Self {
+            const TEST_CONCURRENCY: u64 = 4;
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/file", listener.local_addr().unwrap());
             let data = Arc::new(
-                (0..MIN_PARALLEL_SIZE + RANGE_SIZE + 173)
+                (0..RANGE_SIZE * TEST_CONCURRENCY + RANGE_SIZE + 173)
                     .map(|index| (index % 251) as u8)
                     .collect::<Vec<_>>(),
             );
@@ -448,7 +471,7 @@ mod tests {
                 let data = data.clone();
                 let ranges = ranges.clone();
                 async move {
-                    let first_wave = Arc::new(Barrier::new(MAX_CONNECTIONS as usize));
+                    let first_wave = Arc::new(Barrier::new(TEST_CONCURRENCY as usize));
                     let resuming = Arc::new(AtomicBool::new(false));
                     while let Ok((socket, _)) = listener.accept().await {
                         let (data, ranges, first_wave, resuming) = (
@@ -487,7 +510,7 @@ mod tests {
                             }
                             if pause_first_wave && !resuming.load(Ordering::Relaxed) {
                                 if let Some((start, Some(_))) = range {
-                                    if start < MIN_PARALLEL_SIZE {
+                                    if start < RANGE_SIZE * TEST_CONCURRENCY {
                                         first_wave.wait().await;
                                         let delay = if start == 0 { 400 } else { 2_000 };
                                         tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -568,7 +591,7 @@ mod tests {
 
         let interrupted = tokio::time::timeout(
             Duration::from_secs(5),
-            download(&server.url, "", &part.0, None, &mut cancelled, |progress| {
+            download(&server.url, "", &part.0, None, 4, &mut cancelled, |progress| {
                 validator = progress.validator;
                 if initial_lanes.is_none() {
                     initial_lanes = progress.transfer_lanes;
@@ -587,7 +610,7 @@ mod tests {
             "{interrupted:?}"
         );
         assert!(validator.is_some());
-        assert_eq!(initial_lanes, Some(MAX_CONNECTIONS));
+        assert_eq!(initial_lanes, Some(4));
         assert_eq!(
             tokio::fs::read(&part.0).await.unwrap(),
             server.data[..RANGE_SIZE as usize]
@@ -596,7 +619,7 @@ mod tests {
         first_ranges.sort_unstable();
         assert_eq!(
             first_ranges,
-            (0..MAX_CONNECTIONS)
+            (0..4)
                 .map(|index| (index * RANGE_SIZE, Some((index + 1) * RANGE_SIZE - 1)))
                 .collect::<Vec<_>>()
         );
@@ -604,7 +627,7 @@ mod tests {
         let (_pause, mut cancelled) = watch::channel(false);
         tokio::time::timeout(
             Duration::from_secs(5),
-            download(&server.url, "", &part.0, validator, &mut cancelled, |_| {
+            download(&server.url, "", &part.0, validator, 4, &mut cancelled, |_| {
                 ready(Ok(()))
             }),
         )
@@ -628,6 +651,7 @@ mod tests {
             "",
             &part.0,
             Some("old validator".into()),
+            4,
             &mut cancelled,
             |progress| {
                 if reported_lanes.last() != Some(&progress.transfer_lanes) {
@@ -642,7 +666,28 @@ mod tests {
         let ranges = server.ranges.lock().unwrap();
         assert_eq!(ranges.first(), Some(&(stale.len() as u64, None)));
         assert!(ranges.iter().any(|(_, end)| end.is_some()));
-        assert_eq!(reported_lanes, [Some(MAX_CONNECTIONS), None, Some(1)]);
+        assert_eq!(reported_lanes, [Some(4), None, Some(1)]);
+        assert_eq!(std::fs::read(&part.0).unwrap(), *server.data);
+    }
+
+    #[tokio::test]
+    async fn uses_single_stream_when_concurrency_is_one() {
+        let part = TempFile::new();
+        let server = TestServer::start(false, false).await;
+        let (_pause, mut cancelled) = watch::channel(false);
+        let mut reported_lanes = Vec::new();
+
+        download(&server.url, "", &part.0, None, 1, &mut cancelled, |progress| {
+            if reported_lanes.last() != Some(&progress.transfer_lanes) {
+                reported_lanes.push(progress.transfer_lanes);
+            }
+            ready(Ok(()))
+        })
+        .await
+        .unwrap();
+
+        assert!(server.ranges.lock().unwrap().is_empty());
+        assert_eq!(reported_lanes, [Some(1)]);
         assert_eq!(std::fs::read(&part.0).unwrap(), *server.data);
     }
 }

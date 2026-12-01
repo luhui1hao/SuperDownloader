@@ -35,9 +35,18 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
       "Helvetica Neue", Arial, sans-serif;
+    accent-color: var(--color-primary);
+  }
+  ::selection {
+    background-color: color-mix(in srgb, var(--color-primary) 18%, transparent);
+    color: var(--color-foreground);
+  }
+  input,
+  textarea {
+    caret-color: var(--color-primary);
   }
 }
 

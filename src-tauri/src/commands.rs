@@ -182,6 +182,7 @@ pub async fn start_file_download(
             &config.download_path,
             &config.proxy,
             config.max_concurrent,
+            config.file_download_concurrency,
         )
         .await
 }
@@ -230,13 +231,19 @@ pub async fn retry_download(
                     &config.download_path,
                     &config.proxy,
                     config.max_concurrent,
+                    config.file_download_concurrency,
                 )
                 .await?;
             manager.remove_task(&task_id).await?;
             return Ok(new_task_id);
         }
         manager
-            .retry_file_download(&app, &task_id, &config.proxy)
+            .retry_file_download(
+                &app,
+                &task_id,
+                &config.proxy,
+                config.file_download_concurrency,
+            )
             .await?;
         return Ok(task_id);
     }
@@ -312,7 +319,12 @@ pub async fn resume_file_download(
     let config = AppConfig::load();
     config.validate()?;
     manager
-        .resume_file_download(&app, &task_id, &config.proxy)
+        .resume_file_download(
+            &app,
+            &task_id,
+            &config.proxy,
+            config.file_download_concurrency,
+        )
         .await
 }
 

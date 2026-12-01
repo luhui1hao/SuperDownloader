@@ -8,6 +8,13 @@
     "targets": ["app", "dmg"],
     "externalBin": ["sidecars/yt-dlp"],
     "resources": {
+      "sidecars/avcodec-63.dll": null,
+      "sidecars/avdevice-63.dll": null,
+      "sidecars/avfilter-12.dll": null,
+      "sidecars/avformat-63.dll": null,
+      "sidecars/avutil-61.dll": null,
+      "sidecars/swresample-7.dll": null,
+      "sidecars/swscale-10.dll": null,
       "yt-dlp-plugins": "yt-dlp-plugins",
       "../browser-extension": "browser-extension"
     },

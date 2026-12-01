@@ -4,7 +4,8 @@ import { isDownloadSourceUrl } from "@/lib/platform";
 type ClipboardReader = () => Promise<string | null | undefined>;
 type ClipboardWriter = (text: string) => Promise<void>;
 
-const URL_CANDIDATE_PATTERN = /(?:https?|magnet):[^\s<>"']+/giu;
+const URL_CANDIDATE_PATTERN =
+  /(?:https?|magnet):[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+/giu;
 const TRAILING_URL_PUNCTUATION = /[),.;!?，。；！？：）】}]+$/u;
 
 export function extractFirstUrl(text: string): string | null {

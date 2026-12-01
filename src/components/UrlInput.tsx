@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform, isValidUrl, supportsChromeSessionBridge } from "@/lib/platform";
-import { readClipboardUrl } from "@/lib/clipboard";
+import { extractFirstUrl, readClipboardUrl } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 export function UrlInput() {
@@ -20,8 +20,12 @@ export function UrlInput() {
     clearVideoInfo,
   } = useDownloadStore();
 
-  const platform = url.trim() ? detectPlatform(url.trim()) : null;
-  const valid = isValidUrl(url.trim());
+  const trimmedInput = url.trim();
+  const extractedUrl = trimmedInput ? extractFirstUrl(trimmedInput) : null;
+  const resolvedUrl =
+    extractedUrl && isValidUrl(extractedUrl) ? extractedUrl : trimmedInput;
+  const platform = resolvedUrl ? detectPlatform(resolvedUrl) : null;
+  const valid = isValidUrl(resolvedUrl);
   const supportsChromeBridge = !!authRequiredUrl && supportsChromeSessionBridge(authRequiredUrl);
 
   const handleConnectChrome = async () => {
@@ -40,7 +44,21 @@ export function UrlInput() {
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!valid || isParsing) return;
-    await parseUrl(url.trim());
+    if (resolvedUrl !== trimmedInput) {
+      setUrl(resolvedUrl);
+    }
+    await parseUrl(resolvedUrl);
+  };
+
+  const handleInputPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData("text");
+    if (!pasted || isValidUrl(pasted.trim())) return;
+    const candidate = extractFirstUrl(pasted);
+    if (!candidate || !isValidUrl(candidate)) return;
+    event.preventDefault();
+    setClipboardError(null);
+    clearVideoInfo();
+    setUrl(candidate);
   };
 
   const handlePaste = async () => {
@@ -79,6 +97,7 @@ export function UrlInput() {
           <input
             type="text"
             value={url}
+            onPaste={handleInputPaste}
             onChange={(event) => {
               setClipboardError(null);
               clearVideoInfo();

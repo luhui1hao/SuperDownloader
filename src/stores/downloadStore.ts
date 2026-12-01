@@ -97,6 +97,7 @@ export interface DownloadProgress {
 export interface AppConfig {
   download_path: string;
   max_concurrent: number;
+  file_download_concurrency: number;
   video_fragment_concurrency: number;
   default_format: string;
   filename_template: string;

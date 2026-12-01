@@ -368,6 +368,7 @@ describe("downloadStore", () => {
   it("offers the bridge when Chrome was selected in settings", async () => {
     useDownloadStore.setState({ config: {
       download_path: "C:\\Downloads", max_concurrent: 3, default_format: "best",
+      file_download_concurrency: 4,
       video_fragment_concurrency: 1,
       filename_template: "%(title)s.%(ext)s", proxy: "", preferred_browser: "chrome",
       auto_update_ytdlp: true,

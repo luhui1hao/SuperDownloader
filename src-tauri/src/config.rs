@@ -6,6 +6,8 @@ use std::path::PathBuf;
 pub struct AppConfig {
     pub download_path: String,
     pub max_concurrent: u32,
+    #[serde(default = "default_file_download_concurrency")]
+    pub file_download_concurrency: u32,
     #[serde(default = "default_video_fragment_concurrency")]
     pub video_fragment_concurrency: u32,
     pub default_format: String,
@@ -20,6 +22,10 @@ pub struct AppConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_file_download_concurrency() -> u32 {
+    4
 }
 
 fn default_video_fragment_concurrency() -> u32 {
@@ -37,6 +43,7 @@ impl Default for AppConfig {
         Self {
             download_path,
             max_concurrent: 3,
+            file_download_concurrency: default_file_download_concurrency(),
             video_fragment_concurrency: default_video_fragment_concurrency(),
             default_format: "best".to_string(),
             filename_template: "%(title)s.%(ext)s".to_string(),
@@ -75,6 +82,9 @@ impl AppConfig {
         }
         if !(1..=10).contains(&self.max_concurrent) {
             return Err("Maximum concurrent downloads must be between 1 and 10".to_string());
+        }
+        if !(1..=16).contains(&self.file_download_concurrency) {
+            return Err("文件下载并行连接数必须是 1 到 16 之间的整数".to_string());
         }
         if !(1..=32).contains(&self.video_fragment_concurrency) {
             return Err("视频分片并行数必须是 1 到 32 之间的整数".to_string());
@@ -142,7 +152,19 @@ mod tests {
 
         assert!(config.auto_update_ytdlp);
         assert!(config.preferred_browser.is_empty());
+        assert_eq!(config.file_download_concurrency, 4);
         assert_eq!(config.video_fragment_concurrency, 1);
+    }
+
+    #[test]
+    fn validates_file_download_concurrency() {
+        for (value, valid) in [(0, false), (1, true), (4, true), (16, true), (17, false)] {
+            let config = AppConfig {
+                file_download_concurrency: value,
+                ..AppConfig::default()
+            };
+            assert_eq!(config.validate().is_ok(), valid);
+        }
     }
 
     #[test]

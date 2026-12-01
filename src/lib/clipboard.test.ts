@@ -20,6 +20,20 @@ describe("readClipboardUrl", () => {
     );
   });
 
+  it("extracts a URL from Xiaohongshu PC and mobile share text", async () => {
+    const pcShare =
+      "59 【北美大豆包的荣誉要易主了🥳 - AI情报站 | 小红书 - 你的生活兴趣社区】 😆 7run84owddz9eNK 😆 https://www.xiaohongshu.com/discovery/item/6b0ce4b9000000001802b3ed?source=webshare&xhsshare=pc_web&xsec_token=ABxiiYl4lVePB8kODhmfOUGDUumu7cbgdQCR3V1UBnfV4=&xsec_source=pc_share";
+    await expect(readClipboardUrl(vi.fn().mockResolvedValue(pcShare))).resolves.toBe(
+      "https://www.xiaohongshu.com/discovery/item/6b0ce4b9000000001802b3ed?source=webshare&xhsshare=pc_web&xsec_token=ABxiiYl4lVePB8kODhmfOUGDUumu7cbgdQCR3V1UBnfV4=&xsec_source=pc_share"
+    );
+
+    const mobileShare =
+      "快来看这条笔记 http://xhslink.com/a/abc123，复制本条信息，打开【小红书】App查看精彩内容！";
+    await expect(readClipboardUrl(vi.fn().mockResolvedValue(mobileShare))).resolves.toBe(
+      "http://xhslink.com/a/abc123"
+    );
+  });
+
   it("extracts a magnet link", async () => {
     const magnet =
       "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=archive";

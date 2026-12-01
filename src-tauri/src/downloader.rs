@@ -329,6 +329,7 @@ struct DirectFileJob {
     temp_filepath: PathBuf,
     proxy: String,
     validator: Option<String>,
+    max_connections: u32,
 }
 
 enum DirectFileOutcome {
@@ -1010,6 +1011,7 @@ impl DownloadManager {
         download_path: &str,
         proxy: &str,
         max_concurrent: u32,
+        file_download_concurrency: u32,
     ) -> Result<String, String> {
         validate_direct_file_url(url)?;
         self.limiter.set_limit(max_concurrent).await;
@@ -1067,6 +1069,7 @@ impl DownloadManager {
             temp_filepath,
             proxy: proxy.to_string(),
             validator: None,
+            max_connections: file_download_concurrency,
         };
         self.spawn_direct_file_download(app, job).await?;
         let _ = app.emit("download-task-added", task);
@@ -1371,8 +1374,10 @@ impl DownloadManager {
         app: &AppHandle,
         task_id: &str,
         proxy: &str,
+        file_download_concurrency: u32,
     ) -> Result<(), String> {
-        self.queue_existing_file_download(app, task_id, proxy).await
+        self.queue_existing_file_download(app, task_id, proxy, file_download_concurrency)
+            .await
     }
 
     pub async fn retry_file_download(
@@ -1380,8 +1385,10 @@ impl DownloadManager {
         app: &AppHandle,
         task_id: &str,
         proxy: &str,
+        file_download_concurrency: u32,
     ) -> Result<(), String> {
-        self.queue_existing_file_download(app, task_id, proxy).await
+        self.queue_existing_file_download(app, task_id, proxy, file_download_concurrency)
+            .await
     }
 
     pub async fn cancel_file_download(&self, app: &AppHandle, task_id: &str) -> Result<(), String> {
@@ -1437,6 +1444,7 @@ impl DownloadManager {
         app: &AppHandle,
         task_id: &str,
         proxy: &str,
+        file_download_concurrency: u32,
     ) -> Result<(), String> {
         if self.active_file_tasks.lock().await.contains(task_id) {
             return Err("The previous download worker is still stopping".to_string());
@@ -1488,6 +1496,7 @@ impl DownloadManager {
                     temp_filepath,
                     proxy: proxy.to_string(),
                     validator: task.direct_file_validator.clone(),
+                    max_connections: file_download_concurrency,
                 }
             };
             persist_tasks_to_path(&self.history_path, &tasks)?;
@@ -2328,6 +2337,7 @@ async fn download_direct_file(
         &job.proxy,
         &job.temp_filepath,
         job.validator.clone(),
+        u64::from(job.max_connections),
         cancelled,
         |progress: direct_file::Progress| async move {
             let bytes_per_second = progress.bytes_per_second;
@@ -3907,6 +3917,18 @@ mod tests {
             .join("yt_dlp_plugins")
             .join("extractor")
             .join("superdownloader_douyin_note.py");
+
+        assert!(extractor.is_file());
+    }
+
+    #[test]
+    fn bundles_the_xiaohongshu_extractor() {
+        let plugin_dir = crate::sidecar::find_ytdlp_plugin_dir().unwrap();
+        let extractor = plugin_dir
+            .join("superdownloader")
+            .join("yt_dlp_plugins")
+            .join("extractor")
+            .join("superdownloader_xiaohongshu.py");
 
         assert!(extractor.is_file());
     }
