@@ -46,11 +46,7 @@ function Install-VerifiedFile([string]$Source, [string]$Target, [string]$Expecte
         throw "Extracted file checksum mismatch: $([System.IO.Path]::GetFileName($Target))"
     }
 
-    if (Test-Path -LiteralPath $Target) {
-        [System.IO.File]::Replace($temporary, $Target, $null, $true)
-    } else {
-        Move-Item -LiteralPath $temporary -Destination $Target
-    }
+    Move-Item -LiteralPath $temporary -Destination $Target -Force
 }
 
 New-Item -ItemType Directory -Force -Path $destinationPath | Out-Null
