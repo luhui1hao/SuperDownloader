@@ -52,4 +52,5 @@ test("workflow also builds and publishes macOS Apple Silicon artifacts after Win
   assert.match(source, /runs-on:\s*macos-latest/);
   assert.match(source, /npm run prepare:sidecars:mac/);
   assert.match(source, /args:\s*["']--target aarch64-apple-darwin --bundles app,dmg["']/);
+  assert.match(source, /xattr -cr \/Applications\/SuperDownloader\.app/);
 });
