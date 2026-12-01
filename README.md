@@ -1,5 +1,7 @@
 # SuperDownloader
 
+English | [简体中文](README.zh-CN.md)
+
 SuperDownloader is a desktop media downloader built with Tauri, React,
 TypeScript, Rust, and yt-dlp. Windows and macOS installers bundle yt-dlp, so
 end users can download media immediately after installation.
