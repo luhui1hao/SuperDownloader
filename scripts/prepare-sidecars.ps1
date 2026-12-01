@@ -105,7 +105,8 @@ foreach ($artifact in $manifest.artifacts) {
     try {
         if ($artifact.archive_type -eq "zip") {
             $extractPath = Join-Path ([System.IO.Path]::GetTempPath()) "super-downloader-$([guid]::NewGuid().ToString('N'))"
-            Expand-Archive -LiteralPath $downloadPath -DestinationPath $extractPath -Force
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($downloadPath, $extractPath)
         }
 
         foreach ($file in $artifact.files) {
