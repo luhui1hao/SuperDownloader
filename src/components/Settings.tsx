@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   CheckCircle2,
@@ -39,12 +40,15 @@ import {
   MIN_VIDEO_FRAGMENTS,
   TEMPLATE_VARIABLES,
   createSettingsDraft,
+  formatEngineUpdateError,
+  formatEngineUpdateSuccess,
   getDirtyCategories,
   getErrorCategories,
   getFirstErrorField,
   insertTemplateVariable,
   previewFilenameTemplate,
   validateSettingsDraft,
+  type EngineUpdateStatus,
   type SettingsCategoryId,
   type SettingsDraft,
   type SettingsValidationErrors,
@@ -242,11 +246,13 @@ export function Settings({
   const [justSaved, setJustSaved] = useState(false);
 
   const [isUpdatingEngine, setIsUpdatingEngine] = useState(false);
-  const [engineUpdateStatus, setEngineUpdateStatus] = useState<string | null>(
-    null
-  );
+  const [engineUpdateStatus, setEngineUpdateStatus] =
+    useState<EngineUpdateStatus | null>(null);
   const [isAppUpdating, setIsAppUpdating] = useState(false);
-  const [appUpdateStatus, setAppUpdateStatus] = useState<string | null>(null);
+  const [appUpdateStatus, setAppUpdateStatus] = useState<{
+    kind: "info" | "success" | "error";
+    text: string;
+  } | null>(null);
   const [appUpdateNotes, setAppUpdateNotes] = useState<string | null>(null);
 
   const [pendingFocusField, setPendingFocusField] = useState<
@@ -278,11 +284,12 @@ export function Settings({
     let mounted = true;
     void loadAppVersion().catch((error) => {
       if (mounted) {
-        setAppUpdateStatus(
-          `无法读取当前版本：${
+        setAppUpdateStatus({
+          kind: "error",
+          text: `无法读取当前版本：${
             error instanceof Error ? error.message : String(error)
-          }`
-        );
+          }`,
+        });
       }
     });
     return () => {
@@ -464,11 +471,9 @@ export function Settings({
     setIsUpdatingEngine(true);
     setEngineUpdateStatus(null);
     try {
-      setEngineUpdateStatus(await updateYtdlp());
+      setEngineUpdateStatus(formatEngineUpdateSuccess(await updateYtdlp()));
     } catch (error) {
-      setEngineUpdateStatus(
-        error instanceof Error ? error.message : String(error)
-      );
+      setEngineUpdateStatus(formatEngineUpdateError(error));
     } finally {
       setIsUpdatingEngine(false);
     }
@@ -480,15 +485,18 @@ export function Settings({
     setAppUpdateStatus(null);
     setAppUpdateNotes(null);
     try {
-      const result = await installAppUpdate(setAppUpdateStatus);
-      setAppUpdateStatus(result.message);
+      const result = await installAppUpdate((text) =>
+        setAppUpdateStatus({ kind: "info", text })
+      );
+      setAppUpdateStatus({ kind: "success", text: result.message });
       if (result.status === "installed") {
         setAppUpdateNotes(result.notes);
       }
     } catch (error) {
-      setAppUpdateStatus(
-        error instanceof Error ? error.message : String(error)
-      );
+      setAppUpdateStatus({
+        kind: "error",
+        text: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setIsAppUpdating(false);
     }
@@ -1283,14 +1291,14 @@ export function Settings({
                     />
                   </div>
 
-                  <div className="space-y-2 p-4">
+                  <div className="space-y-2.5 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-foreground">
                           手动检查引擎更新
                         </p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                          解析失败或站点改版时可手动触发更新
+                          站点改版或需要获取最新规则时，可立即检查并更新 yt-dlp
                         </p>
                       </div>
                       <button
@@ -1307,12 +1315,30 @@ export function Settings({
                       </button>
                     </div>
                     {engineUpdateStatus && (
-                      <p
+                      <div
+                        role={engineUpdateStatus.kind === "error" ? "alert" : "status"}
                         aria-live="polite"
-                        className="rounded-lg bg-secondary/70 px-3 py-2 text-xs text-muted-foreground"
+                        className={cn(
+                          "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed",
+                          engineUpdateStatus.kind === "success"
+                            ? "border-success/25 bg-success/[0.08] text-success"
+                            : "border-destructive/25 bg-destructive/[0.08] text-destructive"
+                        )}
                       >
-                        {engineUpdateStatus}
-                      </p>
+                        {engineUpdateStatus.kind === "success" ? (
+                          <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                        ) : (
+                          <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                        )}
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-medium">{engineUpdateStatus.title}</p>
+                          {engineUpdateStatus.detail && (
+                            <p className="whitespace-pre-line break-words text-foreground/75">
+                              {engineUpdateStatus.detail}
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
                 </SectionGroup>
@@ -1348,12 +1374,33 @@ export function Settings({
                     </div>
 
                     {appUpdateStatus && (
-                      <p
+                      <div
+                        role={appUpdateStatus.kind === "error" ? "alert" : "status"}
                         aria-live="polite"
-                        className="rounded-lg bg-secondary/70 px-3 py-2 text-xs text-muted-foreground"
+                        className={cn(
+                          "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed",
+                          appUpdateStatus.kind === "success"
+                            ? "border-success/25 bg-success/[0.08] text-success"
+                            : appUpdateStatus.kind === "error"
+                              ? "border-destructive/25 bg-destructive/[0.08] text-destructive"
+                              : "border-transparent bg-secondary/70 text-muted-foreground"
+                        )}
                       >
-                        {appUpdateStatus}
-                      </p>
+                        {appUpdateStatus.kind === "success" && (
+                          <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                        )}
+                        {appUpdateStatus.kind === "error" && (
+                          <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                        )}
+                        <p
+                          className={cn(
+                            "min-w-0 break-words",
+                            appUpdateStatus.kind !== "info" && "font-medium"
+                          )}
+                        >
+                          {appUpdateStatus.text}
+                        </p>
+                      </div>
                     )}
 
                     {appUpdateNotes && (

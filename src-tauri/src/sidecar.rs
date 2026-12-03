@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -42,7 +43,7 @@ fn macos_sidecar_target_name(binary_name: &str) -> String {
     format!("{binary_name}-{architecture}-apple-darwin")
 }
 
-fn bundled_ytdlp_path() -> PathBuf {
+fn bundled_ytdlp_path() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for candidate in [
@@ -60,7 +61,7 @@ fn bundled_ytdlp_path() -> PathBuf {
                 dir.join("sidecars").join("yt-dlp"),
             ] {
                 if candidate.is_file() {
-                    return candidate;
+                    return Some(candidate);
                 }
             }
         }
@@ -81,17 +82,70 @@ fn bundled_ytdlp_path() -> PathBuf {
         sidecars.join("yt-dlp"),
     ];
     #[cfg(target_os = "macos")]
-    let macos_candidates = std::iter::once(sidecars.join(macos_sidecar_target_name("yt-dlp")));
+    let macos_candidates = [
+        sidecars.join(macos_sidecar_target_name("yt-dlp")),
+        sidecars.join("yt-dlp-universal-apple-darwin"),
+    ];
     #[cfg(not(target_os = "macos"))]
-    let macos_candidates = std::iter::empty();
+    let macos_candidates: [PathBuf; 0] = [];
 
     for candidate in candidates.into_iter().chain(macos_candidates) {
         if candidate.is_file() {
-            return candidate;
+            return Some(candidate);
         }
     }
 
+    None
+}
+
+fn fallback_ytdlp_path() -> PathBuf {
     macos_package_manager_binary("yt-dlp").unwrap_or_else(|| PathBuf::from("yt-dlp"))
+}
+
+fn bytes_look_like_self_updatable_ytdlp(header: &[u8]) -> bool {
+    if header.len() >= 2 && &header[..2] == b"MZ" {
+        return true;
+    }
+
+    if header.len() >= 4 {
+        let magic = &header[..4];
+        if magic == b"\x7fELF"
+            || matches!(
+                magic,
+                [0xfe, 0xed, 0xfa, 0xce]
+                    | [0xce, 0xfa, 0xed, 0xfe]
+                    | [0xfe, 0xed, 0xfa, 0xcf]
+                    | [0xcf, 0xfa, 0xed, 0xfe]
+                    | [0xca, 0xfe, 0xba, 0xbe]
+                    | [0xbe, 0xba, 0xfe, 0xca]
+                    | [0xca, 0xfe, 0xba, 0xbf]
+                    | [0xbf, 0xba, 0xfe, 0xca]
+            )
+        {
+            return true;
+        }
+    }
+
+    if header.starts_with(b"#!") {
+        if let Some(newline) = header.iter().position(|&byte| byte == b'\n') {
+            let after_shebang = &header[newline + 1..];
+            return after_shebang.starts_with(b"PK\x03\x04")
+                || after_shebang.starts_with(b"PK\x05\x06");
+        }
+    }
+
+    false
+}
+
+pub(crate) fn is_self_updatable_ytdlp(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 512];
+    let Ok(read) = file.read(&mut header) else {
+        return false;
+    };
+    bytes_look_like_self_updatable_ytdlp(&header[..read])
 }
 
 pub(crate) fn managed_ytdlp_path() -> PathBuf {
@@ -161,12 +215,14 @@ pub(crate) fn activate_staged_file(staged: &Path, target: &Path) -> Result<(), S
         .map_err(|error| format!("Failed to activate managed yt-dlp: {error}"))
 }
 
-fn install_bundled_ytdlp(bundled: &Path, managed: &Path) -> Result<(), String> {
-    let bundled_version = ytdlp_version(bundled)
-        .ok_or_else(|| "Bundled yt-dlp failed its version check".to_string())?;
+fn install_bundled_ytdlp(
+    bundled: &Path,
+    bundled_version: &str,
+    managed: &Path,
+) -> Result<(), String> {
     let staged = stage_file(bundled, managed)?;
     let staged_version = ytdlp_version(&staged);
-    if staged_version.as_deref() != Some(bundled_version.as_str()) {
+    if staged_version.as_deref() != Some(bundled_version) {
         let _ = fs::remove_file(&staged);
         return Err("Staged yt-dlp failed its version check".to_string());
     }
@@ -175,6 +231,19 @@ fn install_bundled_ytdlp(bundled: &Path, managed: &Path) -> Result<(), String> {
         let _ = fs::remove_file(&staged);
     }
     result
+}
+
+fn should_install_bundled_ytdlp(
+    bundled_version: Option<&str>,
+    managed_version: Option<&str>,
+    managed_self_updatable: bool,
+) -> bool {
+    match (bundled_version, managed_version) {
+        (Some(_), _) if !managed_self_updatable => true,
+        (Some(bundled), Some(managed)) => bundled_is_newer(bundled, managed),
+        (Some(_), None) => true,
+        _ => false,
+    }
 }
 
 fn select_ytdlp_path(
@@ -201,27 +270,52 @@ fn select_ytdlp_path(
 
 pub(crate) fn find_ytdlp() -> PathBuf {
     let bundled = bundled_ytdlp_path();
-    if cfg!(test) || !bundled.is_file() {
-        return bundled;
+    if cfg!(test) {
+        return bundled.unwrap_or_else(fallback_ytdlp_path);
     }
 
     let managed = managed_ytdlp_path();
-    let managed_available = ytdlp_version(&managed).is_some();
-    let should_install = match (ytdlp_version(&bundled), ytdlp_version(&managed)) {
-        (Some(bundled_version), Some(managed_version)) => {
-            bundled_is_newer(&bundled_version, &managed_version)
-        }
-        (Some(_), None) => true,
-        _ => false,
+    let managed_self_updatable = is_self_updatable_ytdlp(&managed);
+    let managed_version = if managed_self_updatable {
+        ytdlp_version(&managed)
+    } else {
+        None
     };
 
+    let Some(bundled) = bundled else {
+        return if managed_version.is_some() {
+            managed
+        } else {
+            fallback_ytdlp_path()
+        };
+    };
+
+    if !is_self_updatable_ytdlp(&bundled) {
+        return if managed_version.is_some() {
+            managed
+        } else {
+            bundled
+        };
+    }
+
+    let bundled_version = ytdlp_version(&bundled);
+    let should_install = should_install_bundled_ytdlp(
+        bundled_version.as_deref(),
+        managed_version.as_deref(),
+        managed_self_updatable,
+    );
+
     let install_succeeded = if should_install {
-        match install_bundled_ytdlp(&bundled, &managed) {
-            Ok(()) => true,
-            Err(error) => {
-                eprintln!("Failed to activate bundled yt-dlp; using it directly: {error}");
-                false
+        if let Some(version) = bundled_version.as_deref() {
+            match install_bundled_ytdlp(&bundled, version, &managed) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("Failed to activate bundled yt-dlp; using it directly: {error}");
+                    false
+                }
             }
+        } else {
+            false
         }
     } else {
         false
@@ -232,7 +326,7 @@ pub(crate) fn find_ytdlp() -> PathBuf {
         &managed,
         should_install,
         install_succeeded,
-        managed_available,
+        managed_version.is_some(),
     )
 }
 
@@ -383,6 +477,58 @@ mod tests {
             select_ytdlp_path(&bundled, &managed, true, false, true),
             bundled
         );
+    }
+
+    #[test]
+    fn detects_self_updatable_ytdlp_headers() {
+        assert!(bytes_look_like_self_updatable_ytdlp(&[
+            0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00
+        ]));
+        assert!(bytes_look_like_self_updatable_ytdlp(&[
+            0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00
+        ]));
+        assert!(bytes_look_like_self_updatable_ytdlp(b"MZ\x90\x00"));
+        assert!(bytes_look_like_self_updatable_ytdlp(b"\x7fELF\x02\x01"));
+        assert!(bytes_look_like_self_updatable_ytdlp(
+            b"#!/usr/bin/env python3\nPK\x03\x04\x14\x00"
+        ));
+
+        let homebrew_wrapper = b"#!/opt/homebrew/Cellar/yt-dlp/2026.7.4/libexec/bin/python\nimport sys\nfrom yt_dlp import main\n";
+        assert!(!bytes_look_like_self_updatable_ytdlp(homebrew_wrapper));
+        assert!(!bytes_look_like_self_updatable_ytdlp(
+            b"#!/bin/sh\nexec python3 -m yt_dlp \"$@\"\n"
+        ));
+        assert!(!bytes_look_like_self_updatable_ytdlp(b""));
+    }
+
+    #[test]
+    fn replaces_non_self_updatable_managed_ytdlp_even_when_version_matches() {
+        assert!(should_install_bundled_ytdlp(
+            Some("2026.07.04"),
+            Some("2026.07.04"),
+            false
+        ));
+        assert!(should_install_bundled_ytdlp(
+            Some("2026.07.04"),
+            Some("2026.11.23"),
+            false
+        ));
+        assert!(!should_install_bundled_ytdlp(
+            Some("2026.07.04"),
+            Some("2026.11.23"),
+            true
+        ));
+        assert!(!should_install_bundled_ytdlp(
+            Some("2026.07.04"),
+            Some("2026.07.04"),
+            true
+        ));
+        assert!(should_install_bundled_ytdlp(
+            Some("2026.11.23"),
+            Some("2026.07.04"),
+            true
+        ));
+        assert!(should_install_bundled_ytdlp(Some("2026.07.04"), None, false));
     }
 
     #[test]

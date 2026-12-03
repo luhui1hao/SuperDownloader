@@ -257,3 +257,135 @@ export function insertTemplateVariable(template: string, token: string): string 
   const separator = template.endsWith("-") || template.endsWith("_") || template.endsWith(" ") ? "" : " - ";
   return `${template}${separator}${token}`;
 }
+
+export interface EngineUpdateStatus {
+  kind: "success" | "error";
+  title: string;
+  detail?: string;
+}
+
+const YTDLP_VERSION_PATTERN = /(?:[a-z]+@)?(\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?)/i;
+
+function extractVersionAfter(raw: string, pattern: RegExp): string | null {
+  const match = raw.match(pattern);
+  return match?.[1] ?? null;
+}
+
+export function formatEngineUpdateSuccess(raw: string): EngineUpdateStatus {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      kind: "success",
+      title: "下载引擎检查完成",
+    };
+  }
+
+  if (/up to date/i.test(trimmed)) {
+    const version =
+      extractVersionAfter(
+        trimmed,
+        /up to date\s*\((?:[a-z]+@)?(\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?)/i
+      ) ??
+      extractVersionAfter(
+        trimmed,
+        /Latest version:\s*(?:[a-z]+@)?(\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?)/i
+      ) ??
+      extractVersionAfter(trimmed, YTDLP_VERSION_PATTERN);
+
+    return {
+      kind: "success",
+      title: version
+        ? `当前已是最新版本（${version}）`
+        : "当前已是最新版本",
+    };
+  }
+
+  if (/Updated yt-dlp to/i.test(trimmed)) {
+    const previousVersion = extractVersionAfter(
+      trimmed,
+      /Current version:\s*(?:[a-z]+@)?(\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?)/i
+    );
+    const updatedVersion =
+      extractVersionAfter(
+        trimmed,
+        /Updated yt-dlp to\s*(?:[a-z]+@)?(\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?)/i
+      ) ??
+      extractVersionAfter(
+        trimmed,
+        /Latest version:\s*(?:[a-z]+@)?(\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?)/i
+      );
+
+    if (previousVersion && updatedVersion && previousVersion !== updatedVersion) {
+      return {
+        kind: "success",
+        title: `下载引擎已更新（${previousVersion} → ${updatedVersion}）`,
+      };
+    }
+
+    return {
+      kind: "success",
+      title: updatedVersion
+        ? `下载引擎已更新至 ${updatedVersion}`
+        : "下载引擎已更新至最新版本",
+    };
+  }
+
+  if (/^\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?$/.test(trimmed)) {
+    return {
+      kind: "success",
+      title: `下载引擎已就绪（当前版本 ${trimmed}）`,
+    };
+  }
+
+  return {
+    kind: "success",
+    title: "下载引擎检查完成",
+    detail: trimmed,
+  };
+}
+
+export function formatEngineUpdateError(error: unknown): EngineUpdateStatus {
+  const raw = (error instanceof Error ? error.message : String(error)).trim();
+  const cleaned = raw.replace(/^ERROR:\s*/i, "").trim();
+
+  if (!cleaned) {
+    return {
+      kind: "error",
+      title: "引擎更新失败，请稍后重试",
+    };
+  }
+
+  if (/installed yt-dlp with pip|wheel from PyPi/i.test(cleaned)) {
+    return {
+      kind: "error",
+      title: "当前使用的 yt-dlp 由系统包管理器安装，不支持应用内自更新",
+      detail: "请通过 Homebrew / pip 更新，或重新安装包含内置引擎的完整版应用。",
+    };
+  }
+
+  if (
+    /Unable to obtain version info|URLError|timed out|ProxyError|Connection refused|Failed to establish a new connection|Could not resolve/i.test(
+      cleaned
+    )
+  ) {
+    return {
+      kind: "error",
+      title: "引擎更新失败：无法连接更新服务器",
+      detail: `请检查网络连接或代理设置。(${cleaned})`,
+    };
+  }
+
+  if (/[\u4e00-\u9fff]/.test(cleaned)) {
+    return {
+      kind: "error",
+      title: "引擎更新失败",
+      detail: cleaned,
+    };
+  }
+
+  return {
+    kind: "error",
+    title: "引擎更新失败",
+    detail: cleaned,
+  };
+}

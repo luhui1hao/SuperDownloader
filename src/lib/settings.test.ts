@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   createSettingsDraft,
+  formatEngineUpdateError,
+  formatEngineUpdateSuccess,
   getDirtyCategories,
   getErrorCategories,
   getFirstErrorField,
@@ -94,5 +96,48 @@ describe("settings helpers", () => {
       "%(title)s - %(uploader)s.%(ext)s"
     );
     expect(insertTemplateVariable("%(title)s", "%(ext)s")).toBe("%(title)s.%(ext)s");
+  });
+
+  it("formats yt-dlp update outputs into clear Chinese statuses", () => {
+    expect(
+      formatEngineUpdateSuccess(
+        "Latest version: stable@2026.11.23 from yt-dlp/yt-dlp\nyt-dlp is up to date (stable@2026.11.23 from yt-dlp/yt-dlp)"
+      )
+    ).toEqual({
+      kind: "success",
+      title: "当前已是最新版本（2026.11.23）",
+    });
+
+    expect(
+      formatEngineUpdateSuccess(
+        "Current version: stable@2026.07.04 from yt-dlp/yt-dlp\nLatest version: stable@2026.11.23 from yt-dlp/yt-dlp\nUpdated yt-dlp to stable@2026.11.23 from yt-dlp/yt-dlp"
+      )
+    ).toEqual({
+      kind: "success",
+      title: "下载引擎已更新（2026.07.04 → 2026.11.23）",
+    });
+
+    expect(formatEngineUpdateSuccess("2026.11.23")).toEqual({
+      kind: "success",
+      title: "下载引擎已就绪（当前版本 2026.11.23）",
+    });
+
+    expect(
+      formatEngineUpdateError(
+        "ERROR: You installed yt-dlp with pip or using the wheel from PyPi; Use that to update"
+      )
+    ).toMatchObject({
+      kind: "error",
+      title: "当前使用的 yt-dlp 由系统包管理器安装，不支持应用内自更新",
+    });
+
+    expect(
+      formatEngineUpdateError(
+        "ERROR: Unable to obtain version info (URLError: timed out)"
+      )
+    ).toMatchObject({
+      kind: "error",
+      title: "引擎更新失败：无法连接更新服务器",
+    });
   });
 });

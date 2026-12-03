@@ -604,10 +604,20 @@ impl DownloadManager {
                 "Managed yt-dlp is unavailable; prepare the bundled sidecars first".to_string(),
             );
         }
+        if !crate::sidecar::is_self_updatable_ytdlp(&self.runtime.ytdlp_path) {
+            return Err(
+                "当前使用的是系统包管理器安装的 yt-dlp（如 Homebrew / pip），不支持应用内自更新；请通过包管理器更新，或重新安装内置独立引擎后重启应用。".to_string(),
+            );
+        }
 
         let staged =
             crate::sidecar::stage_file(&self.runtime.ytdlp_path, &self.runtime.ytdlp_path)?;
-        let output = hidden_command(&staged)
+        let mut command = hidden_command(&staged);
+        let configured_proxy = crate::config::AppConfig::load().proxy;
+        if let Some(proxy) = crate::proxy::resolve_updater_proxy(&configured_proxy) {
+            command.arg("--proxy").arg(proxy);
+        }
+        let output = command
             .arg("-U")
             .output()
             .await
