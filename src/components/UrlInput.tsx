@@ -8,11 +8,12 @@ import { extractFirstUrl, readClipboardUrl } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 export function UrlInput() {
-  const [url, setUrl] = useState("");
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [bridgeDirectory, setBridgeDirectory] = useState<string | null>(null);
   const [isConnectingChrome, setIsConnectingChrome] = useState(false);
   const {
+    inputUrl: url,
+    setInputUrl: setUrl,
     parseUrl,
     isParsing,
     parseError,

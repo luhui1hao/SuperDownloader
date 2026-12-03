@@ -38,7 +38,14 @@ export function filterHistoryTasks(
     if (filters.status !== "all" && task.status !== filters.status) return false;
     if (!query) return true;
 
-    return [task.title, task.url, task.filepath]
+    return [
+      task.title,
+      task.url,
+      task.filepath,
+      task.group_title,
+      task.group_url,
+      task.group_dir,
+    ]
       .filter((value): value is string => Boolean(value))
       .some((value) => value.toLowerCase().includes(query));
   });

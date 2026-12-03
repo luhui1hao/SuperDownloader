@@ -18,11 +18,13 @@ import {
   Globe,
   Minus,
   Plus,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Save,
   X,
 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   BROWSER_OPTIONS,
@@ -250,6 +252,12 @@ export function Settings({
   const [pendingFocusField, setPendingFocusField] = useState<
     keyof SettingsValidationErrors | null
   >(null);
+  const [connectingBrowser, setConnectingBrowser] = useState<"chrome" | "edge" | null>(null);
+  const [bridgeExtensionDir, setBridgeExtensionDir] = useState<string | null>(null);
+  const [bridgeSetupMessage, setBridgeSetupMessage] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const downloadPathInputRef = useRef<HTMLInputElement>(null);
   const filenameTemplateInputRef = useRef<HTMLInputElement>(null);
@@ -281,6 +289,30 @@ export function Settings({
       mounted = false;
     };
   }, [loadAppVersion]);
+
+  const handleConnectBrowserExtension = async (browser: "chrome" | "edge") => {
+    setConnectingBrowser(browser);
+    setBridgeSetupMessage(null);
+    try {
+      const result = await invoke<{ extension_dir: string; browser: string }>(
+        "setup_chrome_session_bridge",
+        { browser }
+      );
+      setBridgeExtensionDir(result.extension_dir);
+      const label = result.browser === "edge" ? "Microsoft Edge" : "Google Chrome";
+      setBridgeSetupMessage({
+        kind: "success",
+        text: `已为 ${label} 注册本机桥接组件并打开扩展管理页。开启“开发者模式”后点击“加载已解压的扩展程序”选择下方目录即可。`,
+      });
+    } catch (error) {
+      setBridgeSetupMessage({
+        kind: "error",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setConnectingBrowser(null);
+    }
+  };
 
   const dirtyCategories = useMemo(
     () => getDirtyCategories(draft, config),
@@ -1155,6 +1187,64 @@ export function Settings({
                         );
                       })}
                     </div>
+                  </div>
+                </SectionGroup>
+
+                <SectionGroup title="浏览器扩展（Chrome / Edge）">
+                  <div className="space-y-3 p-4">
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <Puzzle size={16} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground">
+                          网页内一键下载与登录同步扩展
+                        </p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                          在 YouTube、Instagram、X、Reddit、抖音、B站、小红书等网页中注入下载按钮，点击即可唤起本应用自动解析，并自动同步受限网站的登录状态。
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectBrowserExtension("chrome")}
+                        disabled={connectingBrowser !== null}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                      >
+                        <Puzzle size={14} />
+                        {connectingBrowser === "chrome" ? "正在连接 Chrome..." : "安装 / 连接 Chrome 扩展"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleConnectBrowserExtension("edge")}
+                        disabled={connectingBrowser !== null}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                      >
+                        <Puzzle size={14} />
+                        {connectingBrowser === "edge" ? "正在连接 Edge..." : "安装 / 连接 Edge 扩展"}
+                      </button>
+                    </div>
+
+                    {bridgeSetupMessage && (
+                      <p
+                        className={cn(
+                          "text-xs leading-relaxed",
+                          bridgeSetupMessage.kind === "error"
+                            ? "text-destructive"
+                            : "text-muted-foreground"
+                        )}
+                      >
+                        {bridgeSetupMessage.text}
+                      </p>
+                    )}
+
+                    {bridgeExtensionDir && (
+                      <div className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[11px] break-all text-foreground">
+                        {bridgeExtensionDir}
+                      </div>
+                    )}
                   </div>
                 </SectionGroup>
               </div>

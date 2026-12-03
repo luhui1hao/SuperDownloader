@@ -1,7 +1,7 @@
 use crate::config::AppConfig;
 use crate::downloader::{
-    sort_tasks_newest_first, DownloadDetails, DownloadManager, TaskRecord, TaskStatus, TaskType,
-    VideoInfo,
+    sort_tasks_newest_first, DownloadDetails, DownloadManager, GroupFolderTarget, TaskRecord,
+    TaskStatus, TaskType, VideoInfo,
 };
 use std::path::Path;
 use tauri::State;
@@ -9,11 +9,23 @@ use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub async fn setup_chrome_session_bridge(
+    browser: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<crate::browser_session_bridge::BridgeSetup, String> {
-    tauri::async_runtime::spawn_blocking(move || crate::browser_session_bridge::setup(&app))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::browser_session_bridge::setup(&app, browser.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn consume_pending_browser_url(
+    app: tauri::AppHandle,
+) -> Option<crate::extension_ipc::BrowserUrlRequest> {
+    use tauri::Manager;
+    app.try_state::<crate::extension_ipc::ExtensionIpcState>()
+        .and_then(|state| state.consume_pending())
 }
 
 #[tauri::command]
@@ -101,16 +113,17 @@ pub async fn start_batch_download(
     thumbnail: Option<String>,
     browser: Option<String>,
     browser_cookie_file: Option<String>,
+    playlist_count: Option<u32>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     let config = AppConfig::load();
     config.validate()?;
     std::fs::create_dir_all(&config.download_path)
         .map_err(|error| format!("Failed to create download directory: {}", error))?;
 
     manager
-        .start_download(
+        .start_batch_download(
             &app,
             &url,
             title,
@@ -118,7 +131,7 @@ pub async fn start_batch_download(
             browser,
             browser_cookie_file,
             &format_id,
-            true,
+            playlist_count,
             &config,
         )
         .await
@@ -158,6 +171,7 @@ pub async fn start_image_download(
             &config.filename_template,
             &config.proxy,
             config.max_concurrent,
+            config.video_fragment_concurrency,
         )
         .await
 }
@@ -258,43 +272,8 @@ pub async fn retry_download(
         return Ok(task_id);
     }
 
-    if original_task.task_type == TaskType::Image {
-        let task_ids = manager
-            .start_image_download(
-                &app,
-                &original_task.url,
-                Some(original_task.title),
-                original_task.thumbnail,
-                original_task.browser,
-                original_task.browser_cookie_file,
-                original_task.playlist_index.unwrap_or(1),
-                original_task.playlist_count.unwrap_or(1),
-                false,
-                &config.download_path,
-                &config.filename_template,
-                &config.proxy,
-                config.max_concurrent,
-            )
-            .await?;
-        manager.remove_task(&task_id).await?;
-        return task_ids
-            .into_iter()
-            .next()
-            .ok_or_else(|| "Image download task was not created".to_string());
-    }
-
     let new_task_id = manager
-        .start_download(
-            &app,
-            &original_task.url,
-            Some(original_task.title),
-            original_task.thumbnail,
-            original_task.browser,
-            original_task.browser_cookie_file,
-            &original_task.format_id,
-            original_task.is_playlist,
-            &config,
-        )
+        .retry_media_task(&app, original_task, &config)
         .await?;
 
     manager.remove_task(&task_id).await?;
@@ -450,6 +429,54 @@ pub async fn remove_task(
     manager: State<'_, DownloadManager>,
 ) -> Result<(), String> {
     manager.remove_task(&task_id).await
+}
+
+#[tauri::command]
+pub async fn open_group_folder(
+    group_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    match manager.open_group_folder_target(&group_id).await? {
+        GroupFolderTarget::Directory(path) => app
+            .opener()
+            .open_path(path.to_string_lossy().to_string(), None::<String>)
+            .map_err(|error| format!("Failed to open group folder: {error}")),
+        GroupFolderTarget::File(path) => app
+            .opener()
+            .reveal_item_in_dir(path)
+            .map_err(|error| format!("Failed to reveal group file: {error}")),
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_group(
+    group_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    manager.cancel_group(&app, &group_id).await
+}
+
+#[tauri::command]
+pub async fn remove_group(
+    group_id: String,
+    manager: State<'_, DownloadManager>,
+) -> Result<usize, String> {
+    manager.remove_group(&group_id).await
+}
+
+#[tauri::command]
+pub async fn retry_group_failed(
+    group_id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    std::fs::create_dir_all(&config.download_path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    manager.retry_group_failed(&app, &group_id, &config).await
 }
 
 #[tauri::command]

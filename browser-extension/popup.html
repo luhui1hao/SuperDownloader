@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuperDownloader</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <img src="icons/icon32.png" alt="SuperDownloader" class="brand-icon" />
+          <div>
+            <h1 class="brand-title">SuperDownloader</h1>
+            <p class="brand-subtitle">一键静默下载 · 实时进度</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span id="connectionBadge" class="badge badge-muted">检测中...</span>
+          <button id="openAppBtn" class="icon-btn" type="button" title="打开 SuperDownloader 桌面端" aria-label="打开桌面端">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              <polyline points="15 3 21 3 21 9" />
+              <line x1="10" y1="14" x2="21" y2="3" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="tab-meta">
+          <span id="siteLabel" class="site-chip">当前页面</span>
+          <p id="tabTitle" class="tab-title">正在读取当前标签页...</p>
+          <p id="tabUrl" class="tab-url"></p>
+        </div>
+        <div class="action-row">
+          <button id="quickDownloadBtn" class="primary-btn" type="button" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="quickBtnLabel">一键后台下载</span>
+          </button>
+          <button id="pickerBtn" class="secondary-btn" type="button" title="在桌面端打开并手动选择画质或单张图片" disabled>
+            选画质
+          </button>
+        </div>
+        <p id="feedbackText" class="feedback" hidden></p>
+      </section>
+
+      <section class="card tasks-card">
+        <div class="section-header">
+          <span class="section-title">下载队列</span>
+          <span id="activeCountLabel" class="section-meta">0 进行中</span>
+        </div>
+        <div id="taskList" class="task-list">
+          <p class="empty-hint">暂无下载任务，点击网页上的下载按钮即可静默开下</p>
+        </div>
+      </section>
+
+      <details class="card settings-accordion">
+        <summary class="accordion-summary">
+          <span>按钮与会话设置</span>
+          <span class="summary-hint">按住 Option/Alt 点击可选画质</span>
+        </summary>
+
+        <div class="accordion-body">
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">点击按钮默认静默直下</div>
+              <div class="toggle-desc">关闭后点击按钮将唤起桌面端选择画质</div>
+            </div>
+            <input id="toggleQuickMode" type="checkbox" class="switch" />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">启用网页内下载按钮</div>
+              <div class="toggle-desc">YouTube、Instagram、X、Reddit、抖音、B站、小红书</div>
+            </div>
+            <input id="toggleEnabled" type="checkbox" class="switch" />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">其他媒体网站悬浮按钮</div>
+              <div class="toggle-desc">在其他含视频/音频页面右下角显示快捷按钮</div>
+            </div>
+            <input id="toggleFallback" type="checkbox" class="switch" />
+          </label>
+
+          <label id="currentSiteRow" class="toggle-row" hidden>
+            <div>
+              <div class="toggle-title">在当前网站显示按钮</div>
+              <div id="currentHostLabel" class="toggle-desc"></div>
+            </div>
+            <input id="toggleCurrentSite" type="checkbox" class="switch" />
+          </label>
+
+          <div class="cookie-section">
+            <div class="section-header">
+              <span class="section-title">登录会话同步</span>
+              <button id="syncNowBtn" type="button" class="link-btn">立即同步</button>
+            </div>
+            <div id="cookieGrid" class="cookie-grid"></div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

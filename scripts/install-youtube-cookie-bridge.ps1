@@ -38,11 +38,16 @@ $json = $manifest | ConvertTo-Json -Depth 4
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($manifestPath, $json, $utf8)
 
-$registryPath = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName"
-New-Item -Path $registryPath -Force | Out-Null
-Set-Item -Path $registryPath -Value $manifestPath
+$registryPaths = @(
+  "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName",
+  "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$hostName"
+)
+foreach ($registryPath in $registryPaths) {
+  New-Item -Path $registryPath -Force | Out-Null
+  Set-Item -Path $registryPath -Value $manifestPath
+}
 
-Write-Host "Native Messaging host registered: $manifestPath"
+Write-Host "Native Messaging host registered for Chrome & Edge: $manifestPath"
 $installedExtension = Join-Path $env:LOCALAPPDATA "Programs\SuperDownloader\browser-extension"
 $extensionDirectory = if (Test-Path -LiteralPath (Join-Path $installedExtension 'manifest.json')) {
   $installedExtension

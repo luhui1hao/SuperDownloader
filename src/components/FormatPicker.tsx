@@ -176,7 +176,13 @@ export function FormatPicker() {
             ) : (
               isImage ? <Images size={16} /> : <ListVideo size={16} />
             )}
-            {isImage ? "下载全部图片" : "下载整个列表"}
+            {pendingAction === "playlist"
+              ? "正在解析列表..."
+              : isImage
+                ? `下载全部图片 (${imageCount} 张)`
+                : videoInfo.playlist_count
+                  ? `下载整个列表 (${videoInfo.playlist_count} 项)`
+                  : "下载整个列表"}
           </button>
         )}
       </div>

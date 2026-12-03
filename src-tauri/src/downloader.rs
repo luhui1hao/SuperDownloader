@@ -141,6 +141,18 @@ pub struct DownloadTask {
     pub playlist_index: Option<u32>,
     #[serde(default)]
     pub playlist_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_count: Option<u32>,
     pub status: TaskStatus,
     pub progress: f64,
     pub speed: String,
@@ -168,6 +180,58 @@ pub struct DownloadTask {
     pub aria2_gid: Option<String>,
     #[serde(default)]
     pub torrent_engine: TorrentEngine,
+}
+
+#[derive(Debug, Clone)]
+pub enum GroupFolderTarget {
+    Directory(PathBuf),
+    File(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlaylistEntry {
+    index: u32,
+    title: String,
+    url: String,
+    use_playlist_item: bool,
+    thumbnail: Option<String>,
+    media_type: MediaType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FlatPlaylistInfo {
+    title: String,
+    url: String,
+    entries: Vec<PlaylistEntry>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TaskGroupMeta {
+    group_id: Option<String>,
+    group_title: Option<String>,
+    group_url: Option<String>,
+    group_dir: Option<String>,
+    group_index: Option<u32>,
+    group_count: Option<u32>,
+}
+
+struct QueuedYtdlpItem {
+    url: String,
+    title: Option<String>,
+    thumbnail: Option<String>,
+    browser: Option<String>,
+    browser_cookie_file: Option<String>,
+    format_id: String,
+    task_type: TaskType,
+    is_playlist: bool,
+    playlist_index: Option<u32>,
+    playlist_count: Option<u32>,
+    group: TaskGroupMeta,
+    download_path: String,
+    filename_template: String,
+    proxy: String,
+    video_fragment_concurrency: u32,
+    created_at: Option<u64>,
 }
 
 pub(crate) fn sort_tasks_newest_first(tasks: &mut [DownloadTask]) {
@@ -389,8 +453,42 @@ fn instagram_carousel_index(value: &str) -> Option<u32> {
         .filter(|index| *index > 0)
 }
 
+fn twitter_photo_index(value: &str) -> Option<u32> {
+    let parsed = url::Url::parse(value).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let is_twitter_host = host == "x.com"
+        || host.ends_with(".x.com")
+        || host == "twitter.com"
+        || host.ends_with(".twitter.com");
+    if !is_twitter_host {
+        return None;
+    }
+
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    let status_pos = segments
+        .iter()
+        .position(|segment| matches!(*segment, "status" | "statuses"))?;
+    let tweet_id = segments.get(status_pos + 1)?;
+    if tweet_id.is_empty() || !tweet_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if segments.get(status_pos + 2).copied() != Some("photo") {
+        return None;
+    }
+
+    segments
+        .get(status_pos + 3)?
+        .parse::<u32>()
+        .ok()
+        .filter(|index| *index > 0)
+}
+
+fn carousel_item_index(value: &str) -> Option<u32> {
+    instagram_carousel_index(value).or_else(|| twitter_photo_index(value))
+}
+
 fn append_parse_item_args(args: &mut Vec<String>, url: &str) {
-    if let Some(index) = instagram_carousel_index(url) {
+    if let Some(index) = carousel_item_index(url) {
         args.push("--playlist-items".to_string());
         args.push(index.to_string());
     } else {
@@ -557,15 +655,234 @@ impl DownloadManager {
         }
 
         let result = self
-            .parse_url_for_request(request_id, &url, proxy, browser, cookie_file)
+            .parse_url_for_request(Some(request_id), &url, proxy, browser, cookie_file)
             .await;
         finish_parse_request(&self.active_parse, request_id).await;
         result
     }
 
+    pub async fn begin_quick_download(
+        &self,
+        app: &AppHandle,
+        raw_url: &str,
+        title_hint: Option<String>,
+        config: &AppConfig,
+    ) -> Result<(String, String), String> {
+        config.validate()?;
+        std::fs::create_dir_all(&config.download_path)
+            .map_err(|error| format!("Failed to create download directory: {error}"))?;
+        let url = normalize_media_url(raw_url);
+        validate_media_url(&url)?;
+
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let display_title = title_hint
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| url.clone());
+        let task = DownloadTask {
+            id: task_id.clone(),
+            created_at: unix_timestamp_millis(),
+            completed_at: None,
+            url: url.clone(),
+            task_type: TaskType::Video,
+            title: display_title,
+            format_id: config.default_format.clone(),
+            is_playlist: false,
+            playlist_index: None,
+            playlist_count: None,
+            group_id: None,
+            group_title: None,
+            group_url: None,
+            group_dir: None,
+            group_index: None,
+            group_count: None,
+            status: TaskStatus::Pending,
+            progress: 0.0,
+            speed: "解析中...".to_string(),
+            eta: String::new(),
+            error: None,
+            thumbnail: None,
+            filepath: None,
+            browser: None,
+            browser_cookie_file: None,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            transfer_lanes: None,
+            fragments: None,
+            temp_filepath: None,
+            direct_file_validator: None,
+            aria2_gid: None,
+            torrent_engine: TorrentEngine::default(),
+        };
+
+        {
+            let mut tasks = self.tasks.lock().await;
+            tasks.insert(task_id.clone(), task.clone());
+            let _ = persist_tasks_to_path(&self.history_path, &tasks);
+        }
+        let _ = app.emit("download-task-added", &task);
+        Ok((task_id, url))
+    }
+
+    pub async fn finish_quick_download(
+        &self,
+        app: &AppHandle,
+        placeholder_id: &str,
+        url: &str,
+        config: &AppConfig,
+    ) {
+        let selected_browser = (!config.preferred_browser.is_empty())
+            .then_some(config.preferred_browser.as_str());
+
+        let parsed = {
+            let _gate = self.ytdlp_gate.read().await;
+            self.parse_url_for_request(None, url, &config.proxy, selected_browser, None)
+                .await
+        };
+
+        // Respect cancellation if the user cancelled while metadata was resolving.
+        let still_pending = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .get(placeholder_id)
+                .is_some_and(|task| task.status == TaskStatus::Pending)
+        };
+        if !still_pending {
+            return;
+        }
+
+        match parsed {
+            Ok(info) => {
+                let enqueue_result: Result<(), String> = if info.media_type == MediaType::Image {
+                    let count = info.playlist_count.unwrap_or(1).max(1);
+                    let current = info.current_index.unwrap_or(1).clamp(1, count);
+                    self.start_image_download(
+                        app,
+                        &info.webpage_url,
+                        Some(info.title.clone()),
+                        info.thumbnail.clone(),
+                        info.browser_used.clone(),
+                        info.browser_cookie_file.clone(),
+                        current,
+                        count,
+                        true,
+                        &config.download_path,
+                        &config.filename_template,
+                        &config.proxy,
+                        config.max_concurrent,
+                        config.video_fragment_concurrency,
+                    )
+                    .await
+                    .map(|_| ())
+                } else if info.is_playlist
+                    && info.playlist_count.unwrap_or(1) > 1
+                    && !is_youtube_single_watch_url(url)
+                {
+                    let format_id =
+                        effective_quick_format(&config.default_format, info.ffmpeg_available);
+                    let target_url = info.playlist_url.as_deref().unwrap_or(&info.webpage_url);
+                    self.start_batch_download(
+                        app,
+                        target_url,
+                        info.playlist_title.clone().or_else(|| Some(info.title.clone())),
+                        info.thumbnail.clone(),
+                        info.browser_used.clone(),
+                        info.browser_cookie_file.clone(),
+                        &format_id,
+                        info.playlist_count,
+                        config,
+                    )
+                    .await
+                    .map(|_| ())
+                } else {
+                    let format_id =
+                        effective_quick_format(&config.default_format, info.ffmpeg_available);
+                    self.start_download(
+                        app,
+                        &info.webpage_url,
+                        Some(info.title.clone()),
+                        info.thumbnail.clone(),
+                        info.browser_used.clone(),
+                        info.browser_cookie_file.clone(),
+                        &format_id,
+                        false,
+                        config,
+                    )
+                    .await
+                    .map(|_| ())
+                };
+
+                match enqueue_result {
+                    Ok(()) => {
+                        let removed = {
+                            let mut tasks = self.tasks.lock().await;
+                            let removed = tasks.remove(placeholder_id).is_some();
+                            if removed {
+                                let _ = persist_tasks_to_path(&self.history_path, &tasks);
+                            }
+                            removed
+                        };
+                        if removed {
+                            let _ = app.emit("download-task-removed", placeholder_id);
+                        }
+                    }
+                    Err(error) => {
+                        self.mark_quick_placeholder_failed(app, placeholder_id, error)
+                            .await;
+                    }
+                }
+            }
+            Err(error) => {
+                self.mark_quick_placeholder_failed(app, placeholder_id, error)
+                    .await;
+            }
+        }
+    }
+
+    async fn mark_quick_placeholder_failed(
+        &self,
+        app: &AppHandle,
+        placeholder_id: &str,
+        error: String,
+    ) {
+        let updated = {
+            let mut tasks = self.tasks.lock().await;
+            if let Some(task) = tasks.get_mut(placeholder_id) {
+                if task.status != TaskStatus::Pending {
+                    return;
+                }
+                task.status = TaskStatus::Failed;
+                task.speed.clear();
+                task.eta.clear();
+                task.error = Some(error);
+                let _ = persist_tasks_to_path(&self.history_path, &tasks);
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            let _ = app.emit(
+                "download-progress",
+                DownloadProgress {
+                    task_id: placeholder_id.to_string(),
+                    percent: 0.0,
+                    speed: String::new(),
+                    eta: String::new(),
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                    transfer_lanes: None,
+                    fragments: None,
+                    status: TaskStatus::Failed,
+                    filepath: None,
+                },
+            );
+        }
+    }
+
     async fn parse_url_for_request(
         &self,
-        request_id: &str,
+        request_id: Option<&str>,
         url: &str,
         proxy: &str,
         browser: Option<&str>,
@@ -715,7 +1032,7 @@ impl DownloadManager {
 
     async fn video_info_output(
         &self,
-        request_id: &str,
+        request_id: Option<&str>,
         url: &str,
         proxy: &str,
         cookie_source: Option<CookieSource<'_>>,
@@ -739,7 +1056,7 @@ impl DownloadManager {
         args.push("--".to_string());
         args.push(url.to_string());
 
-        let child = {
+        let child = if let Some(request_id) = request_id {
             let mut active_parse = self.active_parse.lock().await;
             let Some(active) = active_parse
                 .as_mut()
@@ -762,6 +1079,19 @@ impl DownloadManager {
                 })?;
             active.pid = child.id();
             child
+        } else {
+            hidden_command(&self.runtime.ytdlp_path)
+                .args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| {
+                    format!(
+                        "Failed to run yt-dlp ({}): {}",
+                        self.runtime.ytdlp_path.display(),
+                        error
+                    )
+                })?
         };
 
         let output = child.wait_with_output().await.map_err(|error| {
@@ -771,7 +1101,9 @@ impl DownloadManager {
                 error
             )
         })?;
-        clear_parse_process(&self.active_parse, request_id).await;
+        if let Some(request_id) = request_id {
+            clear_parse_process(&self.active_parse, request_id).await;
+        }
         Ok(output)
     }
 
@@ -806,25 +1138,224 @@ impl DownloadManager {
         is_playlist: bool,
         config: &AppConfig,
     ) -> Result<String, String> {
-        self.enqueue_ytdlp_download(
-            app,
-            url,
-            title,
-            thumbnail,
-            browser,
-            browser_cookie_file,
-            format_id,
-            TaskType::Video,
-            is_playlist,
-            None,
-            None,
-            &config.download_path,
-            &config.filename_template,
-            &config.proxy,
-            config.max_concurrent,
-            config.video_fragment_concurrency,
-        )
-        .await
+        let mut ids = self
+            .enqueue_ytdlp_batch(
+                app,
+                vec![QueuedYtdlpItem {
+                    url: url.to_string(),
+                    title,
+                    thumbnail,
+                    browser,
+                    browser_cookie_file,
+                    format_id: format_id.to_string(),
+                    task_type: TaskType::Video,
+                    is_playlist,
+                    playlist_index: None,
+                    playlist_count: None,
+                    group: TaskGroupMeta::default(),
+                    download_path: config.download_path.clone(),
+                    filename_template: config.filename_template.clone(),
+                    proxy: config.proxy.clone(),
+                    video_fragment_concurrency: config.video_fragment_concurrency,
+                    created_at: None,
+                }],
+                config.max_concurrent,
+            )
+            .await?;
+        ids.pop()
+            .ok_or_else(|| "Download task was not created".to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_batch_download(
+        &self,
+        app: &AppHandle,
+        url: &str,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        browser: Option<String>,
+        browser_cookie_file: Option<String>,
+        format_id: &str,
+        playlist_count: Option<u32>,
+        config: &AppConfig,
+    ) -> Result<Vec<String>, String> {
+        let url = normalize_media_url(url);
+        validate_media_url(&url)?;
+        if let Some(browser) = browser.as_deref() {
+            validate_browser(browser)?;
+        }
+        if format_requires_ffmpeg(format_id) && self.runtime.ffmpeg_path.is_none() {
+            return Err(
+                "FFmpeg was not found. Install FFmpeg before using merged formats.".to_string(),
+            );
+        }
+
+        let fallback_title = title
+            .as_deref()
+            .map(clean_group_title)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&url)
+            .to_string();
+
+        let flat_playlist = self
+            .fetch_flat_playlist(
+                &url,
+                &config.proxy,
+                browser.as_deref(),
+                browser_cookie_file.as_deref(),
+                Some(&fallback_title),
+                thumbnail.as_deref(),
+            )
+            .await;
+
+        let (group_title, group_url, entries) = match flat_playlist {
+            Ok(info) if !info.entries.is_empty() => (info.title, info.url, info.entries),
+            Ok(_) | Err(_) if playlist_count.is_some_and(|count| count > 1) => {
+                let count = playlist_count.unwrap_or(1);
+                let entries = (1..=count)
+                    .map(|index| PlaylistEntry {
+                        index,
+                        title: format!("{fallback_title} ({index}/{count})"),
+                        url: url.clone(),
+                        use_playlist_item: true,
+                        thumbnail: thumbnail.clone(),
+                        media_type: MediaType::Video,
+                    })
+                    .collect();
+                (fallback_title.clone(), url.clone(), entries)
+            }
+            Ok(_) => {
+                let id = self
+                    .start_download(
+                        app,
+                        &url,
+                        Some(fallback_title),
+                        thumbnail,
+                        browser,
+                        browser_cookie_file,
+                        format_id,
+                        true,
+                        config,
+                    )
+                    .await?;
+                return Ok(vec![id]);
+            }
+            Err(error) => return Err(error),
+        };
+
+        if entries.len() == 1 {
+            let entry = entries.into_iter().next().unwrap();
+            let is_image = entry.media_type == MediaType::Image;
+            let item_format = if is_image {
+                "image".to_string()
+            } else {
+                format_id.to_string()
+            };
+            let task_type = if is_image {
+                TaskType::Image
+            } else {
+                TaskType::Video
+            };
+            return self
+                .enqueue_ytdlp_batch(
+                    app,
+                    vec![QueuedYtdlpItem {
+                        url: entry.url,
+                        title: Some(entry.title),
+                        thumbnail: entry.thumbnail.or(thumbnail),
+                        browser,
+                        browser_cookie_file,
+                        format_id: item_format,
+                        task_type,
+                        is_playlist: entry.use_playlist_item,
+                        playlist_index: entry.use_playlist_item.then_some(entry.index),
+                        playlist_count: entry.use_playlist_item.then_some(1),
+                        group: TaskGroupMeta::default(),
+                        download_path: config.download_path.clone(),
+                        filename_template: config.filename_template.clone(),
+                        proxy: config.proxy.clone(),
+                        video_fragment_concurrency: if is_image {
+                            1
+                        } else {
+                            config.video_fragment_concurrency
+                        },
+                        created_at: None,
+                    }],
+                    config.max_concurrent,
+                )
+                .await;
+        }
+
+        let group_dir = allocate_group_directory(&config.download_path, &group_title)?;
+        let group_dir_str = group_dir.to_string_lossy().to_string();
+        let group_id = uuid::Uuid::new_v4().to_string();
+        let total = entries.len() as u32;
+        let created_at = unix_timestamp_millis();
+
+        let items = entries
+            .into_iter()
+            .enumerate()
+            .map(|(pos, entry)| {
+                let group_index = (pos + 1) as u32;
+                let is_image = entry.media_type == MediaType::Image;
+                let task_type = if is_image {
+                    TaskType::Image
+                } else {
+                    TaskType::Video
+                };
+                let item_format_id = if is_image {
+                    "image".to_string()
+                } else {
+                    format_id.to_string()
+                };
+                let item_filename_template = if is_image {
+                    image_filename_template(&config.filename_template, group_index, total)
+                } else {
+                    grouped_video_filename_template(&config.filename_template, group_index, total)
+                };
+                let item_title = if entry.title == group_title {
+                    if is_image {
+                        format!("{group_title} (图片 {group_index}/{total})")
+                    } else {
+                        format!("{group_title} ({group_index}/{total})")
+                    }
+                } else {
+                    entry.title
+                };
+                QueuedYtdlpItem {
+                    url: entry.url,
+                    title: Some(item_title),
+                    thumbnail: entry.thumbnail.or_else(|| thumbnail.clone()),
+                    browser: browser.clone(),
+                    browser_cookie_file: browser_cookie_file.clone(),
+                    format_id: item_format_id,
+                    task_type,
+                    is_playlist: entry.use_playlist_item,
+                    playlist_index: entry.use_playlist_item.then_some(entry.index),
+                    playlist_count: entry.use_playlist_item.then_some(total),
+                    group: TaskGroupMeta {
+                        group_id: Some(group_id.clone()),
+                        group_title: Some(group_title.clone()),
+                        group_url: Some(group_url.clone()),
+                        group_dir: Some(group_dir_str.clone()),
+                        group_index: Some(group_index),
+                        group_count: Some(total),
+                    },
+                    download_path: group_dir_str.clone(),
+                    filename_template: item_filename_template,
+                    proxy: config.proxy.clone(),
+                    video_fragment_concurrency: if is_image {
+                        1
+                    } else {
+                        config.video_fragment_concurrency
+                    },
+                    created_at: Some(created_at),
+                }
+            })
+            .collect();
+
+        self.enqueue_ytdlp_batch(app, items, config.max_concurrent)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -843,164 +1374,445 @@ impl DownloadManager {
         filename_template: &str,
         proxy: &str,
         max_concurrent: u32,
+        video_fragment_concurrency: u32,
     ) -> Result<Vec<String>, String> {
-        let playlist_count = playlist_count.clamp(1, 100);
+        let playlist_count = playlist_count.max(1);
         let current_index = current_index.clamp(1, playlist_count);
-        let indexes: Vec<u32> = if all {
-            (1..=playlist_count).collect()
-        } else {
-            vec![current_index]
-        };
         let base_title = title
             .filter(|value| !value.trim().is_empty())
             .map(|value| image_base_title(&value).to_string())
             .unwrap_or_else(|| url.to_string());
-        let mut task_ids = Vec::with_capacity(indexes.len());
 
-        for index in indexes {
+        if !all || playlist_count <= 1 {
             let item_title = if playlist_count > 1 {
-                format!("{base_title} (图片 {index}/{playlist_count})")
+                format!("{base_title} (图片 {current_index}/{playlist_count})")
             } else {
                 base_title.clone()
             };
             let item_filename_template =
-                image_filename_template(filename_template, index, playlist_count);
-            let task_id = self
-                .enqueue_ytdlp_download(
+                image_filename_template(filename_template, current_index, playlist_count);
+            return self
+                .enqueue_ytdlp_batch(
                     app,
-                    url,
-                    Some(item_title),
-                    thumbnail.clone(),
-                    browser.clone(),
-                    browser_cookie_file.clone(),
-                    "image",
-                    TaskType::Image,
-                    false,
-                    Some(index),
-                    Some(playlist_count),
-                    download_path,
-                    &item_filename_template,
-                    proxy,
+                    vec![QueuedYtdlpItem {
+                        url: url.to_string(),
+                        title: Some(item_title),
+                        thumbnail,
+                        browser,
+                        browser_cookie_file,
+                        format_id: "image".to_string(),
+                        task_type: TaskType::Image,
+                        is_playlist: false,
+                        playlist_index: Some(current_index),
+                        playlist_count: Some(playlist_count),
+                        group: TaskGroupMeta::default(),
+                        download_path: download_path.to_string(),
+                        filename_template: item_filename_template,
+                        proxy: proxy.to_string(),
+                        video_fragment_concurrency: 1,
+                        created_at: None,
+                    }],
                     max_concurrent,
-                    1,
                 )
-                .await?;
-            task_ids.push(task_id);
+                .await;
         }
 
-        Ok(task_ids)
+        let normalized_url = normalize_media_url(url);
+        let flat_playlist = self
+            .fetch_flat_playlist(
+                &normalized_url,
+                proxy,
+                browser.as_deref(),
+                browser_cookie_file.as_deref(),
+                Some(&base_title),
+                thumbnail.as_deref(),
+            )
+            .await
+            .ok()
+            .filter(|info| info.entries.len() > 1);
+
+        let (group_title, group_url, entries) = match flat_playlist {
+            Some(info) => (info.title, info.url, info.entries),
+            None => {
+                let entries = (1..=playlist_count)
+                    .map(|index| PlaylistEntry {
+                        index,
+                        title: format!("{base_title} (图片 {index}/{playlist_count})"),
+                        url: normalized_url.clone(),
+                        use_playlist_item: true,
+                        thumbnail: thumbnail.clone(),
+                        media_type: MediaType::Image,
+                    })
+                    .collect();
+                (base_title.clone(), normalized_url.clone(), entries)
+            }
+        };
+
+        let group_dir = allocate_group_directory(download_path, &group_title)?;
+        let group_dir_str = group_dir.to_string_lossy().to_string();
+        let group_id = uuid::Uuid::new_v4().to_string();
+        let total = entries.len() as u32;
+        let created_at = unix_timestamp_millis();
+
+        let items = entries
+            .into_iter()
+            .enumerate()
+            .map(|(pos, entry)| {
+                let group_index = (pos + 1) as u32;
+                let is_image = entry.media_type == MediaType::Image;
+                let task_type = if is_image {
+                    TaskType::Image
+                } else {
+                    TaskType::Video
+                };
+                let item_format_id = if is_image {
+                    "image".to_string()
+                } else {
+                    "best".to_string()
+                };
+                let item_filename_template = if is_image {
+                    image_filename_template(filename_template, group_index, total)
+                } else {
+                    grouped_video_filename_template(filename_template, group_index, total)
+                };
+                let item_title = if entry.title == group_title {
+                    if is_image {
+                        format!("{group_title} (图片 {group_index}/{total})")
+                    } else {
+                        format!("{group_title} ({group_index}/{total})")
+                    }
+                } else {
+                    entry.title
+                };
+                QueuedYtdlpItem {
+                    url: entry.url,
+                    title: Some(item_title),
+                    thumbnail: entry.thumbnail.or_else(|| thumbnail.clone()),
+                    browser: browser.clone(),
+                    browser_cookie_file: browser_cookie_file.clone(),
+                    format_id: item_format_id,
+                    task_type,
+                    is_playlist: entry.use_playlist_item,
+                    playlist_index: entry.use_playlist_item.then_some(entry.index),
+                    playlist_count: entry.use_playlist_item.then_some(total),
+                    group: TaskGroupMeta {
+                        group_id: Some(group_id.clone()),
+                        group_title: Some(group_title.clone()),
+                        group_url: Some(group_url.clone()),
+                        group_dir: Some(group_dir_str.clone()),
+                        group_index: Some(group_index),
+                        group_count: Some(total),
+                    },
+                    download_path: group_dir_str.clone(),
+                    filename_template: item_filename_template,
+                    proxy: proxy.to_string(),
+                    video_fragment_concurrency: if is_image {
+                        1
+                    } else {
+                        video_fragment_concurrency
+                    },
+                    created_at: Some(created_at),
+                }
+            })
+            .collect();
+
+        self.enqueue_ytdlp_batch(app, items, max_concurrent).await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn enqueue_ytdlp_download(
+    pub async fn retry_media_task(
         &self,
         app: &AppHandle,
-        url: &str,
-        title: Option<String>,
-        thumbnail: Option<String>,
-        browser: Option<String>,
-        browser_cookie_file: Option<String>,
-        format_id: &str,
-        task_type: TaskType,
-        is_playlist: bool,
-        playlist_index: Option<u32>,
-        playlist_count: Option<u32>,
-        download_path: &str,
-        filename_template: &str,
-        proxy: &str,
-        max_concurrent: u32,
-        video_fragment_concurrency: u32,
+        original_task: DownloadTask,
+        config: &AppConfig,
     ) -> Result<String, String> {
-        let url = normalize_media_url(url);
-        validate_media_url(&url)?;
-        if let Some(browser) = browser.as_deref() {
-            validate_browser(browser)?;
+        let target_dir = match original_task.group_dir.as_deref() {
+            Some(dir) if !dir.trim().is_empty() => {
+                std::fs::create_dir_all(dir)
+                    .map_err(|error| format!("Failed to create download directory: {error}"))?;
+                dir.to_string()
+            }
+            _ => config.download_path.clone(),
+        };
+        let is_image = original_task.task_type == TaskType::Image;
+        let filename_template = if is_image {
+            image_filename_template(
+                &config.filename_template,
+                original_task
+                    .group_index
+                    .or(original_task.playlist_index)
+                    .unwrap_or(1),
+                original_task
+                    .group_count
+                    .or(original_task.playlist_count)
+                    .unwrap_or(1),
+            )
+        } else if original_task.group_id.is_some() {
+            grouped_video_filename_template(
+                &config.filename_template,
+                original_task
+                    .group_index
+                    .or(original_task.playlist_index)
+                    .unwrap_or(1),
+                original_task
+                    .group_count
+                    .or(original_task.playlist_count)
+                    .unwrap_or(1),
+            )
+        } else {
+            config.filename_template.clone()
+        };
+        let created_at = original_task.group_id.as_ref().map(|_| original_task.created_at);
+        let group = TaskGroupMeta {
+            group_id: original_task.group_id,
+            group_title: original_task.group_title,
+            group_url: original_task.group_url,
+            group_dir: original_task.group_dir,
+            group_index: original_task.group_index,
+            group_count: original_task.group_count,
+        };
+
+        let mut ids = self
+            .enqueue_ytdlp_batch(
+                app,
+                vec![QueuedYtdlpItem {
+                    url: original_task.url,
+                    title: Some(original_task.title),
+                    thumbnail: original_task.thumbnail,
+                    browser: original_task.browser,
+                    browser_cookie_file: original_task.browser_cookie_file,
+                    format_id: original_task.format_id,
+                    task_type: original_task.task_type,
+                    is_playlist: original_task.is_playlist,
+                    playlist_index: original_task.playlist_index,
+                    playlist_count: original_task.playlist_count,
+                    group,
+                    download_path: target_dir,
+                    filename_template,
+                    proxy: config.proxy.clone(),
+                    video_fragment_concurrency: if is_image {
+                        1
+                    } else {
+                        config.video_fragment_concurrency
+                    },
+                    created_at,
+                }],
+                config.max_concurrent,
+            )
+            .await?;
+        ids.pop()
+            .ok_or_else(|| "Download task was not created".to_string())
+    }
+
+    async fn fetch_flat_playlist(
+        &self,
+        url: &str,
+        proxy: &str,
+        browser: Option<&str>,
+        browser_cookie_file: Option<&str>,
+        fallback_title: Option<&str>,
+        fallback_thumbnail: Option<&str>,
+    ) -> Result<FlatPlaylistInfo, String> {
+        let _gate = self.ytdlp_gate.read().await;
+        let douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(url) {
+            crate::douyin_cookies::ensure_cookie_file(
+                url,
+                proxy,
+                self.runtime.deno_path.as_deref(),
+                &self.runtime.douyin_cookie_gate,
+                false,
+            )
+            .await
+            .ok()
+        } else {
+            None
+        };
+
+        let mut args = vec![
+            "--dump-single-json".to_string(),
+            "--flat-playlist".to_string(),
+            "--no-download".to_string(),
+            "--no-warnings".to_string(),
+            "--yes-playlist".to_string(),
+            "-f".to_string(),
+            "image/bv*+ba/b".to_string(),
+        ];
+        append_output_encoding_args(&mut args);
+        append_plugin_args(&mut args, self.runtime.ytdlp_plugin_dir.as_deref());
+        if !proxy.is_empty() {
+            args.push("--proxy".to_string());
+            args.push(proxy.to_string());
         }
-        if format_requires_ffmpeg(format_id) && self.runtime.ffmpeg_path.is_none() {
-            return Err(
-                "FFmpeg was not found. Install FFmpeg before using merged formats.".to_string(),
-            );
+        append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
+        if let Some(cookie_path) = douyin_cookie_path.as_deref() {
+            append_cookie_args(&mut args, Some(CookieSource::File(cookie_path)));
+        } else if let Some(cookie_path) = browser_cookie_file
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+        {
+            append_cookie_args(&mut args, Some(CookieSource::File(&cookie_path)));
+        } else if let Some(browser) = browser {
+            append_cookie_args(&mut args, Some(CookieSource::Browser(browser)));
+        }
+        args.push("--".to_string());
+        args.push(url.to_string());
+
+        let output = hidden_command(&self.runtime.ytdlp_path)
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .map_err(|error| format!("Failed to fetch playlist entries: {error}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if let Some(error) = classify_media_access_error(&stderr) {
+                return Err(error);
+            }
+            return Err(format!(
+                "Failed to fetch playlist entries: {}",
+                if stderr.trim().is_empty() {
+                    "yt-dlp exited with an error"
+                } else {
+                    stderr.trim()
+                }
+            ));
+        }
+
+        if output.stdout.is_empty() {
+            return Err("No playlist metadata returned by yt-dlp".to_string());
+        }
+
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("Failed to parse playlist metadata: {error}"))?;
+
+        Ok(parse_flat_playlist_entries(
+            &json,
+            url,
+            fallback_title,
+            fallback_thumbnail,
+        ))
+    }
+
+    async fn enqueue_ytdlp_batch(
+        &self,
+        app: &AppHandle,
+        items: Vec<QueuedYtdlpItem>,
+        max_concurrent: u32,
+    ) -> Result<Vec<String>, String> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut prepared = Vec::with_capacity(items.len());
+        for item in items {
+            let url = normalize_media_url(&item.url);
+            validate_media_url(&url)?;
+            if let Some(browser) = item.browser.as_deref() {
+                validate_browser(browser)?;
+            }
+            if format_requires_ffmpeg(&item.format_id) && self.runtime.ffmpeg_path.is_none() {
+                return Err(
+                    "FFmpeg was not found. Install FFmpeg before using merged formats.".to_string(),
+                );
+            }
+
+            let task_id = uuid::Uuid::new_v4().to_string();
+            let task = DownloadTask {
+                id: task_id.clone(),
+                created_at: item.created_at.unwrap_or_else(unix_timestamp_millis),
+                completed_at: None,
+                url: url.clone(),
+                task_type: item.task_type.clone(),
+                title: item
+                    .title
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| url.clone()),
+                format_id: item.format_id.clone(),
+                is_playlist: item.is_playlist,
+                playlist_index: item.playlist_index,
+                playlist_count: item.playlist_count,
+                group_id: item.group.group_id,
+                group_title: item.group.group_title,
+                group_url: item.group.group_url,
+                group_dir: item.group.group_dir,
+                group_index: item.group.group_index,
+                group_count: item.group.group_count,
+                status: TaskStatus::Pending,
+                progress: 0.0,
+                speed: String::new(),
+                eta: String::new(),
+                error: None,
+                thumbnail: item.thumbnail,
+                filepath: None,
+                browser: item.browser.clone(),
+                browser_cookie_file: item.browser_cookie_file.clone(),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                transfer_lanes: None,
+                fragments: None,
+                temp_filepath: None,
+                direct_file_validator: None,
+                aria2_gid: None,
+                torrent_engine: TorrentEngine::Aria2,
+            };
+
+            let job = DownloadJob {
+                task_id: task_id.clone(),
+                url,
+                task_type: item.task_type,
+                format_id: item.format_id,
+                is_playlist: item.is_playlist,
+                playlist_index: item.playlist_index,
+                video_fragment_concurrency: item.video_fragment_concurrency,
+                download_path: item.download_path,
+                filename_template: item.filename_template,
+                proxy: item.proxy,
+                browser: item.browser,
+                browser_cookie_file: item.browser_cookie_file,
+            };
+            prepared.push((task_id, task, job));
         }
 
         self.limiter.set_limit(max_concurrent).await;
 
-        let task_id = uuid::Uuid::new_v4().to_string();
-        let task = DownloadTask {
-            id: task_id.clone(),
-            created_at: unix_timestamp_millis(),
-            completed_at: None,
-            url: url.clone(),
-            task_type: task_type.clone(),
-            title: title
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| url.clone()),
-            format_id: format_id.to_string(),
-            is_playlist,
-            playlist_index,
-            playlist_count,
-            status: TaskStatus::Pending,
-            progress: 0.0,
-            speed: String::new(),
-            eta: String::new(),
-            error: None,
-            thumbnail,
-            filepath: None,
-            browser: browser.clone(),
-            browser_cookie_file: browser_cookie_file.clone(),
-            downloaded_bytes: 0,
-            total_bytes: 0,
-            transfer_lanes: None,
-            fragments: None,
-            temp_filepath: None,
-            direct_file_validator: None,
-            aria2_gid: None,
-            torrent_engine: TorrentEngine::Aria2,
-        };
-
-        let (cancel_sender, cancel_receiver) = watch::channel(false);
         {
             let mut tasks = self.tasks.lock().await;
-            tasks.insert(task_id.clone(), task.clone());
+            for (task_id, task, _) in &prepared {
+                tasks.insert(task_id.clone(), task.clone());
+            }
             if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
-                tasks.remove(&task_id);
+                for (task_id, _, _) in &prepared {
+                    tasks.remove(task_id);
+                }
                 return Err(error);
             }
         }
-        self.cancel_senders
-            .lock()
-            .await
-            .insert(task_id.clone(), cancel_sender);
-        let _ = app.emit("download-task-added", task);
 
-        let job = DownloadJob {
-            task_id: task_id.clone(),
-            url,
-            task_type,
-            format_id: format_id.to_string(),
-            is_playlist,
-            playlist_index,
-            video_fragment_concurrency,
-            download_path: download_path.to_string(),
-            filename_template: filename_template.to_string(),
-            proxy: proxy.to_string(),
-            browser,
-            browser_cookie_file,
-        };
+        let mut task_ids = Vec::with_capacity(prepared.len());
+        {
+            let mut senders = self.cancel_senders.lock().await;
+            for (task_id, task, job) in prepared {
+                let (cancel_sender, cancel_receiver) = watch::channel(false);
+                senders.insert(task_id.clone(), cancel_sender);
+                let _ = app.emit("download-task-added", task);
+                tauri::async_runtime::spawn(run_download(
+                    app.clone(),
+                    self.tasks.clone(),
+                    self.active_processes.clone(),
+                    self.cancel_senders.clone(),
+                    self.limiter.clone(),
+                    self.ytdlp_gate.clone(),
+                    self.runtime.clone(),
+                    self.history_path.clone(),
+                    job,
+                    cancel_receiver,
+                ));
+                task_ids.push(task_id);
+            }
+        }
 
-        tauri::async_runtime::spawn(run_download(
-            app.clone(),
-            self.tasks.clone(),
-            self.active_processes.clone(),
-            self.cancel_senders.clone(),
-            self.limiter.clone(),
-            self.ytdlp_gate.clone(),
-            self.runtime.clone(),
-            self.history_path.clone(),
-            job,
-            cancel_receiver,
-        ));
-
-        Ok(task_id)
+        Ok(task_ids)
     }
 
     pub async fn start_file_download(
@@ -1036,6 +1848,12 @@ impl DownloadManager {
             is_playlist: false,
             playlist_index: None,
             playlist_count: None,
+            group_id: None,
+            group_title: None,
+            group_url: None,
+            group_dir: None,
+            group_index: None,
+            group_count: None,
             status: TaskStatus::Pending,
             progress: 0.0,
             speed: String::new(),
@@ -1096,6 +1914,12 @@ impl DownloadManager {
             is_playlist: false,
             playlist_index: None,
             playlist_count: None,
+            group_id: None,
+            group_title: None,
+            group_url: None,
+            group_dir: None,
+            group_index: None,
+            group_count: None,
             status: TaskStatus::Pending,
             progress: 0.0,
             speed: String::new(),
@@ -1612,7 +2436,8 @@ impl DownloadManager {
 
     async fn resolve_existing_filepath(&self, task: &DownloadTask) -> Result<PathBuf, String> {
         let config = crate::config::AppConfig::load();
-        if let Some(filepath) = find_file_by_title(&config.download_path, &task.title) {
+        let target_dir = task.group_dir.as_deref().unwrap_or(&config.download_path);
+        if let Some(filepath) = find_file_by_title(target_dir, &task.title) {
             return Ok(filepath);
         }
 
@@ -1620,8 +2445,17 @@ impl DownloadManager {
             resolve_download_source(&self.runtime, &task.url, &task.format_id, &config.proxy)
                 .await?;
 
-        let output_template = PathBuf::from(&config.download_path)
-            .join(&config.filename_template)
+        let filename_template = if task.group_id.is_some() {
+            grouped_video_filename_template(
+                &config.filename_template,
+                task.group_index.or(task.playlist_index).unwrap_or(1),
+                task.group_count.or(task.playlist_count).unwrap_or(1),
+            )
+        } else {
+            config.filename_template.clone()
+        };
+        let output_template = PathBuf::from(target_dir)
+            .join(&filename_template)
             .to_string_lossy()
             .to_string();
         let mut args = vec![
@@ -1633,7 +2467,7 @@ impl DownloadManager {
             "--no-warnings".to_string(),
             "--print".to_string(),
             format!("{}%(filename)s", FILEPATH_MARKER),
-            if task.is_playlist {
+            if task.is_playlist || task.playlist_index.is_some() {
                 "--yes-playlist".to_string()
             } else {
                 "--no-playlist".to_string()
@@ -1708,6 +2542,141 @@ impl DownloadManager {
         Ok(())
     }
 
+    pub async fn open_group_folder_target(
+        &self,
+        group_id: &str,
+    ) -> Result<GroupFolderTarget, String> {
+        let group_tasks = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| task.group_id.as_deref() == Some(group_id))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+
+        if group_tasks.is_empty() {
+            return Err("Group not found".to_string());
+        }
+
+        for task in &group_tasks {
+            if let Some(dir) = task.group_dir.as_deref().filter(|dir| !dir.is_empty()) {
+                let path = PathBuf::from(dir);
+                if path.is_dir() {
+                    let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+                    return Ok(GroupFolderTarget::Directory(canonical));
+                }
+            }
+        }
+
+        let mut completed = group_tasks
+            .into_iter()
+            .filter(|task| task.status == TaskStatus::Completed)
+            .collect::<Vec<_>>();
+        completed.sort_by_key(|task| task.group_index.or(task.playlist_index).unwrap_or(u32::MAX));
+        for task in completed {
+            if let Some(filepath) = task
+                .filepath
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|path| path.is_file())
+            {
+                let canonical = std::fs::canonicalize(&filepath).unwrap_or(filepath);
+                return Ok(GroupFolderTarget::File(canonical));
+            }
+        }
+
+        Err("找不到该分组的下载文件夹".to_string())
+    }
+
+    pub async fn cancel_group(&self, app: &AppHandle, group_id: &str) -> Result<usize, String> {
+        let active_ids = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| {
+                    task.group_id.as_deref() == Some(group_id)
+                        && matches!(task.status, TaskStatus::Pending | TaskStatus::Downloading)
+                })
+                .map(|task| task.id.clone())
+                .collect::<Vec<_>>()
+        };
+
+        for task_id in &active_ids {
+            let _ = self.cancel_download(app, task_id).await;
+        }
+        Ok(active_ids.len())
+    }
+
+    pub async fn remove_group(&self, group_id: &str) -> Result<usize, String> {
+        let mut tasks = self.tasks.lock().await;
+        let group_ids = tasks
+            .iter()
+            .filter(|(_, task)| task.group_id.as_deref() == Some(group_id))
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+
+        if group_ids.is_empty() {
+            return Err("Group not found".to_string());
+        }
+
+        let has_active = group_ids.iter().any(|id| {
+            tasks.get(id).is_some_and(|task| {
+                matches!(
+                    task.status,
+                    TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+                )
+            })
+        });
+        if has_active {
+            return Err("Active downloads cannot be removed".to_string());
+        }
+
+        let removed = group_ids
+            .into_iter()
+            .filter_map(|id| tasks.remove(&id).map(|task| (id, task)))
+            .collect::<Vec<_>>();
+        let count = removed.len();
+
+        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+            for (id, task) in removed {
+                tasks.insert(id, task);
+            }
+            return Err(error);
+        }
+        Ok(count)
+    }
+
+    pub async fn retry_group_failed(
+        &self,
+        app: &AppHandle,
+        group_id: &str,
+        config: &AppConfig,
+    ) -> Result<Vec<String>, String> {
+        let mut failed_tasks = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| {
+                    task.group_id.as_deref() == Some(group_id)
+                        && matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        failed_tasks
+            .sort_by_key(|task| task.group_index.or(task.playlist_index).unwrap_or(u32::MAX));
+
+        let mut new_ids = Vec::with_capacity(failed_tasks.len());
+        for original in failed_tasks {
+            let old_id = original.id.clone();
+            let new_id = self.retry_media_task(app, original, config).await?;
+            let _ = self.remove_task(&old_id).await;
+            new_ids.push(new_id);
+        }
+        Ok(new_ids)
+    }
+
     pub async fn clear_history(&self) -> Result<usize, String> {
         self.clear_terminal_records(true).await.map(|ids| ids.len())
     }
@@ -1752,8 +2721,8 @@ impl DownloadManager {
 #[derive(Serialize)]
 pub struct TaskRecord {
     #[serde(flatten)]
-    task: DownloadTask,
-    file_missing: bool,
+    pub(crate) task: DownloadTask,
+    pub(crate) file_missing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     transfer_lanes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1810,8 +2779,9 @@ impl DownloadDetails {
                 })
             })
         };
+        let search_dir = task.group_dir.as_deref().unwrap_or(download_path);
         if task.task_type == TaskType::Video && path_missing(metadata.as_ref()) {
-            if let Some(path) = find_file_by_title(download_path, &task.title) {
+            if let Some(path) = find_file_by_title(search_dir, &task.title) {
                 metadata = Some(std::fs::metadata(&path));
                 filepath = Some(path);
             }
@@ -1876,11 +2846,12 @@ fn completed_file_missing(task: &DownloadTask, download_path: &str) -> bool {
         }
     }
     if task.task_type == TaskType::Video {
+        let search_dir = task.group_dir.as_deref().unwrap_or(download_path);
         // Match the existing Open Download recovery before declaring an old
         // record invalid. Do not perform network extraction during cleanup.
-        match std::fs::read_dir(download_path) {
+        match std::fs::read_dir(search_dir) {
             Ok(_) => {
-                if find_file_by_title(download_path, &task.title).is_some() {
+                if find_file_by_title(search_dir, &task.title).is_some() {
                     return false;
                 }
             }
@@ -2861,7 +3832,7 @@ async fn execute_download(
         "--no-write-info-json".to_string(),
         "--no-write-subs".to_string(),
         "--no-write-thumbnail".to_string(),
-        if job.is_playlist {
+        if job.is_playlist || job.playlist_index.is_some() {
             "--yes-playlist".to_string()
         } else {
             "--no-playlist".to_string()
@@ -3300,6 +4271,36 @@ fn format_requires_ffmpeg(format_id: &str) -> bool {
     format_id.contains('+')
 }
 
+fn effective_quick_format(default_format: &str, ffmpeg_available: bool) -> String {
+    let trimmed = default_format.trim();
+    if trimmed.is_empty() || (!ffmpeg_available && format_requires_ffmpeg(trimmed)) {
+        "best".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn is_youtube_single_watch_url(raw_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let is_youtube = host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com");
+    if !is_youtube {
+        return false;
+    }
+    host == "youtu.be"
+        || (parsed.path() == "/watch" && parsed.query_pairs().any(|(k, v)| k == "v" && !v.is_empty()))
+        || parsed.path().starts_with("/shorts/")
+}
+
+fn clean_group_title(title: &str) -> &str {
+    let trimmed = title.trim();
+    trimmed.strip_suffix(" (播放列表)").unwrap_or(trimmed).trim()
+}
+
 fn image_base_title(title: &str) -> &str {
     title
         .rsplit_once(" (图片 ")
@@ -3313,7 +4314,8 @@ fn image_filename_template(template: &str, index: u32, playlist_count: u32) -> S
         return template.to_string();
     }
 
-    let suffix = format!(" [图片 {index:02}]");
+    let width = playlist_count.to_string().len().max(2);
+    let suffix = format!(" [图片 {index:0width$}]");
     match template.rfind(".%(ext)s") {
         Some(extension_start) => format!(
             "{}{}{}",
@@ -3322,6 +4324,178 @@ fn image_filename_template(template: &str, index: u32, playlist_count: u32) -> S
             &template[extension_start..]
         ),
         None => format!("{template}{suffix}"),
+    }
+}
+
+fn grouped_video_filename_template(template: &str, index: u32, total: u32) -> String {
+    if total <= 1 {
+        return template.to_string();
+    }
+
+    let width = total.to_string().len().max(2);
+    let prefix = format!("{index:0width$} - ");
+    match template.rfind(['/', '\\']) {
+        Some(sep) => format!("{}{}{}", &template[..=sep], prefix, &template[sep + 1..]),
+        None => format!("{prefix}{template}"),
+    }
+}
+
+fn sanitize_folder_name(name: &str) -> String {
+    let sanitized = sanitize_filename(name);
+    let trimmed: String = sanitized.chars().take(80).collect();
+    let trimmed = trimmed.trim_matches(|character| character == '.' || character == ' ');
+    if trimmed.is_empty() || matches!(trimmed, "." | "..") {
+        "合集".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn allocate_group_directory(download_path: &str, group_title: &str) -> Result<PathBuf, String> {
+    let base_dir = PathBuf::from(download_path);
+    std::fs::create_dir_all(&base_dir)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    let folder_name = sanitize_folder_name(group_title);
+
+    for suffix in 1..10_000_u32 {
+        let candidate_name = if suffix == 1 {
+            folder_name.clone()
+        } else {
+            format!("{folder_name} ({suffix})")
+        };
+        let candidate = base_dir.join(candidate_name);
+        if !candidate.exists() {
+            std::fs::create_dir_all(&candidate)
+                .map_err(|error| format!("Failed to create group directory: {error}"))?;
+            return Ok(candidate);
+        }
+        if candidate.is_dir()
+            && std::fs::read_dir(&candidate)
+                .ok()
+                .and_then(|mut entries| entries.next())
+                .is_none()
+        {
+            return Ok(candidate);
+        }
+    }
+    Err("Could not allocate a unique download subfolder".to_string())
+}
+
+fn normalize_url_for_comparison(value: &str) -> String {
+    let Ok(mut parsed) = url::Url::parse(value.trim()) else {
+        return value.trim().trim_end_matches('/').to_string();
+    };
+    parsed.set_fragment(None);
+    let normalized = parsed.to_string();
+    normalized.trim_end_matches('/').to_string()
+}
+
+fn extract_entry_thumbnail(entry: &serde_json::Value) -> Option<String> {
+    let direct = string_field(entry, "thumbnail").filter(|value| !value.trim().is_empty());
+    if direct.is_some() {
+        return normalize_thumbnail_url(direct);
+    }
+    let from_array = entry
+        .get("thumbnails")
+        .and_then(|value| value.as_array())
+        .and_then(|items| {
+            items
+                .iter()
+                .rev()
+                .find_map(|item| string_field(item, "url").filter(|value| !value.trim().is_empty()))
+        });
+    normalize_thumbnail_url(from_array)
+}
+
+fn detect_entry_media_type(entry: &serde_json::Value) -> MediaType {
+    let formats = parse_formats(entry);
+    if string_field(entry, "media_type").as_deref() == Some("image")
+        || formats
+            .iter()
+            .any(|format| format.format_note.as_deref() == Some("image"))
+    {
+        MediaType::Image
+    } else {
+        MediaType::Video
+    }
+}
+
+fn resolve_entry_download_target(
+    entry: &serde_json::Value,
+    parent_playlist_url: &str,
+) -> (String, bool) {
+    let parent_normalized = normalize_url_for_comparison(parent_playlist_url);
+    let entry_type = string_field(entry, "_type");
+    let candidate = if matches!(entry_type.as_deref(), Some("url" | "url_transparent")) {
+        string_field(entry, "url").or_else(|| string_field(entry, "webpage_url"))
+    } else {
+        string_field(entry, "webpage_url")
+    };
+
+    if let Some(candidate_url) = candidate.filter(|value| validate_media_url(value).is_ok()) {
+        if normalize_url_for_comparison(&candidate_url) != parent_normalized {
+            return (candidate_url, false);
+        }
+    }
+
+    (parent_playlist_url.to_string(), true)
+}
+
+fn parse_flat_playlist_entries(
+    json: &serde_json::Value,
+    fallback_url: &str,
+    fallback_title: Option<&str>,
+    fallback_thumbnail: Option<&str>,
+) -> FlatPlaylistInfo {
+    let group_title = string_field(json, "title")
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            fallback_title
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(ToString::to_string)
+        })
+        .unwrap_or_else(|| fallback_url.to_string());
+    let group_url = string_field(json, "webpage_url")
+        .or_else(|| string_field(json, "original_url"))
+        .filter(|value| validate_media_url(value).is_ok())
+        .unwrap_or_else(|| fallback_url.to_string());
+    let default_thumb = extract_entry_thumbnail(json)
+        .or_else(|| normalize_thumbnail_url(fallback_thumbnail.map(ToString::to_string)));
+
+    let mut entries = Vec::new();
+    if let Some(raw_entries) = json.get("entries").and_then(|value| value.as_array()) {
+        for (pos, entry) in raw_entries.iter().enumerate() {
+            if !entry.is_object() {
+                continue;
+            }
+            let index = entry
+                .get("playlist_index")
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .unwrap_or((pos + 1) as u32);
+            let title = string_field(entry, "title")
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| group_title.clone());
+            let (url, use_playlist_item) = resolve_entry_download_target(entry, &group_url);
+            let thumbnail = extract_entry_thumbnail(entry).or_else(|| default_thumb.clone());
+            let media_type = detect_entry_media_type(entry);
+            entries.push(PlaylistEntry {
+                index,
+                title,
+                url,
+                use_playlist_item,
+                thumbnail,
+                media_type,
+            });
+        }
+    }
+
+    FlatPlaylistInfo {
+        title: group_title,
+        url: group_url,
+        entries,
     }
 }
 
@@ -3604,7 +4778,7 @@ fn parse_video_info(
             .get("playlist_index")
             .and_then(|value| value.as_u64())
             .map(|value| value as u32)
-            .or_else(|| instagram_carousel_index(fallback_url))
+            .or_else(|| carousel_item_index(fallback_url))
             .unwrap_or(1)
     });
 
@@ -3723,6 +4897,12 @@ mod tests {
             is_playlist: false,
             playlist_index: None,
             playlist_count: None,
+            group_id: None,
+            group_title: None,
+            group_url: None,
+            group_dir: None,
+            group_index: None,
+            group_count: None,
             status,
             progress: 0.0,
             speed: String::new(),
@@ -4068,6 +5248,75 @@ mod tests {
         append_download_item_args(&mut args, Some(2));
 
         assert_eq!(args, ["--playlist-items", "2"]);
+    }
+
+    #[test]
+    fn parses_twitter_photo_url_index_for_carousel_preview() {
+        assert_eq!(
+            twitter_photo_index("https://x.com/GlitterPixely/status/2126336692827070811/photo/3"),
+            Some(3)
+        );
+        assert_eq!(
+            twitter_photo_index("https://twitter.com/user/statuses/12345/photo/2?s=20"),
+            Some(2)
+        );
+        assert_eq!(
+            twitter_photo_index("https://x.com/GlitterPixely/status/2126336692827070811?s=20"),
+            None
+        );
+        assert_eq!(
+            twitter_photo_index("https://x.com.evil.example/user/status/12345/photo/2"),
+            None
+        );
+
+        let mut args = Vec::new();
+        append_parse_item_args(
+            &mut args,
+            "https://x.com/GlitterPixely/status/2126336692827070811/photo/3",
+        );
+        assert_eq!(args, ["--playlist-items", "3"]);
+    }
+
+    #[test]
+    fn parses_twitter_photo_gallery_as_an_image_playlist() {
+        let json = serde_json::json!({
+            "_type": "playlist",
+            "id": "2126336692827070811",
+            "title": "Glitter Gal - Back to these",
+            "webpage_url": "https://x.com/GlitterPixely/status/2126336692827070811?s=20",
+            "playlist_count": 9,
+            "entries": [{
+                "id": "2126336687043121152",
+                "title": "Glitter Gal - Back to these",
+                "webpage_url": "https://x.com/GlitterPixely/status/2126336692827070811?s=20",
+                "media_type": "image",
+                "playlist_index": 1,
+                "thumbnail": "https://pbs.twimg.com/media/HYJD83gWEAAua8s.jpg?name=orig",
+                "formats": [{
+                    "format_id": "image",
+                    "ext": "jpg",
+                    "width": 1280,
+                    "height": 3808,
+                    "format_note": "image"
+                }]
+            }]
+        });
+
+        let info = parse_video_info(
+            &json,
+            "https://x.com/GlitterPixely/status/2126336692827070811?s=20",
+            true,
+            None,
+            None,
+        );
+
+        assert_eq!(info.media_type, MediaType::Image);
+        assert!(info.is_playlist);
+        assert_eq!(info.playlist_count, Some(9));
+        assert_eq!(info.current_index, Some(1));
+        assert_eq!(info.formats[0].format_id, "image");
+        assert_eq!(info.formats[0].width, Some(1280));
+        assert_eq!(info.formats[0].height, Some(3808));
     }
 
     #[test]
@@ -4641,5 +5890,172 @@ mod tests {
 
         finish_parse_request(&active_parse, "second").await;
         assert!(active_parse.lock().await.is_none());
+    }
+
+    #[test]
+    fn allocates_unique_sanitized_group_subfolders() {
+        let root = std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let first = allocate_group_directory(root.to_str().unwrap(), "  合集:测试/视频?  ").unwrap();
+        assert!(first.is_dir());
+        assert_eq!(first.file_name().unwrap().to_str().unwrap(), "合集_测试_视频_");
+
+        // Reuses an empty directory with the same name.
+        let reused = allocate_group_directory(root.to_str().unwrap(), "合集:测试/视频?").unwrap();
+        assert_eq!(reused, first);
+
+        // Allocates a suffixed directory once the first folder has files.
+        std::fs::write(first.join("01 - a.mp4"), b"media").unwrap();
+        let second = allocate_group_directory(root.to_str().unwrap(), "合集:测试/视频?").unwrap();
+        assert_eq!(
+            second.file_name().unwrap().to_str().unwrap(),
+            "合集_测试_视频_ (2)"
+        );
+        assert!(second.is_dir());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn formats_grouped_video_and_image_filenames_without_collisions() {
+        assert_eq!(
+            grouped_video_filename_template("%(title)s.%(ext)s", 2, 12),
+            "02 - %(title)s.%(ext)s"
+        );
+        assert_eq!(
+            grouped_video_filename_template("%(uploader)s/%(title)s.%(ext)s", 7, 120),
+            "%(uploader)s/007 - %(title)s.%(ext)s"
+        );
+        assert_eq!(
+            image_filename_template("%(title)s.%(ext)s", 5, 105),
+            "%(title)s [图片 005].%(ext)s"
+        );
+    }
+
+    #[test]
+    fn parses_flat_playlist_entries_for_youtube_and_mixed_carousels() {
+        let youtube = json!({
+            "_type": "playlist",
+            "title": "Demo Playlist",
+            "webpage_url": "https://www.youtube.com/playlist?list=PL123",
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "vid1",
+                    "title": "Episode 1",
+                    "url": "https://www.youtube.com/watch?v=vid1",
+                    "thumbnails": [
+                        {"url": "https://i.ytimg.com/vi/vid1/default.jpg"},
+                        {"url": "https://i.ytimg.com/vi/vid1/hqdefault.jpg"}
+                    ]
+                },
+                null,
+                {
+                    "_type": "url",
+                    "id": "vid3",
+                    "title": "Episode 3",
+                    "url": "https://www.youtube.com/watch?v=vid3"
+                }
+            ]
+        });
+
+        let parsed_yt = parse_flat_playlist_entries(
+            &youtube,
+            "https://www.youtube.com/playlist?list=PL123",
+            None,
+            Some("https://example.com/fallback.jpg"),
+        );
+        assert_eq!(parsed_yt.title, "Demo Playlist");
+        assert_eq!(parsed_yt.entries.len(), 2);
+        assert_eq!(parsed_yt.entries[0].index, 1);
+        assert_eq!(parsed_yt.entries[0].url, "https://www.youtube.com/watch?v=vid1");
+        assert!(!parsed_yt.entries[0].use_playlist_item);
+        assert_eq!(
+            parsed_yt.entries[0].thumbnail.as_deref(),
+            Some("https://i.ytimg.com/vi/vid1/hqdefault.jpg")
+        );
+        assert_eq!(parsed_yt.entries[1].index, 3);
+        assert_eq!(
+            parsed_yt.entries[1].thumbnail.as_deref(),
+            Some("https://example.com/fallback.jpg")
+        );
+
+        let carousel = json!({
+            "_type": "playlist",
+            "title": "Mixed Post",
+            "webpage_url": "https://www.instagram.com/p/abc/",
+            "entries": [
+                {
+                    "id": "abc_1",
+                    "title": "Mixed Post",
+                    "webpage_url": "https://www.instagram.com/p/abc/",
+                    "media_type": "image",
+                    "thumbnail": "https://cdn.example.com/1.jpg",
+                    "formats": [{"format_id": "image", "ext": "jpg", "format_note": "image"}]
+                },
+                {
+                    "id": "abc_2",
+                    "title": "Mixed Post",
+                    "webpage_url": "https://www.instagram.com/p/abc/",
+                    "thumbnail": "https://cdn.example.com/2.jpg",
+                    "formats": [{"format_id": "18", "ext": "mp4", "vcodec": "h264", "acodec": "aac"}]
+                }
+            ]
+        });
+
+        let parsed_carousel = parse_flat_playlist_entries(
+            &carousel,
+            "https://www.instagram.com/p/abc/",
+            None,
+            None,
+        );
+        assert_eq!(parsed_carousel.entries.len(), 2);
+        assert!(parsed_carousel.entries[0].use_playlist_item);
+        assert_eq!(parsed_carousel.entries[0].media_type, MediaType::Image);
+        assert!(parsed_carousel.entries[1].use_playlist_item);
+        assert_eq!(parsed_carousel.entries[1].media_type, MediaType::Video);
+    }
+
+    #[tokio::test]
+    async fn manages_group_folder_targets_and_group_removal() {
+        let root = std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        let group_dir = root.join("My Group");
+        std::fs::create_dir_all(&group_dir).unwrap();
+        let history_path = root.join("tasks.json");
+        let manager = DownloadManager::with_history_path(history_path.clone());
+
+        {
+            let mut tasks = manager.tasks.lock().await;
+            let mut first = download_task(TaskStatus::Completed);
+            first.id = "g-1".to_string();
+            first.group_id = Some("group-1".to_string());
+            first.group_dir = Some(group_dir.to_string_lossy().to_string());
+            first.group_index = Some(1);
+            let mut second = download_task(TaskStatus::Downloading);
+            second.id = "g-2".to_string();
+            second.group_id = Some("group-1".to_string());
+            second.group_dir = Some(group_dir.to_string_lossy().to_string());
+            second.group_index = Some(2);
+            tasks.insert(first.id.clone(), first);
+            tasks.insert(second.id.clone(), second);
+        }
+
+        let target = manager.open_group_folder_target("group-1").await.unwrap();
+        assert!(matches!(target, GroupFolderTarget::Directory(_)));
+        assert!(manager.remove_group("group-1").await.is_err());
+
+        manager
+            .tasks
+            .lock()
+            .await
+            .get_mut("g-2")
+            .unwrap()
+            .status = TaskStatus::Failed;
+        assert_eq!(manager.remove_group("group-1").await.unwrap(), 2);
+        assert!(manager.tasks.lock().await.is_empty());
+
+        drop(manager);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

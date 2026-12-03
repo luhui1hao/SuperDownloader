@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Settings as SettingsIcon, Download, Clock, FileDown } from "lucide-react";
 import { UrlInput } from "@/components/UrlInput";
 import { FormatPicker } from "@/components/FormatPicker";
@@ -16,8 +16,15 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("downloads");
-  const { videoInfo } = useDownloader();
+  const { videoInfo, browserHandoffSeq } = useDownloader();
   const { confirmAction, confirmationDialog } = useConfirmation();
+
+  useEffect(() => {
+    if (browserHandoffSeq > 0) {
+      setShowSettings(false);
+      setActiveTab("downloads");
+    }
+  }, [browserHandoffSeq]);
 
   const leaveSettingsThen = (action: () => void) => {
     if (!showSettings || !settingsDirty) {

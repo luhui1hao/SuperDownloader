@@ -325,6 +325,48 @@ describe("downloadStore", () => {
     expect(invokeMock).toHaveBeenCalledWith("get_tasks");
   });
 
+  it("starts a grouped batch download with playlist metadata", async () => {
+    const playlist: VideoInfo = Object.assign(videoInfo("first-video"), {
+      is_playlist: true,
+      playlist_count: 5,
+      playlist_title: "My Playlist",
+      playlist_url: "https://example.com/playlist",
+    });
+    useDownloadStore.setState({ videoInfo: playlist });
+    invokeMock.mockImplementation((command) =>
+      command === "get_tasks" ? Promise.resolve([]) : Promise.resolve(["t1", "t2"])
+    );
+
+    await useDownloadStore
+      .getState()
+      .startBatchDownload("https://example.com/playlist", "best");
+
+    expect(invokeMock).toHaveBeenCalledWith("start_batch_download", {
+      url: "https://example.com/playlist",
+      formatId: "best",
+      title: "My Playlist",
+      thumbnail: null,
+      browser: null,
+      browserCookieFile: null,
+      playlistCount: 5,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("get_tasks");
+  });
+
+  it("invokes group folder, cancel, retry, and remove commands", async () => {
+    invokeMock.mockResolvedValue([]);
+
+    await useDownloadStore.getState().openGroupFolder("group-1");
+    await useDownloadStore.getState().cancelGroup("group-1");
+    await useDownloadStore.getState().retryGroupFailed("group-1");
+    await useDownloadStore.getState().removeGroup("group-1");
+
+    expect(invokeMock).toHaveBeenCalledWith("open_group_folder", { groupId: "group-1" });
+    expect(invokeMock).toHaveBeenCalledWith("cancel_group", { groupId: "group-1" });
+    expect(invokeMock).toHaveBeenCalledWith("retry_group_failed", { groupId: "group-1" });
+    expect(invokeMock).toHaveBeenCalledWith("remove_group", { groupId: "group-1" });
+  });
+
   it("creates a BitTorrent task and refreshes the queue", async () => {
     const magnet =
       "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=archive";
@@ -615,5 +657,74 @@ describe("downloadStore", () => {
 
     await expect(useDownloadStore.getState().clearInvalidRecords()).rejects.toThrow("disk full");
     expect(useDownloadStore.getState().tasks).toEqual([failed]);
+  });
+
+  it("consumes pending browser extension URLs, listens for live events, and deduplicates by id", async () => {
+    let browserEventHandler:
+      | ((event: { payload: { id: string; url: string; createdAt: number } }) => void)
+      | undefined;
+    const unlistenBrowser = vi.fn();
+    const unlistenRemoved = vi.fn();
+    vi.mocked(listen)
+      .mockImplementationOnce(async (_event, handler) => {
+        browserEventHandler = handler as typeof browserEventHandler;
+        return unlistenBrowser;
+      })
+      .mockImplementationOnce(async () => unlistenRemoved);
+
+    const parsed = videoInfo("FromBrowser");
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "consume_pending_browser_url") {
+        return {
+          id: "req-1",
+          url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          source: "youtube",
+          createdAt: 1000,
+        };
+      }
+      if (command === "parse_url") {
+        return parsed;
+      }
+      return undefined;
+    });
+
+    const unlisten = await useDownloadStore
+      .getState()
+      .initBrowserExtensionListener();
+
+    expect(useDownloadStore.getState().inputUrl).toBe(
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    );
+    expect(useDownloadStore.getState().browserHandoffSeq).toBeGreaterThan(0);
+
+    // Duplicate id emitted over event must not trigger a second parse_url call.
+    const parseCallsBefore = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "parse_url"
+    ).length;
+    browserEventHandler?.({
+      payload: {
+        id: "req-1",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        createdAt: 1000,
+      },
+    });
+    const parseCallsAfterDuplicate = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "parse_url"
+    ).length;
+    expect(parseCallsAfterDuplicate).toBe(parseCallsBefore);
+
+    // Distinct id populates inputUrl and triggers parsing.
+    browserEventHandler?.({
+      payload: {
+        id: "req-2",
+        url: "https://x.com/alice/status/999",
+        createdAt: 1001,
+      },
+    });
+    expect(useDownloadStore.getState().inputUrl).toBe(
+      "https://x.com/alice/status/999"
+    );
+    unlisten();
+    expect(unlistenBrowser).toHaveBeenCalledTimes(1);
   });
 });

@@ -138,3 +138,155 @@ test('a cookie change during synchronization queues a fresh session snapshot', a
   const snapshots = instance.messages.filter((message) => message.kind === 'instagramCookies');
   assert.equal(snapshots.at(-1)?.cookies[0]?.value, 'new-session');
 });
+
+test('forwards openInSuperDownloader requests after refreshing matching site cookies', async () => {
+  const messages = [];
+  const events = {};
+  const storageData = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const chrome = {
+    cookies: {
+      getAll: async ({ domain }) =>
+        domain === 'x.com' ? [cookie('.x.com', 'auth_token'), cookie('.x.com', 'ct0')] : [],
+      onChanged: listener('cookieChanged'),
+    },
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: storageData[key] }),
+        set: async (obj) => { Object.assign(storageData, obj); },
+      },
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        messages.push(message);
+        if (message.kind === 'openUrl') {
+          return { ok: true, status: 'sent', message: '已发送到 SuperDownloader' };
+        }
+        if (message.kind === 'ping') {
+          return { ok: true, status: 'connected', appRunning: true, version: '0.2.4' };
+        }
+        return { ok: true };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  const response = await new Promise((resolve) => {
+    events.message(
+      { type: 'openInSuperDownloader', url: 'https://x.com/alice/status/12345', source: 'twitter' },
+      {},
+      resolve
+    );
+  });
+
+  assert.equal(response.ok, true);
+  assert.equal(response.status, 'sent');
+  assert.equal(messages[0].kind, 'twitterCookies');
+  assert.deepEqual({ ...messages[1] }, {
+    kind: 'openUrl',
+    url: 'https://x.com/alice/status/12345',
+    source: 'twitter',
+  });
+
+  const status = await new Promise((resolve) => {
+    events.message({ type: 'getStatus' }, {}, resolve);
+  });
+  assert.equal(status.ok, true);
+  assert.equal(status.bridge.connected, true);
+  assert.equal(status.bridge.appRunning, true);
+});
+
+test('reports missing native host clearly when sending a URL fails', async () => {
+  const events = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const chrome = {
+    cookies: { getAll: async () => [], onChanged: listener('cookieChanged') },
+    runtime: {
+      sendNativeMessage: async () => {
+        throw new Error('Specified native messaging host not found.');
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  const response = await new Promise((resolve) => {
+    events.message(
+      { type: 'openInSuperDownloader', url: 'https://www.bilibili.com/video/BV1xx411c7mD', source: 'bilibili' },
+      {},
+      resolve
+    );
+  });
+
+  assert.equal(response.ok, false);
+  assert.equal(response.bridgeMissing, true);
+});
+
+test('handles quickDownload silently and updates toolbar badge from getTasks', async () => {
+  const messages = [];
+  const badgeTexts = [];
+  const events = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const chrome = {
+    cookies: { getAll: async () => [], onChanged: listener('cookieChanged') },
+    action: {
+      setBadgeText: async ({ text }) => { badgeTexts.push(text); },
+      setBadgeBackgroundColor: async () => {},
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        messages.push(message);
+        if (message.kind === 'quickDownload') {
+          return { ok: true, status: 'queued', taskId: 'task-1', message: '已加入后台下载队列' };
+        }
+        if (message.kind === 'getTasks') {
+          return {
+            ok: true,
+            appRunning: true,
+            activeCount: 2,
+            tasks: [{ id: 'task-1', title: 'Demo', status: 'Downloading', progress: 45 }],
+          };
+        }
+        return { ok: true };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  const quickRes = await new Promise((resolve) => {
+    events.message(
+      { type: 'quickDownload', url: 'https://www.bilibili.com/video/BV1xx411c7mD', title: 'Demo Video', source: 'bilibili' },
+      {},
+      resolve
+    );
+  });
+  assert.equal(quickRes.ok, true);
+  assert.equal(quickRes.status, 'queued');
+  assert.equal(messages[0].kind, 'quickDownload');
+  assert.equal(badgeTexts.at(-1), '1');
+
+  const tasksRes = await new Promise((resolve) => {
+    events.message({ type: 'getTasks', limit: 10 }, {}, resolve);
+  });
+  assert.equal(tasksRes.ok, true);
+  assert.equal(tasksRes.activeCount, 2);
+  assert.equal(tasksRes.tasks.length, 1);
+  assert.equal(badgeTexts.at(-1), '2');
+});

@@ -13,8 +13,10 @@ import {
   type HistoryTaskTypeFilter,
 } from "@/lib/taskFilters";
 import { cn } from "@/lib/utils";
+import { groupTasks } from "@/lib/taskGroups";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { TaskItem } from "./TaskItem";
+import { TaskGroupItem } from "./TaskGroupItem";
 import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
 import { useConfirmation } from "./ConfirmationDialog";
 
@@ -60,8 +62,13 @@ export function History() {
       }),
     [query, statusFilter, tasks, typeFilter]
   );
+  const historyEntries = useMemo(
+    () => groupTasks(historyTasks),
+    [historyTasks]
+  );
+  const hasSearchQuery = query.trim() !== "";
   const hasFilters =
-    query.trim() !== "" || typeFilter !== "all" || statusFilter !== "all";
+    hasSearchQuery || typeFilter !== "all" || statusFilter !== "all";
 
   const resetFilters = () => {
     setQuery("");
@@ -215,9 +222,17 @@ export function History() {
         </div>
       ) : (
         <div className="space-y-2">
-          {historyTasks.map((task) => (
-            <TaskItem key={task.id} task={task} />
-          ))}
+          {historyEntries.map((entry) =>
+            entry.kind === "group" ? (
+              <TaskGroupItem
+                key={entry.group.id}
+                group={entry.group}
+                forceExpanded={hasSearchQuery}
+              />
+            ) : (
+              <TaskItem key={entry.task.id} task={entry.task} />
+            )
+          )}
         </div>
       )}
       {confirmationDialog}

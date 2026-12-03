@@ -1,13 +1,32 @@
 {
   "manifest_version": 3,
-  "name": "SuperDownloader Session Bridge",
-  "description": "Synchronizes YouTube, Instagram, X and Reddit login sessions with SuperDownloader on this computer.",
-  "version": "1.3.0",
+  "name": "SuperDownloader",
+  "description": "一键后台静默下载 YouTube、Instagram、X、Reddit、抖音、B站、小红书等媒体内容，弹窗内实时查看进度并自动同步登录会话。",
+  "version": "2.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7A8Ffr6Xel4m5Dj9Ym6kh3yctHkgH5vR/OaPHmn4SUr4Tc8wGCTZFnMjRW9SD6X/FVyXFMQCTGG5ul75Fg5x4hbGWGkPoUuuXYS3oroIBeJaWhtJfeZ45Wq8LhVgXH92ySqtMZbkMZFqqjyCuduhBR8MORtNEPZAxsQFJz0YQN/fS127AtzuAoHYMibeRYriJawXp4GycD5xKCxi3iDQar0fRgSD6y9unJRYmMNNqPQLaXnSlmHkyETzFVtMhFNfT8rpZwFrs7Rv4U4LpinMo3OU3SMwGkgvMJZQ2IZGYlizA//lDrGRnkVr2LnoBnYPzIivx0JHvvOYkQ0Tsq8rHwIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "SuperDownloader",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
   "permissions": [
     "alarms",
     "cookies",
-    "nativeMessaging"
+    "nativeMessaging",
+    "storage",
+    "contextMenus",
+    "activeTab"
   ],
   "host_permissions": [
     "https://x.com/*",
@@ -25,5 +44,18 @@
   ],
   "background": {
     "service_worker": "background.js"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "site-adapters.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

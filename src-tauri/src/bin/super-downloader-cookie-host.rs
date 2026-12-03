@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use tauri_app_lib::browser_cookies::CookieSite;
+use tauri_app_lib::extension_ipc::{
+    self, ExtensionTaskSummary, OpenUrlDelivery, QuickDownloadDelivery,
+};
 
 const EXTENSION_ID: &str = "ddbacnjabnldknjepmocklfbheeogbim";
 const HOST_NAME: &str = "com.luhui.super_downloader.cookie_host";
@@ -9,7 +13,20 @@ const HOST_NAME: &str = "com.luhui.super_downloader.cookie_host";
 #[serde(rename_all = "camelCase")]
 struct BridgeRequest {
     kind: String,
+    #[serde(default)]
     cookies: Vec<BrowserCookie>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    task_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -25,10 +42,51 @@ struct BrowserCookie {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct BridgeResponse {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_running: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tasks: Option<Vec<ExtensionTaskSummary>>,
+}
+
+impl BridgeResponse {
+    fn ok() -> Self {
+        Self {
+            ok: true,
+            message: None,
+            status: None,
+            app_running: None,
+            version: None,
+            task_id: None,
+            active_count: None,
+            tasks: None,
+        }
+    }
+
+    fn err(message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            message: Some(message.into()),
+            status: None,
+            app_running: None,
+            version: None,
+            task_id: None,
+            active_count: None,
+            tasks: None,
+        }
+    }
 }
 
 fn main() {
@@ -45,6 +103,7 @@ fn run() -> Result<(), String> {
         return Err("caller origin is not the SuperDownloader extension".to_string());
     }
 
+    let current_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     loop {
@@ -52,35 +111,135 @@ fn run() -> Result<(), String> {
             return Ok(());
         };
 
-        let response = match serde_json::from_slice::<BridgeRequest>(&payload) {
-            Ok(request) => match CookieSite::from_request_kind(&request.kind) {
-                Some(site) => {
-                    let content = to_netscape(site, &request.cookies);
-                    match tauri_app_lib::browser_cookies::write_cookie_file_for_site(site, &content)
-                    {
-                        Ok(()) => BridgeResponse {
-                            ok: true,
-                            message: None,
-                        },
-                        Err(error) => BridgeResponse {
-                            ok: false,
-                            message: Some(format!("无法保存 Cookie 文件: {error}")),
-                        },
-                    }
-                }
-                None => BridgeResponse {
-                    ok: false,
-                    message: Some("不支持的请求类型".to_string()),
-                },
-            },
-            Err(error) => BridgeResponse {
-                ok: false,
-                message: Some(format!("请求格式无效: {error}")),
-            },
-        };
+        let response = handle_payload(&payload, &current_exe);
 
         let encoded = serde_json::to_vec(&response).map_err(|error| error.to_string())?;
         write_message(&mut stdout, &encoded).map_err(|error| error.to_string())?;
+    }
+}
+
+fn handle_payload(payload: &[u8], host_executable: &std::path::Path) -> BridgeResponse {
+    let request = match serde_json::from_slice::<BridgeRequest>(payload) {
+        Ok(request) => request,
+        Err(error) => return BridgeResponse::err(format!("请求格式无效: {error}")),
+    };
+
+    match request.kind.as_str() {
+        "ping" => {
+            let active = extension_ipc::ping_running_app();
+            BridgeResponse {
+                ok: true,
+                message: None,
+                status: Some("connected".to_string()),
+                app_running: Some(active.is_some()),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                task_id: None,
+                active_count: active,
+                tasks: None,
+            }
+        }
+        "quickDownload" => {
+            let Some(url) = request.url.as_deref() else {
+                return BridgeResponse::err("缺少要下载的链接");
+            };
+            match extension_ipc::dispatch_quick_download(
+                url,
+                request.title,
+                request.source,
+                host_executable,
+            ) {
+                Ok(QuickDownloadDelivery::QueuedInRunningApp { task_id }) => BridgeResponse {
+                    ok: true,
+                    message: Some("已加入后台下载队列".to_string()),
+                    status: Some("queued".to_string()),
+                    app_running: Some(true),
+                    version: None,
+                    task_id,
+                    active_count: None,
+                    tasks: None,
+                },
+                Ok(QuickDownloadDelivery::LaunchedApp) => BridgeResponse {
+                    ok: true,
+                    message: Some("已在后台启动 SuperDownloader 并开始下载".to_string()),
+                    status: Some("launched".to_string()),
+                    app_running: Some(false),
+                    version: None,
+                    task_id: None,
+                    active_count: None,
+                    tasks: None,
+                },
+                Err(error) => BridgeResponse::err(error),
+            }
+        }
+        "openUrl" => {
+            let Some(url) = request.url.as_deref() else {
+                return BridgeResponse::err("缺少要下载的链接");
+            };
+            match extension_ipc::dispatch_open_url(url, request.source, host_executable) {
+                Ok(OpenUrlDelivery::SentToRunningApp) => BridgeResponse {
+                    ok: true,
+                    message: Some("已在 SuperDownloader 中打开解析".to_string()),
+                    status: Some("sent".to_string()),
+                    app_running: Some(true),
+                    version: None,
+                    task_id: None,
+                    active_count: None,
+                    tasks: None,
+                },
+                Ok(OpenUrlDelivery::LaunchedApp) => BridgeResponse {
+                    ok: true,
+                    message: Some("正在启动 SuperDownloader...".to_string()),
+                    status: Some("launched".to_string()),
+                    app_running: Some(false),
+                    version: None,
+                    task_id: None,
+                    active_count: None,
+                    tasks: None,
+                },
+                Err(error) => BridgeResponse::err(error),
+            }
+        }
+        "getTasks" => match extension_ipc::fetch_running_tasks(request.limit) {
+            Ok(snapshot) => BridgeResponse {
+                ok: true,
+                message: None,
+                status: Some("running".to_string()),
+                app_running: Some(true),
+                version: None,
+                task_id: None,
+                active_count: Some(snapshot.active_count),
+                tasks: Some(snapshot.tasks),
+            },
+            Err(_) => BridgeResponse {
+                ok: true,
+                message: None,
+                status: Some("offline".to_string()),
+                app_running: Some(false),
+                version: None,
+                task_id: None,
+                active_count: Some(0),
+                tasks: Some(Vec::new()),
+            },
+        },
+        "taskAction" => {
+            let Some(action) = request.action.as_deref() else {
+                return BridgeResponse::err("缺少操作类型");
+            };
+            match extension_ipc::dispatch_task_action(action, request.task_id, host_executable) {
+                Ok(()) => BridgeResponse::ok(),
+                Err(error) => BridgeResponse::err(error),
+            }
+        }
+        kind => match CookieSite::from_request_kind(kind) {
+            Some(site) => {
+                let content = to_netscape(site, &request.cookies);
+                match tauri_app_lib::browser_cookies::write_cookie_file_for_site(site, &content) {
+                    Ok(()) => BridgeResponse::ok(),
+                    Err(error) => BridgeResponse::err(format!("无法保存 Cookie 文件: {error}")),
+                }
+            }
+            None => BridgeResponse::err("不支持的请求类型"),
+        },
     }
 }
 
@@ -239,5 +398,26 @@ mod tests {
             text.as_bytes()
         );
         assert_eq!(CookieSite::from_request_kind("arbitraryCookies"), None);
+    }
+
+    #[test]
+    fn ping_and_invalid_download_requests_return_structured_responses() {
+        let fake_host = std::path::Path::new("/nonexistent/super-downloader-cookie-host");
+        let ping = handle_payload(br#"{"kind":"ping"}"#, fake_host);
+        assert!(ping.ok);
+        assert_eq!(ping.status.as_deref(), Some("connected"));
+        assert!(ping.version.is_some());
+
+        let missing_url = handle_payload(br#"{"kind":"openUrl"}"#, fake_host);
+        assert!(!missing_url.ok);
+
+        let bad_quick = handle_payload(
+            br#"{"kind":"quickDownload","url":"javascript:alert(1)"}"#,
+            fake_host,
+        );
+        assert!(!bad_quick.ok);
+
+        let missing_action = handle_payload(br#"{"kind":"taskAction"}"#, fake_host);
+        assert!(!missing_action.ok);
     }
 }

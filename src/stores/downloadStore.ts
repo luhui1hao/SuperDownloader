@@ -63,6 +63,12 @@ export interface DownloadTask {
   is_playlist: boolean;
   playlist_index: number | null;
   playlist_count: number | null;
+  group_id?: string | null;
+  group_title?: string | null;
+  group_url?: string | null;
+  group_dir?: string | null;
+  group_index?: number | null;
+  group_count?: number | null;
   status: TaskStatus;
   progress: number;
   speed: string;
@@ -120,8 +126,17 @@ export type AppUpdateResult =
       version: string;
     };
 
+export interface BrowserUrlRequest {
+  id: string;
+  url: string;
+  source?: string | null;
+  createdAt: number;
+}
+
 interface DownloadState {
   // Video info parsing
+  inputUrl: string;
+  browserHandoffSeq: number;
   videoInfo: VideoInfo | null;
   isParsing: boolean;
   parseError: string | null;
@@ -138,6 +153,9 @@ interface DownloadState {
   selectedFormat: string;
 
   // Actions
+  setInputUrl: (url: string) => void;
+  handleBrowserOpenUrl: (request: BrowserUrlRequest) => Promise<void>;
+  initBrowserExtensionListener: () => Promise<() => void>;
   parseUrl: (
     url: string,
     browser?: "chrome" | "edge" | "firefox",
@@ -161,6 +179,10 @@ interface DownloadState {
   openDownload: (taskId: string) => Promise<void>;
   revealDownload: (taskId: string) => Promise<void>;
   removeTask: (taskId: string) => Promise<void>;
+  openGroupFolder: (groupId: string) => Promise<void>;
+  cancelGroup: (groupId: string) => Promise<void>;
+  removeGroup: (groupId: string) => Promise<void>;
+  retryGroupFailed: (groupId: string) => Promise<void>;
   clearHistory: () => Promise<number>;
   clearInvalidRecords: () => Promise<number>;
   refreshTasks: () => Promise<void>;
@@ -176,6 +198,7 @@ interface DownloadState {
 
 let parseRequestId = 0;
 let taskRefreshRequestId = 0;
+const handledBrowserRequestIds = new Set<string>();
 
 function sortTasksNewestFirst(tasks: DownloadTask[]): DownloadTask[] {
   return [...tasks].sort((left, right) => right.created_at - left.created_at);
@@ -230,6 +253,8 @@ function updateInstallError(error: unknown): Error {
 }
 
 export const useDownloadStore = create<DownloadState>((set, get) => ({
+  inputUrl: "",
+  browserHandoffSeq: 0,
   videoInfo: null,
   isParsing: false,
   parseError: null,
@@ -238,6 +263,63 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   config: null,
   appVersion: null,
   selectedFormat: "best",
+
+  setInputUrl: (url: string) => set({ inputUrl: url }),
+
+  handleBrowserOpenUrl: async (request: BrowserUrlRequest) => {
+    const trimmedUrl = request?.url?.trim();
+    if (!trimmedUrl) return;
+    if (request.id && handledBrowserRequestIds.has(request.id)) {
+      return;
+    }
+    if (request.id) {
+      handledBrowserRequestIds.add(request.id);
+      if (handledBrowserRequestIds.size > 100) {
+        const oldest = handledBrowserRequestIds.values().next().value;
+        if (oldest) handledBrowserRequestIds.delete(oldest);
+      }
+    }
+    set((state) => ({
+      inputUrl: trimmedUrl,
+      browserHandoffSeq: state.browserHandoffSeq + 1,
+    }));
+    await get().parseUrl(trimmedUrl);
+  },
+
+  initBrowserExtensionListener: async () => {
+    const unlistenOpen = await listen<BrowserUrlRequest>(
+      "browser-extension-open-url",
+      (event) => {
+        void get().handleBrowserOpenUrl(event.payload);
+      }
+    );
+    const unlistenRemoved = await listen<string>(
+      "download-task-removed",
+      (event) => {
+        const removedId = event.payload;
+        if (!removedId) return;
+        set((state) => ({
+          tasks: state.tasks.filter((task) => task.id !== removedId),
+        }));
+      }
+    );
+
+    try {
+      const pending = await invoke<BrowserUrlRequest | null>(
+        "consume_pending_browser_url"
+      );
+      if (pending) {
+        void get().handleBrowserOpenUrl(pending);
+      }
+    } catch (error) {
+      console.error("Failed to consume pending browser URL:", error);
+    }
+
+    return () => {
+      unlistenOpen();
+      unlistenRemoved();
+    };
+  },
 
   parseUrl: async (url: string, browser, cookieFile) => {
     const requestId = String(++parseRequestId);
@@ -368,15 +450,16 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   startBatchDownload: async (url: string, formatId: string) => {
     try {
       const { videoInfo } = get();
-      await invoke<string>("start_batch_download", {
+      await invoke<string[]>("start_batch_download", {
         url,
         formatId,
         title: videoInfo
-          ? `${videoInfo.playlist_title || videoInfo.title} (播放列表)`
+          ? videoInfo.playlist_title || videoInfo.title
           : null,
         thumbnail: videoInfo?.thumbnail || null,
         browser: videoInfo?.browser_used || null,
         browserCookieFile: videoInfo?.browser_cookie_file || null,
+        playlistCount: videoInfo?.playlist_count ?? null,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -499,6 +582,25 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
 
   removeTask: async (taskId: string) => {
     await invoke("remove_task", { taskId });
+    await get().refreshTasks();
+  },
+
+  openGroupFolder: async (groupId: string) => {
+    await invoke("open_group_folder", { groupId });
+  },
+
+  cancelGroup: async (groupId: string) => {
+    await invoke<number>("cancel_group", { groupId });
+    await get().refreshTasks();
+  },
+
+  removeGroup: async (groupId: string) => {
+    await invoke<number>("remove_group", { groupId });
+    await get().refreshTasks();
+  },
+
+  retryGroupFailed: async (groupId: string) => {
+    await invoke<string[]>("retry_group_failed", { groupId });
     await get().refreshTasks();
   },
 

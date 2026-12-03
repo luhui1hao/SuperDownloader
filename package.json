@@ -13,7 +13,7 @@
     "package:mac": "bash scripts/package-macos.sh",
     "verify:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-sidecars.ps1 -VerifyOnly",
     "bootstrap:mac": "bash scripts/bootstrap-macos.sh",
-    "test": "vitest run && node --test browser-extension/background.test.mjs",
+    "test": "vitest run && node --test browser-extension/background.test.mjs browser-extension/site-adapters.test.mjs",
     "test:release": "node --test scripts/release-version.test.mjs scripts/release-workflow.test.mjs",
     "test:watch": "vitest",
     "dev": "vite",

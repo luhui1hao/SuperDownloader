@@ -1,23 +1,28 @@
-# SuperDownloader Chrome 自动登录同步扩展
+# SuperDownloader 浏览器扩展（Chrome / Edge）
 
-扩展会将 YouTube/Google、Instagram、X 和 Reddit 的指定会话 Cookie 通过 Chrome Native Messaging 分别保存到本机 SuperDownloader 配置目录。Reddit 同步使用 `reddit_session`。Chrome 可以一直保持打开。
+SuperDownloader 浏览器扩展（Manifest V3）提供两大核心能力：
 
-## 一次性安装
+1. **网页内一键下载**：在 YouTube（普通视频与 Shorts）、Instagram（帖子 / Reels / 轮播图）、X / Twitter、Reddit、抖音、哔哩哔哩、小红书等页面中注入原生风格下载按钮，并在其他含视频/音频或主流媒体网站右下角提供可收起的悬浮快捷按钮。点击即可唤起 SuperDownloader 桌面端并自动填充链接开始解析（若桌面端未启动则自动拉起）。
+2. **受限网站登录会话自动同步**：持续将 YouTube/Google、Instagram、X 和 Reddit 的指定会话 Cookie 通过 Chrome / Edge Native Messaging 同步至本机 SuperDownloader 配置目录。
 
-1. 在 SuperDownloader 的登录重试区域点击“连接 Chrome”。程序会注册本机同步组件，并打开 Chrome 扩展页面和扩展文件夹。
-2. 在 Chrome 扩展页面开启“开发者模式”，点击“加载已解压的扩展程序”，选择程序显示的 `browser-extension` 文件夹。如已经安装旧版扩展，重新加载或加载新版文件夹。
-3. 在 Chrome 登录要下载内容的网站。扩展会在安装、启动、Cookie 变化、切换标签页和每 5 分钟自动同步。退出登录后，会清除对应的本机会话快照。
+## 安装与连接（一次性配置）
 
-从旧版升级到 1.3.0 后，在 `chrome://extensions` 重新加载扩展并允许访问 Reddit。遇到 Reddit 分享短链要求登录时，在 Chrome 登录 Reddit 后回到应用解析同一条短链。
+1. 打开 SuperDownloader 桌面端，进入 **设置 → 网络与登录 → 浏览器扩展（Chrome / Edge）**，点击 **安装 / 连接 Chrome 扩展** 或 **安装 / 连接 Edge 扩展**。
+   - 程序会自动为 Chrome 和 Edge 注册本机 Native Messaging 桥接组件，并打开浏览器扩展管理页和 `browser-extension` 文件夹。
+2. 在打开的 `chrome://extensions/` 或 `edge://extensions/` 页面中开启 **开发者模式**，点击 **加载已解压的扩展程序**，选择 `browser-extension` 文件夹。
+   - 如已安装旧版（1.x）扩展，直接在扩展管理页点击 **重新加载** 升级到 `2.0.0`。
+3. 安装完成后，即可在浏览网页时直接点击页面内下载按钮、右键菜单或浏览器工具栏图标发送链接到 SuperDownloader。
 
-从旧版升级到 1.2.0 后，在 `chrome://extensions` 重新加载此扩展并允许新增的 X 网站访问权限。X 会话单独保存在本机 `twitter-browser-cookies.txt`，同时支持 `x.com` 和 `twitter.com` 帖子链接。已登录仍不可访问时，需检查该账号是否有权查看帖子。
+## 开发与测试
 
-安装完成后，回到 SuperDownloader 重新解析链接，或点击“使用 Chrome 登录状态”。无需关闭 Chrome，也无需手动导出 Cookie。
+- Windows 开发环境手动注册桥接组件：
 
-开发环境也可以直接注册组件：
+  ```powershell
+  .\scripts\install-youtube-cookie-bridge.ps1
+  ```
 
-   ```powershell
-   .\scripts\install-youtube-cookie-bridge.ps1
-   ```
+- 运行扩展单元测试：
 
-扩展端回归测试：`node --test browser-extension/background.test.mjs`。
+  ```bash
+  node --test browser-extension/background.test.mjs browser-extension/site-adapters.test.mjs
+  ```

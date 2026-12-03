@@ -1,13 +1,21 @@
+import { useMemo } from "react";
 import { DownloadCloud } from "lucide-react";
 import { useDownloadStore } from "@/stores/downloadStore";
+import { groupTasks } from "@/lib/taskGroups";
 import { TaskItem } from "./TaskItem";
+import { TaskGroupItem } from "./TaskGroupItem";
 import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
 
 export function TaskList() {
   const { tasks } = useDownloadStore();
-  const mediaTasks = tasks.filter(
-    (task) => task.task_type === "Video" || task.task_type === "Image"
+  const mediaTasks = useMemo(
+    () =>
+      tasks.filter(
+        (task) => task.task_type === "Video" || task.task_type === "Image"
+      ),
+    [tasks]
   );
+  const entries = useMemo(() => groupTasks(mediaTasks), [mediaTasks]);
 
   if (mediaTasks.length === 0) {
     return (
@@ -21,26 +29,31 @@ export function TaskList() {
     );
   }
 
+  const activeCount = mediaTasks.filter(
+    (t) => t.status === "Downloading" || t.status === "Pending"
+  ).length;
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <h2 className="text-sm font-medium text-muted-foreground">
-          下载任务 ({mediaTasks.length})
+          下载任务 ({entries.length}
+          {entries.length !== mediaTasks.length ? ` 组 · 共 ${mediaTasks.length} 项` : ""})
         </h2>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-muted-foreground">
-            {
-              mediaTasks.filter(
-                (t) => t.status === "Downloading" || t.status === "Pending"
-              ).length
-            } 个进行中
+            {activeCount} 个进行中
           </span>
           <ClearInvalidRecordsButton />
         </div>
       </div>
-      {mediaTasks.map((task) => (
-        <TaskItem key={task.id} task={task} />
-      ))}
+      {entries.map((entry) =>
+        entry.kind === "group" ? (
+          <TaskGroupItem key={entry.group.id} group={entry.group} />
+        ) : (
+          <TaskItem key={entry.task.id} task={entry.task} />
+        )
+      )}
     </div>
   );
 }

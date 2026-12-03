@@ -7,6 +7,7 @@ mod config;
 mod douyin_cookies;
 mod direct_file;
 mod downloader;
+pub mod extension_ipc;
 mod proxy;
 mod qbittorrent;
 mod sidecar;
@@ -27,6 +28,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DownloadManager::new())
         .setup(|app| {
+            browser_session_bridge::ensure_native_host_registered();
+            match extension_ipc::start_server(app.handle().clone()) {
+                Ok(ipc_state) => {
+                    app.manage(ipc_state);
+                }
+                Err(error) => {
+                    eprintln!("Warning: {error}");
+                }
+            }
             if crate::config::AppConfig::load().auto_update_ytdlp {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -39,6 +49,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::parse_url,
             commands::setup_chrome_session_bridge,
+            commands::consume_pending_browser_url,
             commands::cancel_parse,
             commands::update_ytdlp,
             commands::start_download,
@@ -60,6 +71,10 @@ pub fn run() {
             commands::open_download,
             commands::reveal_download,
             commands::remove_task,
+            commands::open_group_folder,
+            commands::cancel_group,
+            commands::remove_group,
+            commands::retry_group_failed,
             commands::clear_history,
             commands::clear_invalid_records,
             commands::get_config,
@@ -79,6 +94,9 @@ pub fn run() {
             api.prevent_exit();
             let app_handle = app_handle.clone();
             tauri::async_runtime::spawn(async move {
+                if let Some(ipc_state) = app_handle.try_state::<extension_ipc::ExtensionIpcState>() {
+                    ipc_state.shutdown();
+                }
                 app_handle.state::<DownloadManager>().shutdown().await;
                 app_handle.exit(code.unwrap_or(0));
             });

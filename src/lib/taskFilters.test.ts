@@ -74,6 +74,15 @@ describe("history task filters", () => {
     expect(filterHistoryTasks(tasks, { ...defaults, query: "bilibili" })).toHaveLength(1);
     expect(filterHistoryTasks(tasks, { ...defaults, query: "release.zip" })[0].id).toBe("archive");
     expect(filterHistoryTasks(tasks, { ...defaults, query: "ubuntu.ISO" })[0].id).toBe("ubuntu");
+
+    const grouped = [
+      task("ep1", {
+        group_id: "g1",
+        group_title: "Rust 入门系列",
+        group_dir: "/Downloads/Rust 入门系列",
+      }),
+    ];
+    expect(filterHistoryTasks(grouped, { ...defaults, query: "入门系列" })).toHaveLength(1);
   });
 
   it("combines task type and terminal status filters", () => {

@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = fs.readFileSync(new URL('./site-adapters.js', import.meta.url), 'utf8');
+const context = vm.createContext({ URL });
+vm.runInContext(source, context);
+const Adapters = context.SuperDownloaderAdapters;
+
+test('detects all dedicated sites and known fallback media platforms', () => {
+  assert.equal(Adapters.detectSite('https://www.youtube.com/watch?v=abc'), 'youtube');
+  assert.equal(Adapters.detectSite('https://www.instagram.com/p/C12345/'), 'instagram');
+  assert.equal(Adapters.detectSite('https://x.com/alice/status/12345'), 'twitter');
+  assert.equal(Adapters.detectSite('https://www.reddit.com/r/videos/comments/abc/title/'), 'reddit');
+  assert.equal(Adapters.detectSite('https://www.douyin.com/video/7123456789'), 'douyin');
+  assert.equal(Adapters.detectSite('https://www.bilibili.com/video/BV1xx411c7mD'), 'bilibili');
+  assert.equal(Adapters.detectSite('https://www.xiaohongshu.com/explore/65abc123'), 'xiaohongshu');
+  assert.equal(Adapters.detectSite('https://www.tiktok.com/@user/video/123'), 'fallback-known');
+  assert.equal(Adapters.detectSite('https://vimeo.com/123456'), 'fallback-known');
+  assert.equal(Adapters.detectSite('https://example.com/page'), 'generic');
+  assert.equal(Adapters.detectSite('chrome://extensions/'), 'unsupported');
+});
+
+test('resolves canonical URLs per platform while preserving essential parameters', () => {
+  assert.equal(
+    Adapters.resolveYouTubeUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&pp=ygU'),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123'
+  );
+  assert.equal(
+    Adapters.resolveYouTubeUrl('https://www.youtube.com/shorts/abcDEF123?feature=share'),
+    'https://www.youtube.com/shorts/abcDEF123'
+  );
+  assert.equal(
+    Adapters.resolveInstagramUrl('https://www.instagram.com/', '/p/Cx12345/', 3),
+    'https://www.instagram.com/p/Cx12345/?img_index=3'
+  );
+  assert.equal(
+    Adapters.resolveTwitterUrl('https://x.com/home', '/alice/status/9876543210/photo/1'),
+    'https://x.com/alice/status/9876543210'
+  );
+  assert.equal(
+    Adapters.resolveRedditUrl('https://www.reddit.com/', '/r/aww/comments/xyz123/cute_cat/'),
+    'https://www.reddit.com/r/aww/comments/xyz123/cute_cat/'
+  );
+  assert.equal(
+    Adapters.resolveDouyinUrl('https://www.douyin.com/discover?modal_id=7333444555666'),
+    'https://www.douyin.com/video/7333444555666'
+  );
+  assert.equal(
+    Adapters.resolveBilibiliUrl('https://www.bilibili.com/video/BV1xx411c7mD/?p=2&spm_id_from=333'),
+    'https://www.bilibili.com/video/BV1xx411c7mD/?p=2'
+  );
+  assert.equal(
+    Adapters.resolveXiaohongshuUrl('https://www.xiaohongshu.com/explore/65abc?xsec_token=tok123&extra=1'),
+    'https://www.xiaohongshu.com/explore/65abc?xsec_token=tok123'
+  );
+});
+
+test('controls universal fallback floating button visibility accurately', () => {
+  assert.equal(
+    Adapters.shouldShowFallbackButton({
+      site: 'fallback-known',
+      href: 'https://www.tiktok.com/@a/video/1',
+      hasMediaElement: false,
+      inlineButtonCount: 0,
+      fallbackEnabled: true,
+    }),
+    true
+  );
+  assert.equal(
+    Adapters.shouldShowFallbackButton({
+      site: 'generic',
+      href: 'https://example.com/article',
+      hasMediaElement: false,
+      inlineButtonCount: 0,
+      fallbackEnabled: true,
+    }),
+    false
+  );
+  assert.equal(
+    Adapters.shouldShowFallbackButton({
+      site: 'generic',
+      href: 'https://example.com/player',
+      hasMediaElement: true,
+      inlineButtonCount: 0,
+      fallbackEnabled: true,
+    }),
+    true
+  );
+  assert.equal(
+    Adapters.shouldShowFallbackButton({
+      site: 'youtube',
+      href: 'https://www.youtube.com/watch?v=abc',
+      hasMediaElement: true,
+      inlineButtonCount: 1,
+      fallbackEnabled: true,
+    }),
+    false
+  );
+  assert.equal(
+    Adapters.shouldShowFallbackButton({
+      site: 'youtube',
+      href: 'https://www.youtube.com/watch?v=abc',
+      hasMediaElement: true,
+      inlineButtonCount: 0,
+      fallbackEnabled: false,
+    }),
+    true
+  );
+});
+
+test('content.js avoids innerHTML so Trusted Types sites like X and YouTube never throw', () => {
+  const contentSource = fs.readFileSync(new URL('./content.js', import.meta.url), 'utf8');
+  assert.equal(/\.(innerHTML|outerHTML)\s*=/.test(contentSource), false);
+  assert.equal(/insertAdjacentHTML\s*\(/.test(contentSource), false);
+});

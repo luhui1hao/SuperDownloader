@@ -6,11 +6,17 @@ import { useDownloadStore } from "@/stores/downloadStore";
  * and loads configuration on mount.
  */
 export function useDownloader() {
-  const { initProgressListener, loadConfig, refreshTasks } = useDownloadStore();
+  const {
+    initProgressListener,
+    initBrowserExtensionListener,
+    loadConfig,
+    refreshTasks,
+  } = useDownloadStore();
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let unlistenBrowser: (() => void) | undefined;
 
     void loadConfig();
     void initProgressListener()
@@ -29,11 +35,24 @@ export function useDownloader() {
         }
       });
 
+    void initBrowserExtensionListener()
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlistenBrowser = fn;
+      })
+      .catch((error) => {
+        console.error("Failed to initialize browser extension listener:", error);
+      });
+
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenBrowser?.();
     };
-  }, [initProgressListener, loadConfig, refreshTasks]);
+  }, [initBrowserExtensionListener, initProgressListener, loadConfig, refreshTasks]);
 
   useEffect(() => {
     const refresh = () => void refreshTasks();
