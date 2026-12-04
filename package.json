@@ -1,7 +1,7 @@
 {
   "name": "super-downloader",
   "private": true,
-  "version": "0.2.4",
+  "version": "0.2.5",
   "type": "module",
   "scripts": {
     "prepare:sidecars": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-sidecars.ps1",

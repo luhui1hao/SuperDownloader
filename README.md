@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.2.4-d97757?style=flat-square" alt="App Version v0.2.4" />
+    <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="App Version v0.2.5" />
     <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="Browser Extension v2.1.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -80,13 +80,13 @@
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Desktop App** | `v0.2.4` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
+| **Desktop App** | `v0.2.5` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
 | **Chrome Extension** | `v2.1.0` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
 
-- **Latest (`master`)**:
+- **`v0.2.5`**:
   - Added X (Twitter) direct original-image & GIF extraction and fast direct-link downloads.
   - Added browser extension one-click silent downloads, task grouping, and automatic extension sync / reveal folder.
   - Refreshed app & extension icons, UI polish, and macOS overlay titlebar (`titleBarStyle: "Overlay"`).

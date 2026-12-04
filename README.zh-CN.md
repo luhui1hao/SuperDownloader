@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.2.4-d97757?style=flat-square" alt="桌面端版本 v0.2.4" />
+    <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="桌面端版本 v0.2.5" />
     <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.1.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -80,13 +80,13 @@
 
 | 组件 | 当前版本 | 说明 |
 | --- | --- | --- |
-| **桌面客户端** | `v0.2.4` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
+| **桌面客户端** | `v0.2.5` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
 | **Chrome 扩展** | `v2.1.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
 ### 近期更新日志
 
-- **最新主分支（`master`）**：
+- **`v0.2.5`**：
   - 新增 X (Twitter) 原图与 GIF 极速直链解析与批量分组下载。
   - 新增浏览器扩展一键后台静默下载、实时队列弹窗以及扩展目录自动同步 / 快速定位。
   - 全新应用与扩展图标、界面视觉升级，以及 macOS 沉浸式标题栏（`Overlay`）。
