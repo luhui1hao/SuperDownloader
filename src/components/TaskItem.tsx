@@ -163,7 +163,7 @@ export function TaskItem({ task }: { task: DownloadTask }) {
   return (
     <div
       onContextMenu={onContextMenu}
-      className="group rounded-xl border bg-card p-3 transition-all hover:shadow-sm"
+      className="group rounded-2xl border bg-card p-3.5 transition-colors hover:border-foreground/15"
     >
       <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
         {task.thumbnail ? (

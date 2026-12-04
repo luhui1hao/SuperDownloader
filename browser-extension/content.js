@@ -6,7 +6,9 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SETTINGS_STORAGE_KEY = "sd_extension_settings";
+  const TWITTER_DOWNLOADED_STORAGE_KEY = "sd_twitter_downloaded_posts";
   const BUTTON_HOST_ATTR = "data-sd-button-host";
+  const TWITTER_POST_ID_ATTR = "data-sd-twitter-post-id";
   const FLOATING_HOST_ID = "sd-ext-floating-host";
   const TOAST_HOST_ID = "sd-ext-toast-host";
 
@@ -27,7 +29,31 @@
       svg.appendChild(el);
     };
 
-    if (kind === "loading") {
+    if (kind === "twitter-loading") {
+      svg.setAttribute("class", "sd-icon sd-spin");
+      svg.setAttribute("stroke", "#1d9bf0");
+      add("circle", { cx: "12", cy: "12", r: "9", "stroke-width": "2.6", opacity: "0.28" });
+      add("path", { d: "M12 3a9 9 0 0 1 9 9", "stroke-width": "2.6" });
+    } else if (kind === "twitter-completed") {
+      svg.setAttribute("class", "sd-icon");
+      svg.setAttribute("stroke", "#1d9bf0");
+      svg.setAttribute("stroke-width", "2.1");
+      add("path", { d: "M21 15v3.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5V15" });
+      add("polyline", { points: "7.5 10.5 11 14 18.5 5.5", "stroke-width": "2.3" });
+    } else if (kind === "twitter-failed") {
+      svg.setAttribute("class", "sd-icon");
+      svg.setAttribute("stroke", "#f4212e");
+      svg.setAttribute("stroke-width", "2.1");
+      add("circle", { cx: "12", cy: "12", r: "9.5" });
+      add("line", { x1: "12", y1: "7.5", x2: "12", y2: "13" });
+      add("circle", { cx: "12", cy: "16.5", r: "0.9", fill: "#f4212e", stroke: "none" });
+    } else if (kind === "twitter-idle") {
+      svg.setAttribute("class", "sd-icon");
+      svg.setAttribute("stroke-width", "1.95");
+      add("path", { d: "M21 15v3.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5V15" });
+      add("polyline", { points: "7.5 10 12 14.5 16.5 10" });
+      add("line", { x1: "12", y1: "14.5", x2: "12", y2: "3.5" });
+    } else if (kind === "loading") {
       svg.setAttribute("class", "sd-icon sd-spin");
       svg.setAttribute("stroke-width", "2.2");
       add("path", { d: "M21 12a9 9 0 1 1-6.219-8.56" });
@@ -131,22 +157,47 @@
     .v-instagram .sd-icon { width: 22px; height: 22px; }
 
     /* X / Twitter tweet action icon */
+    :host([data-sd-button-host="twitter"]) {
+      margin-left: 2px;
+      order: 99;
+    }
     .v-twitter {
-      width: 34px;
-      height: 34px;
-      border-radius: 999px;
-      color: rgb(83, 100, 113);
+      width: var(--sd-x-btn-size, 36px);
+      height: var(--sd-x-btn-size, 36px);
+      border-radius: 9999px;
+      color: var(--sd-x-color, rgb(83, 100, 113));
     }
     .v-twitter:hover {
       color: rgb(29, 155, 240);
-      background: rgba(29, 155, 240, 0.12);
+      background: rgba(29, 155, 240, 0.1);
     }
-    .v-twitter.dark { color: rgb(113, 118, 123); }
+    .v-twitter:active {
+      background: rgba(29, 155, 240, 0.2);
+    }
+    .v-twitter.dark {
+      color: var(--sd-x-color, rgb(113, 118, 123));
+    }
     .v-twitter.dark:hover {
       color: rgb(29, 155, 240);
-      background: rgba(29, 155, 240, 0.15);
+      background: rgba(29, 155, 240, 0.12);
     }
-    .v-twitter .sd-icon { width: 18px; height: 18px; }
+    .v-twitter.dark:active {
+      background: rgba(29, 155, 240, 0.22);
+    }
+    .v-twitter.is-completed {
+      color: rgb(29, 155, 240);
+    }
+    .v-twitter.is-completed:hover {
+      color: rgb(29, 155, 240);
+      background: rgba(29, 155, 240, 0.12);
+    }
+    .v-twitter.is-failed {
+      color: rgb(244, 33, 46);
+    }
+    .v-twitter .sd-icon {
+      width: var(--sd-x-icon-size, 18.75px);
+      height: var(--sd-x-icon-size, 18.75px);
+    }
 
     /* Reddit pill button */
     .v-reddit {
@@ -327,6 +378,7 @@
     clickMode: "quick",
     disabledHosts: [],
   };
+  let downloadedTwitterPostIds = new Set();
   let floatingDismissedForSession = false;
   let lastHref = location.href;
   let scanTimer = null;
@@ -368,11 +420,17 @@
     return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches || false;
   }
 
-  function dispatchDownload(url, { source, title, forcePicker = false } = {}) {
+  function dispatchDownload(url, { source, title, forcePicker = false, directMedia } = {}) {
     const usePicker = forcePicker || settings.clickMode === "picker";
     const payload = usePicker
       ? { type: "openInSuperDownloader", url, source }
-      : { type: "quickDownload", url, title: title || document.title || "", source };
+      : {
+          type: "quickDownload",
+          url,
+          title: title || document.title || "",
+          source,
+          ...(Array.isArray(directMedia) && directMedia.length > 0 ? { directMedia } : {}),
+        };
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage(payload, (response) => {
@@ -473,6 +531,12 @@
     };
 
     setVisual("idle");
+
+    const stopCardNavigation = (event) => {
+      event.stopPropagation();
+    };
+    btn.addEventListener("pointerdown", stopCardNavigation);
+    btn.addEventListener("mousedown", stopCardNavigation);
 
     btn.addEventListener("click", async (event) => {
       event.preventDefault();
@@ -604,66 +668,545 @@
   }
 
   // --- Site 3: X / Twitter ---
-  function findTweetActionBar(article) {
-    const anchor = article.querySelector(
-      '[data-testid="bookmark"], [data-testid="removeBookmark"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="reply"]'
-    );
-    const group = anchor?.closest('[role="group"]');
-    if (group && article.contains(group)) return group;
+  const TWITTER_EMBEDDED_FRAME_SELECTOR = '[data-slot="embedded-tweet-frame"]';
+  const TWITTER_QUOTED_SELECTOR =
+    '[data-slot="embedded-tweet-frame"], div[tabindex="0"][role="link"]';
 
-    const groups = article.querySelectorAll('[role="group"]');
-    return groups.length > 0 ? groups[groups.length - 1] : null;
-  }
-
-  function findTweetStatusHref(article) {
-    const timeLink = article.querySelector("time")?.closest('a[href*="/status/"]');
-    if (timeLink) return timeLink.getAttribute("href");
-    const statusLink = article.querySelector('a[href*="/status/"]');
-    if (statusLink) return statusLink.getAttribute("href");
-    if (/\/status\/\d+/.test(location.pathname)) return location.pathname;
-    return null;
-  }
-
-  function tweetHasDownloadableMedia(article, statusHref) {
-    if (
-      article.querySelector(
-        '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, [data-testid="card.wrapper"], img[src*="pbs.twimg.com/media"], img[src*="pbs.twimg.com/ext_tw_video_thumb"], img[src*="pbs.twimg.com/amplify_video_thumb"], a[href*="/photo/"], a[href*="/video/"]'
-      )
-    ) {
+  function isInsideQuotedTweet(element, article) {
+    if (!element || !article) return false;
+    const quoted = element.closest?.(TWITTER_QUOTED_SELECTOR);
+    if (quoted && quoted !== article && article.contains(quoted)) {
       return true;
     }
-    if (statusHref && /\/status\/\d+/.test(location.pathname)) {
-      try {
-        const normalized = new URL(statusHref, location.origin).pathname;
-        return location.pathname.startsWith(normalized);
-      } catch {
-        return false;
-      }
+    const closestArticle = element.closest?.("article");
+    if (closestArticle && closestArticle !== article && article.contains(closestArticle)) {
+      return true;
     }
     return false;
   }
 
-  function injectTwitter() {
-    const articles = document.querySelectorAll('article[data-testid="tweet"]');
-    for (const article of articles) {
-      const actionGroup = findTweetActionBar(article);
-      if (!actionGroup || hasHostInside(actionGroup, "twitter")) continue;
-      const statusHref = findTweetStatusHref(article);
-      if (!statusHref || !tweetHasDownloadableMedia(article, statusHref)) continue;
+  function queryElementsDeep(root, selector, { excludeQuotedFrom = null } = {}) {
+    const results = [];
+    const visited = new Set();
 
-      const btn = createInlineButton({
-        variant: "twitter",
-        source: "twitter",
-        title: "一键后台下载此推文媒体（按住 Option/Alt 点击可选画质）",
-        resolveUrl: () => Adapters.resolveTwitterUrl(location.href, statusHref),
-        resolveTitle: () => {
-          const text = article.querySelector('[data-testid="tweetText"]')?.textContent?.trim();
-          const author = article.querySelector('[data-testid="User-Name"]')?.textContent?.split("·")[0]?.trim();
-          return (text || author || document.title || "").slice(0, 120);
-        },
-      });
-      actionGroup.appendChild(btn);
+    const walk = (node, inheritedQuoted) => {
+      if (!node || visited.has(node)) return;
+      visited.add(node);
+
+      const isEl = node.nodeType === 1;
+      let inQuoted = inheritedQuoted;
+      if (isEl && node !== root) {
+        if (node.hasAttribute?.(BUTTON_HOST_ATTR)) return;
+        if (excludeQuotedFrom) {
+          if (
+            node.matches?.(TWITTER_QUOTED_SELECTOR) ||
+            (node.tagName === "ARTICLE" && node !== excludeQuotedFrom)
+          ) {
+            inQuoted = true;
+          }
+        }
+        if (!inQuoted && node.matches?.(selector)) {
+          results.push(node);
+        }
+      }
+
+      if (isEl && node.shadowRoot) {
+        walk(node.shadowRoot, inQuoted);
+      }
+
+      const children = node.children || [];
+      for (let i = 0; i < children.length; i += 1) {
+        walk(children[i], inQuoted);
+      }
+    };
+
+    walk(root, false);
+    return results;
+  }
+
+  function findTweetActionBar(container) {
+    const anchor = container.querySelector(
+      '[data-engagement-action="share"], [data-engagement-action="bookmark"], [data-engagement-action="like"], [data-engagement-action="retweet"], [data-engagement-action="reply"], [data-testid="bookmark"], [data-testid="removeBookmark"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="reply"]'
+    );
+    const group = anchor?.closest('[role="group"]');
+    if (group && container.contains(group) && !isInsideQuotedTweet(group, container)) {
+      return group;
     }
+
+    const groups = Array.from(container.querySelectorAll('[role="group"]')).filter(
+      (g) => !isInsideQuotedTweet(g, container)
+    );
+    return groups.length > 0 ? groups[groups.length - 1] : null;
+  }
+
+  function findTweetStatusHref(article) {
+    const times = Array.from(article.querySelectorAll("time"));
+    for (const timeEl of times) {
+      if (isInsideQuotedTweet(timeEl, article)) continue;
+      const timeLink = timeEl.closest('a[href*="/status/"]');
+      if (timeLink && !isInsideQuotedTweet(timeLink, article)) {
+        return timeLink.getAttribute("href");
+      }
+    }
+
+    const statusLinks = Array.from(article.querySelectorAll('a[href*="/status/"]')).filter(
+      (link) => !isInsideQuotedTweet(link, article)
+    );
+    const pureStatusLink = statusLinks.find((link) => {
+      const href = link.getAttribute("href") || "";
+      return /^\/(?:[A-Za-z0-9_]+|i\/web)\/status\/\d+(?:[?#]|$)/.test(href);
+    });
+    if (pureStatusLink) return pureStatusLink.getAttribute("href");
+    if (statusLinks.length > 0) return statusLinks[0].getAttribute("href");
+
+    const wrapperHref = article.parentElement?.getAttribute("data-href");
+    if (wrapperHref && /\/status\/\d+/.test(wrapperHref)) return wrapperHref;
+
+    if (/\/status\/\d+/.test(location.pathname)) return location.pathname;
+    return null;
+  }
+
+  function findTweetShareButton(actionGroup) {
+    const explicit = actionGroup.querySelector(
+      'button[data-engagement-action="share"], [data-engagement-action="share"] button, button[data-testid="share"], button[aria-label*="Share"], button[aria-label*="分享"], button[aria-label*="共有"], button[aria-label*="共享"]'
+    );
+    if (explicit) return explicit;
+    const buttons = Array.from(actionGroup.querySelectorAll("button"));
+    for (let i = buttons.length - 1; i >= 0; i -= 1) {
+      const testId = buttons[i].getAttribute("data-testid") || "";
+      const action =
+        buttons[i].getAttribute("data-engagement-action") ||
+        buttons[i].closest("[data-engagement-action]")?.getAttribute("data-engagement-action") ||
+        "";
+      if (
+        ![
+          "reply",
+          "retweet",
+          "unretweet",
+          "like",
+          "unlike",
+          "bookmark",
+          "removeBookmark",
+          "generic",
+        ].includes(testId || action)
+      ) {
+        return buttons[i];
+      }
+    }
+    return buttons.length > 0 ? buttons[buttons.length - 1] : null;
+  }
+
+  function insertTwitterButton(actionGroup, host, shareBtn) {
+    if (shareBtn && actionGroup.contains(shareBtn)) {
+      const bookmarkBtn = actionGroup.querySelector(
+        '[data-engagement-action="bookmark"], [data-testid="bookmark"], [data-testid="removeBookmark"]'
+      );
+      let shareWrapper = shareBtn;
+      while (
+        shareWrapper.parentElement &&
+        shareWrapper.parentElement !== actionGroup &&
+        (!bookmarkBtn || !shareWrapper.parentElement.contains(bookmarkBtn))
+      ) {
+        shareWrapper = shareWrapper.parentElement;
+      }
+      const parent = shareWrapper.parentElement;
+      if (parent && actionGroup.contains(parent)) {
+        parent.insertBefore(host, shareWrapper.nextSibling);
+        return;
+      }
+    }
+    actionGroup.appendChild(host);
+  }
+
+  function detectNativeTwitterMetrics(actionGroup, shareBtn) {
+    const target =
+      shareBtn?.querySelector("svg") ||
+      shareBtn ||
+      actionGroup.querySelector(
+        '[data-engagement-action="bookmark"] svg, [data-engagement-action="reply"] svg, [data-testid="bookmark"] svg, [data-testid="reply"] svg'
+      );
+    let color = null;
+    let btnSize = null;
+    let iconSize = null;
+
+    if (target) {
+      try {
+        const computed = getComputedStyle(target).color;
+        if (computed && computed !== "rgba(0, 0, 0, 0)" && computed !== "transparent") {
+          color = computed;
+        }
+      } catch {
+        // Fallback to CSS default color.
+      }
+    }
+    if (shareBtn) {
+      try {
+        const rect = shareBtn.getBoundingClientRect();
+        if (rect.width >= 30 && rect.width <= 46) {
+          btnSize = `${Math.round(rect.width)}px`;
+          iconSize = rect.width >= 39 ? "20px" : "18.75px";
+        }
+      } catch {
+        // Fallback to CSS default size.
+      }
+    }
+    return { color, btnSize, iconSize };
+  }
+
+  function inspectTwitterArticle(article, statusInfo) {
+    const directCandidates = [];
+    const seenKeys = new Set();
+    let hasVideo = false;
+    let hasCard = false;
+    let hasSensitiveInterstitial = false;
+
+    const addDirect = (entry) => {
+      if (!entry || !entry.url || seenKeys.has(entry.key)) return;
+      seenKeys.add(entry.key);
+      directCandidates.push(entry);
+    };
+
+    const allImgs = queryElementsDeep(article, "img[src]", { excludeQuotedFrom: article });
+    for (const img of allImgs) {
+      const src = img.getAttribute("src") || img.src || "";
+      if (!src) continue;
+      if (
+        src.includes("pbs.twimg.com/profile_images/") ||
+        src.includes("pbs.twimg.com/emoji/") ||
+        src.includes("abs-0.twimg.com/emoji/")
+      ) {
+        continue;
+      }
+
+      const gif = Adapters.normalizeTwitterGifUrl(src);
+      if (gif) {
+        addDirect(gif);
+        continue;
+      }
+
+      if (
+        src.includes("/ext_tw_video_thumb/") ||
+        src.includes("/amplify_video_thumb/") ||
+        src.includes("/amplify_tw_video_thumb/")
+      ) {
+        hasVideo = true;
+        continue;
+      }
+
+      if (src.includes("pbs.twimg.com/media/")) {
+        if (
+          img.closest?.('div[data-testid="previewInterstitial"]') ||
+          img.closest?.('div[data-testid="videoPlayer"]') ||
+          img.closest?.('[data-testid="card.wrapper"]')
+        ) {
+          if (img.closest?.('div[data-testid="videoPlayer"]')) {
+            hasVideo = true;
+          }
+          continue;
+        }
+        addDirect(Adapters.normalizeTwitterImageUrl(src));
+      }
+    }
+
+    const videos = queryElementsDeep(article, "video", { excludeQuotedFrom: article });
+    for (const video of videos) {
+      const srcCandidates = [
+        video.getAttribute("src"),
+        video.src,
+        video.currentSrc,
+        ...Array.from(video.querySelectorAll("source")).map((el) => el.getAttribute("src") || el.src),
+      ].filter(Boolean);
+      let matchedGif = false;
+      for (const src of srcCandidates) {
+        const gif = Adapters.normalizeTwitterGifUrl(src);
+        if (gif) {
+          addDirect({
+            ...gif,
+            thumbnail:
+              video.poster && video.poster.startsWith("https://pbs.twimg.com/")
+                ? video.poster
+                : gif.thumbnail,
+          });
+          matchedGif = true;
+          break;
+        }
+      }
+      if (!matchedGif && video.poster) {
+        const gifFromPoster = Adapters.normalizeTwitterGifUrl(video.poster);
+        if (gifFromPoster) {
+          addDirect(gifFromPoster);
+          matchedGif = true;
+        }
+      }
+      if (!matchedGif) {
+        hasVideo = true;
+      }
+    }
+
+    for (const interstitial of article.querySelectorAll('div[data-testid="previewInterstitial"]')) {
+      if (!isInsideQuotedTweet(interstitial, article)) {
+        hasSensitiveInterstitial = true;
+        break;
+      }
+    }
+
+    for (const card of article.querySelectorAll('[data-testid="card.wrapper"]')) {
+      if (!isInsideQuotedTweet(card, article)) {
+        hasCard = true;
+        break;
+      }
+    }
+
+    const canDirectDownload =
+      !hasVideo &&
+      !hasCard &&
+      directCandidates.length > 0 &&
+      !(hasSensitiveInterstitial && directCandidates.length === 0);
+
+    const directMedia = canDirectDownload
+      ? directCandidates.map((item, idx) => ({
+          url: item.url,
+          mediaType: item.mediaType,
+          filename: Adapters.buildTwitterDirectFilename({
+            userId: statusInfo?.userId,
+            postId: statusInfo?.postId,
+            mediaType: item.mediaType,
+            index: idx + 1,
+            ext: item.ext,
+          }),
+          ...(item.thumbnail ? { thumbnail: item.thumbnail } : {}),
+        }))
+      : [];
+
+    let hasDownloadableMedia =
+      directCandidates.length > 0 || hasVideo || hasCard || hasSensitiveInterstitial;
+
+    if (!hasDownloadableMedia) {
+      const hasPhotoOrVideoLink = Array.from(
+        article.querySelectorAll('a[href*="/photo/"], a[href*="/video/"]')
+      ).some((el) => !isInsideQuotedTweet(el, article));
+      if (
+        hasPhotoOrVideoLink ||
+        article.querySelector(
+          '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, [data-testid="card.wrapper"]'
+        )
+      ) {
+        hasDownloadableMedia = true;
+      }
+    }
+
+    if (!hasDownloadableMedia && statusInfo) {
+      const pageStatus = Adapters.parseTwitterStatusUrl(location.href);
+      if (pageStatus && pageStatus.postId === statusInfo.postId) {
+        hasDownloadableMedia = true;
+      }
+    }
+
+    return {
+      hasDownloadableMedia,
+      directMedia,
+    };
+  }
+
+  function resolveTweetTitle(article, statusInfo) {
+    const legacyText = article.querySelector('[data-testid="tweetText"]')?.textContent?.trim();
+    const modernText = Array.from(
+      article.querySelectorAll('div[dir="auto"].whitespace-pre-wrap, div[lang][dir="auto"]')
+    )
+      .find((el) => !isInsideQuotedTweet(el, article) && el.textContent?.trim())
+      ?.textContent?.trim();
+    const legacyAuthor = article
+      .querySelector('[data-testid="User-Name"]')
+      ?.textContent?.split("·")[0]
+      ?.trim();
+    const fallback = statusInfo ? `@${statusInfo.userId} - ${statusInfo.postId}` : document.title;
+    return (legacyText || modernText || legacyAuthor || fallback || "").slice(0, 120);
+  }
+
+  function syncTwitterButtonStates() {
+    document
+      .querySelectorAll(`[${BUTTON_HOST_ATTR}="twitter"][${TWITTER_POST_ID_ATTR}]`)
+      .forEach((host) => {
+        if (typeof host.__sdSyncState === "function") {
+          host.__sdSyncState();
+        }
+      });
+  }
+
+  function createTwitterActionButton({ article, actionGroup, statusInfo, shareBtn, canDirect }) {
+    const host = document.createElement("span");
+    host.setAttribute(BUTTON_HOST_ATTR, "twitter");
+    host.setAttribute(TWITTER_POST_ID_ATTR, statusInfo.postId);
+
+    const applyNativeMetrics = () => {
+      const { color, btnSize, iconSize } = detectNativeTwitterMetrics(actionGroup, shareBtn);
+      if (color) host.style.setProperty("--sd-x-color", color);
+      if (btnSize) host.style.setProperty("--sd-x-btn-size", btnSize);
+      if (iconSize) host.style.setProperty("--sd-x-icon-size", iconSize);
+    };
+    applyNativeMetrics();
+
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = INLINE_STYLES;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `v-twitter${isDarkPage() ? " dark" : ""}`;
+
+    let currentState = downloadedTwitterPostIds.has(statusInfo.postId) ? "completed" : "idle";
+    let failResetTimer = null;
+
+    const titleForState = (state) => {
+      if (state === "completed") {
+        return "已下载此推文媒体（点击重新下载，按住 Option/Alt 可选画质）";
+      }
+      if (state === "loading") {
+        return "正在加入 SuperDownloader 下载队列...";
+      }
+      if (state === "failed") {
+        return "下载发送失败，点击重试";
+      }
+      return canDirect
+        ? "一键直链秒下此推文图片/GIF（按住 Option/Alt 可选画质）"
+        : "一键后台下载此推文媒体（按住 Option/Alt 可选画质）";
+    };
+
+    const setVisual = (state) => {
+      currentState = state;
+      const iconKind =
+        state === "loading"
+          ? "twitter-loading"
+          : state === "completed"
+            ? "twitter-completed"
+            : state === "failed"
+              ? "twitter-failed"
+              : "twitter-idle";
+      btn.classList.toggle("is-completed", state === "completed");
+      btn.classList.toggle("is-failed", state === "failed");
+      btn.disabled = state === "loading";
+      const label = titleForState(state);
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.replaceChildren(createSvgIcon(iconKind));
+    };
+
+    host.__sdSyncState = () => {
+      if (currentState === "loading") return;
+      applyNativeMetrics();
+      btn.classList.toggle("dark", isDarkPage());
+      const isDownloaded = downloadedTwitterPostIds.has(statusInfo.postId);
+      if (isDownloaded && currentState !== "completed") {
+        setVisual("completed");
+      }
+    };
+
+    setVisual(currentState);
+
+    const stopCardNavigation = (event) => {
+      event.stopPropagation();
+    };
+    btn.addEventListener("pointerdown", stopCardNavigation);
+    btn.addEventListener("mousedown", stopCardNavigation);
+
+    btn.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (currentState === "loading") return;
+      if (failResetTimer) {
+        clearTimeout(failResetTimer);
+        failResetTimer = null;
+      }
+
+      const wasDownloaded = downloadedTwitterPostIds.has(statusInfo.postId);
+      const latestInspection = inspectTwitterArticle(article, statusInfo);
+      const usePicker = Boolean(event.altKey) || settings.clickMode === "picker";
+      const directMedia = usePicker ? undefined : latestInspection.directMedia;
+      const titleHint = resolveTweetTitle(article, statusInfo);
+
+      setVisual("loading");
+      const result = await dispatchDownload(statusInfo.canonicalUrl, {
+        source: "twitter",
+        title: titleHint,
+        forcePicker: Boolean(event.altKey),
+        directMedia,
+      });
+
+      if (result.ok) {
+        downloadedTwitterPostIds.add(statusInfo.postId);
+        if (usePicker) {
+          try {
+            chrome.runtime.sendMessage({
+              type: "markTwitterPostDownloaded",
+              postId: statusInfo.postId,
+            });
+          } catch {
+            // Ignore extension context errors.
+          }
+        }
+        setVisual("completed");
+        syncTwitterButtonStates();
+        showToast(
+          wasDownloaded
+            ? `重新下载：${result.message || "已加入下载队列"}`
+            : result.message || "已加入后台下载队列"
+        );
+      } else {
+        setVisual("failed");
+        showToast(result.message || "发送失败，请检查桌面端连接", true);
+        failResetTimer = setTimeout(() => {
+          failResetTimer = null;
+          setVisual(downloadedTwitterPostIds.has(statusInfo.postId) ? "completed" : "idle");
+        }, 2800);
+      }
+    });
+
+    shadow.append(style, btn);
+    return host;
+  }
+
+  function injectTwitterContainer(container, fallbackStatusInfo = null) {
+    const actionGroup = findTweetActionBar(container);
+    if (!actionGroup || hasHostInside(actionGroup, "twitter")) return;
+
+    const statusHref = findTweetStatusHref(container);
+    const statusInfo =
+      (statusHref ? Adapters.parseTwitterStatusUrl(location.href, statusHref) : null) ||
+      fallbackStatusInfo;
+    if (!statusInfo) return;
+
+    const inspection = inspectTwitterArticle(container, statusInfo);
+    if (!inspection.hasDownloadableMedia) return;
+
+    const shareBtn = findTweetShareButton(actionGroup);
+    const btn = createTwitterActionButton({
+      article: container,
+      actionGroup,
+      statusInfo,
+      shareBtn,
+      canDirect: inspection.directMedia.length > 0,
+    });
+    insertTwitterButton(actionGroup, btn, shareBtn);
+  }
+
+  function injectTwitter() {
+    const articles = document.querySelectorAll('article[data-testid="tweet"], article');
+    for (const article of articles) {
+      if (article.closest(TWITTER_EMBEDDED_FRAME_SELECTOR)) continue;
+      if (article.parentElement?.closest("article")) continue;
+      injectTwitterContainer(article);
+    }
+
+    const pageStatus = Adapters.parseTwitterStatusUrl(location.href);
+    if (pageStatus) {
+      const modals = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      for (const modal of modals) {
+        if (modal.querySelector("article")) continue;
+        injectTwitterContainer(modal, pageStatus);
+      }
+    }
+
+    syncTwitterButtonStates();
   }
 
   // --- Site 4: Reddit (New Shreddit + Old Reddit) ---
@@ -940,8 +1483,9 @@
         default:
           break;
       }
-    } catch {
+    } catch (error) {
       // Keep fallback injection working if a site DOM shape changes.
+      console.debug("[SuperDownloader] inline injection error:", error);
     }
 
     const showFallback = Adapters.shouldShowFallbackButton({
@@ -960,7 +1504,7 @@
   }
 
   function scheduleScan(delay = 180) {
-    if (scanTimer) clearTimeout(scanTimer);
+    if (scanTimer) return;
     scanTimer = setTimeout(() => {
       scanTimer = null;
       scanAndInject();
@@ -984,16 +1528,31 @@
         settings = response.settings;
       }
       scanAndInject();
-      scheduleScan(900);
+      setTimeout(scanAndInject, 900);
     });
 
+    if (Adapters.detectSite(location.href) === "twitter") {
+      chrome.runtime.sendMessage({ type: "getTwitterDownloadedPosts" }, (response) => {
+        if (!chrome.runtime.lastError && response?.ok && Array.isArray(response.postIds)) {
+          downloadedTwitterPostIds = new Set(response.postIds);
+          syncTwitterButtonStates();
+        }
+      });
+    }
+
     chrome.storage?.onChanged?.addListener((changes, areaName) => {
-      if (areaName !== "local" || !changes[SETTINGS_STORAGE_KEY]) return;
-      const next = changes[SETTINGS_STORAGE_KEY].newValue;
-      if (next) {
-        settings = next;
+      if (areaName !== "local") return;
+      if (changes[SETTINGS_STORAGE_KEY]?.newValue) {
+        settings = changes[SETTINGS_STORAGE_KEY].newValue;
         floatingDismissedForSession = false;
         scanAndInject();
+      }
+      if (changes[TWITTER_DOWNLOADED_STORAGE_KEY]?.newValue) {
+        const nextIds = changes[TWITTER_DOWNLOADED_STORAGE_KEY].newValue;
+        if (Array.isArray(nextIds)) {
+          downloadedTwitterPostIds = new Set(nextIds);
+          syncTwitterButtonStates();
+        }
       }
     });
 
@@ -1014,6 +1573,15 @@
       lastHref = "";
       handleUrlChange();
     });
+
+    if (Adapters.detectSite(location.href) === "twitter") {
+      setInterval(() => {
+        if (!document.hidden) {
+          handleUrlChange();
+          scanAndInject();
+        }
+      }, 2500);
+    }
   }
 
   loadSettingsAndStart();

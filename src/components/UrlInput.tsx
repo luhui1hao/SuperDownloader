@@ -1,13 +1,14 @@
-import { useState } from "react";
-import { ClipboardPaste, FileKey, Link, Loader2, LogIn } from "lucide-react";
+import { useRef, useState } from "react";
+import { ArrowRight, ClipboardPaste, FileKey, Link, Loader2, LogIn, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform, isValidUrl, supportsChromeSessionBridge } from "@/lib/platform";
-import { extractFirstUrl, readClipboardUrl } from "@/lib/clipboard";
+import { extractFirstUrl, readClipboardUrl, writeClipboardText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 export function UrlInput() {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [bridgeDirectory, setBridgeDirectory] = useState<string | null>(null);
   const [isConnectingChrome, setIsConnectingChrome] = useState(false);
@@ -35,6 +36,7 @@ export function UrlInput() {
     try {
       const result = await invoke<{ extension_dir: string }>("setup_chrome_session_bridge");
       setBridgeDirectory(result.extension_dir);
+      void writeClipboardText(result.extension_dir).catch(() => undefined);
     } catch (error) {
       setClipboardError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -88,14 +90,29 @@ export function UrlInput() {
     }
   };
 
+  const handleClear = () => {
+    setClipboardError(null);
+    clearVideoInfo();
+    setUrl("");
+    inputRef.current?.focus();
+  };
+
   return (
     <div className="w-full">
-      <form onSubmit={handleSubmit} className="relative flex items-center gap-2">
-        <div className="relative flex-1">
-          <div className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-            <Link size={18} />
+      <form
+        onSubmit={handleSubmit}
+        className={cn(
+          "flex items-center gap-1.5 rounded-2xl border border-input bg-card p-1.5 shadow-[0_2px_10px_rgba(31,29,26,0.04)] transition-all",
+          "focus-within:border-primary/65 focus-within:ring-2 focus-within:ring-primary/15",
+          url && !valid && "border-destructive focus-within:border-destructive focus-within:ring-destructive/15"
+        )}
+      >
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <div className="pointer-events-none pl-2.5 text-muted-foreground">
+            <Link size={17} />
           </div>
           <input
+            ref={inputRef}
             type="text"
             value={url}
             onPaste={handleInputPaste}
@@ -105,52 +122,63 @@ export function UrlInput() {
               setUrl(event.target.value);
             }}
             placeholder="粘贴视频/图片链接，支持 YouTube、B站、Instagram、X 等 1800+ 网站..."
-            className={cn(
-              "w-full rounded-lg border bg-background py-3 pl-10 pr-28 text-sm outline-none transition-all",
-              "focus:border-primary focus:ring-2 focus:ring-primary/20",
-              "placeholder:text-muted-foreground/60",
-              url && !valid && "border-destructive"
-            )}
+            className="w-full min-w-0 bg-transparent py-2.5 pl-2.5 pr-2 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
           />
-          {isParsing ? (
-            <Loader2
-              size={16}
-              className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-primary"
-            />
-          ) : platform && valid ? (
+          {platform && valid && !isParsing && (
             <span
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md px-2 py-0.5 text-xs font-medium text-white"
+              className="mr-1 shrink-0 rounded-lg px-2 py-0.5 text-xs font-medium text-white"
               style={{ backgroundColor: platform.color }}
             >
               {platform.icon} {platform.name}
             </span>
-          ) : null}
+          )}
+          {url && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="mr-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              title="清除内容"
+              aria-label="清除内容"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
 
         <button
           type="button"
           onClick={handlePaste}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           title="从剪贴板粘贴"
           aria-label="从剪贴板粘贴"
         >
-          <ClipboardPaste size={18} />
+          <ClipboardPaste size={17} />
+        </button>
+
+        <button
+          type="submit"
+          disabled={!valid || isParsing}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground/50"
+          title="解析链接"
+          aria-label="解析链接"
+        >
+          {isParsing ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={17} />}
         </button>
       </form>
 
       {(clipboardError || parseError) && (
-        <p className="mt-2 text-sm text-destructive">
+        <p className="mt-2.5 px-1 text-sm text-destructive">
           {clipboardError || parseError}
         </p>
       )}
       {authRequiredUrl && (
-        <div className="mt-2 flex flex-wrap gap-2">
+        <div className="mt-2.5 flex flex-wrap gap-2">
           {supportsChromeBridge && (
             <button
               type="button"
               onClick={() => void handleConnectChrome()}
               disabled={isConnectingChrome}
-              className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
+              className="flex h-8 items-center gap-1.5 rounded-lg border bg-card px-3 text-xs font-medium transition-colors hover:bg-secondary disabled:opacity-50"
             >
               {isConnectingChrome ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
               连接 Chrome
@@ -159,7 +187,7 @@ export function UrlInput() {
           <button
             type="button"
             onClick={() => void parseUrl(authRequiredUrl, "chrome")}
-            className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent"
+            className="flex h-8 items-center gap-1.5 rounded-lg border bg-card px-3 text-xs font-medium transition-colors hover:bg-secondary"
           >
             <LogIn size={14} />
             使用 Chrome 登录状态
@@ -167,7 +195,7 @@ export function UrlInput() {
           <button
             type="button"
             onClick={() => void parseUrl(authRequiredUrl, "edge")}
-            className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent"
+            className="flex h-8 items-center gap-1.5 rounded-lg border bg-card px-3 text-xs font-medium transition-colors hover:bg-secondary"
           >
             <LogIn size={14} />
             使用 Edge 登录状态
@@ -175,7 +203,7 @@ export function UrlInput() {
           <button
             type="button"
             onClick={() => void parseUrl(authRequiredUrl, "firefox")}
-            className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent"
+            className="flex h-8 items-center gap-1.5 rounded-lg border bg-card px-3 text-xs font-medium transition-colors hover:bg-secondary"
           >
             <LogIn size={14} />
             使用 Firefox 登录状态
@@ -183,7 +211,7 @@ export function UrlInput() {
           <button
             type="button"
             onClick={() => void handleCookieFile()}
-            className="flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-accent"
+            className="flex h-8 items-center gap-1.5 rounded-lg border bg-card px-3 text-xs font-medium transition-colors hover:bg-secondary"
           >
             <FileKey size={14} />
             选择 cookies.txt
@@ -192,8 +220,9 @@ export function UrlInput() {
       )}
       {supportsChromeBridge && bridgeDirectory && (
         <p className="mt-2 break-all text-xs text-muted-foreground">
-          在已打开的 Chrome 扩展页面开启“开发者模式”，点击“加载已解压的扩展程序”，选择：
-          {bridgeDirectory}。如已安装此扩展，请点击重新加载。完成后保持网站已登录，点击“使用 Chrome 登录状态”重试。
+          在已打开的 Chrome 扩展页面开启“开发者模式”后，直接将文件管理器中选中的{" "}
+          <code>browser-extension</code> 文件夹拖入扩展页即可（目录路径已自动复制：{bridgeDirectory}
+          ）。如已安装此扩展，请点击重新加载。完成后保持网站已登录，点击“使用 Chrome 登录状态”重试。
         </p>
       )}
     </div>

@@ -1,6 +1,8 @@
 const NATIVE_HOST = "com.luhui.super_downloader.cookie_host";
 const SETTINGS_STORAGE_KEY = "sd_extension_settings";
 const COOKIE_STATUS_STORAGE_KEY = "sd_cookie_sync_status";
+const TWITTER_DOWNLOADED_STORAGE_KEY = "sd_twitter_downloaded_posts";
+const MAX_TWITTER_DOWNLOADED_HISTORY = 5000;
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -72,6 +74,7 @@ const COOKIE_SITES = [
 let syncInFlight = null;
 let syncRequested = false;
 let cookieSyncSummary = {};
+let twitterDownloadedPosts = null;
 let lastActiveCount = 0;
 let badgePollTimer = null;
 let badgeClearTimer = null;
@@ -246,6 +249,110 @@ function isValidHttpUrl(rawUrl) {
   }
 }
 
+function extractTwitterPostId(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host !== "x.com" &&
+      !host.endsWith(".x.com") &&
+      host !== "twitter.com" &&
+      !host.endsWith(".twitter.com")
+    ) {
+      return null;
+    }
+    const match = parsed.pathname.match(/^\/(?:[A-Za-z0-9_]+|i\/web)\/status\/(\d+)/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeDirectMedia(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of rawItems) {
+    if (!item || typeof item !== "object" || typeof item.url !== "string") continue;
+    const rawUrl = item.url.trim();
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      continue;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:" || (host !== "pbs.twimg.com" && host !== "video.twimg.com")) {
+      continue;
+    }
+    const normalizedUrl = parsed.toString();
+    if (seen.has(normalizedUrl)) continue;
+    seen.add(normalizedUrl);
+    const entry = { url: normalizedUrl };
+    if (typeof item.filename === "string" && item.filename.trim()) {
+      entry.filename = item.filename.trim().slice(0, 180);
+    }
+    if (item.mediaType === "image" || item.mediaType === "gif" || item.mediaType === "video") {
+      entry.mediaType = item.mediaType;
+    }
+    if (typeof item.thumbnail === "string" && item.thumbnail.trim()) {
+      try {
+        const thumb = new URL(item.thumbnail.trim());
+        const thumbHost = thumb.hostname.toLowerCase();
+        if (
+          thumb.protocol === "https:" &&
+          (thumbHost === "pbs.twimg.com" || thumbHost === "video.twimg.com")
+        ) {
+          entry.thumbnail = thumb.toString();
+        }
+      } catch {
+        // Ignore invalid thumbnail URLs.
+      }
+    }
+    result.push(entry);
+    if (result.length >= 20) break;
+  }
+  return result;
+}
+
+async function getTwitterDownloadedPosts() {
+  if (Array.isArray(twitterDownloadedPosts)) {
+    return twitterDownloadedPosts;
+  }
+  if (!chrome.storage?.local?.get) {
+    twitterDownloadedPosts = [];
+    return twitterDownloadedPosts;
+  }
+  try {
+    const stored = await chrome.storage.local.get(TWITTER_DOWNLOADED_STORAGE_KEY);
+    const raw = stored?.[TWITTER_DOWNLOADED_STORAGE_KEY];
+    twitterDownloadedPosts = Array.isArray(raw)
+      ? raw.filter((id) => typeof id === "string" && /^\d+$/.test(id)).slice(-MAX_TWITTER_DOWNLOADED_HISTORY)
+      : [];
+  } catch {
+    twitterDownloadedPosts = [];
+  }
+  return twitterDownloadedPosts;
+}
+
+async function recordTwitterDownloadedPost(postId) {
+  if (typeof postId !== "string" || !/^\d+$/.test(postId.trim())) {
+    return getTwitterDownloadedPosts();
+  }
+  const cleanId = postId.trim();
+  const current = await getTwitterDownloadedPosts();
+  const next = current.filter((id) => id !== cleanId);
+  next.push(cleanId);
+  twitterDownloadedPosts = next.slice(-MAX_TWITTER_DOWNLOADED_HISTORY);
+  if (chrome.storage?.local?.set) {
+    await chrome.storage.local
+      .set({ [TWITTER_DOWNLOADED_STORAGE_KEY]: twitterDownloadedPosts })
+      .catch(() => undefined);
+  }
+  return twitterDownloadedPosts;
+}
+
 function isNativeHostMissingError(error) {
   const text = String(error?.message || error || "").toLowerCase();
   return (
@@ -361,32 +468,51 @@ async function pingDesktopBridge() {
   }
 }
 
-async function quickDownloadInSuperDownloader(rawUrl, title, source) {
+async function quickDownloadInSuperDownloader(rawUrl, title, source, directMedia) {
   if (!isValidHttpUrl(rawUrl)) {
     return { ok: false, message: "仅支持 http 或 https 链接" };
   }
   const url = rawUrl.trim();
+  const normalizedDirect = normalizeDirectMedia(directMedia);
   const cookieSite = findCookieSiteForUrl(url);
-  if (cookieSite) {
+  if (cookieSite && normalizedDirect.length === 0) {
     await syncSiteCookies(cookieSite).catch(() => undefined);
     await persistCookieSyncSummary();
   }
 
+  const nativePayload = {
+    kind: "quickDownload",
+    url,
+    title: typeof title === "string" && title.trim() ? title.trim().slice(0, 200) : undefined,
+    source: typeof source === "string" && source.trim() ? source.trim() : undefined,
+  };
+  if (normalizedDirect.length > 0) {
+    nativePayload.directMedia = normalizedDirect;
+  }
+
   try {
-    const response = await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
-      kind: "quickDownload",
-      url,
-      title: typeof title === "string" && title.trim() ? title.trim().slice(0, 200) : undefined,
-      source: typeof source === "string" && source.trim() ? source.trim() : undefined,
-    });
+    const response = await chrome.runtime.sendNativeMessage(NATIVE_HOST, nativePayload);
     if (response?.ok) {
-      updateActionBadge(Math.max(lastActiveCount + 1, 1));
+      const addedCount = normalizedDirect.length > 0 ? normalizedDirect.length : 1;
+      updateActionBadge(Math.max(lastActiveCount + addedCount, addedCount));
       startBadgePolling();
+      const twitterPostId = extractTwitterPostId(url);
+      if (twitterPostId) {
+        await recordTwitterDownloadedPost(twitterPostId);
+      }
       return {
         ok: true,
         status: response.status || "queued",
         taskId: response.taskId || null,
-        message: response.message || "已加入后台下载队列",
+        direct: normalizedDirect.length > 0,
+        count: addedCount,
+        message:
+          response.message ||
+          (normalizedDirect.length > 1
+            ? `已极速直链加入 ${normalizedDirect.length} 个下载任务`
+            : normalizedDirect.length === 1
+              ? "已极速直链开始下载"
+              : "已加入后台下载队列"),
       };
     }
     return {
@@ -556,8 +682,23 @@ chrome.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== "object") return false;
 
   if (message.type === "quickDownload") {
-    void quickDownloadInSuperDownloader(message.url, message.title, message.source).then(
-      sendResponse
+    void quickDownloadInSuperDownloader(
+      message.url,
+      message.title,
+      message.source,
+      message.directMedia
+    ).then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "getTwitterDownloadedPosts") {
+    void getTwitterDownloadedPosts().then((postIds) => sendResponse({ ok: true, postIds }));
+    return true;
+  }
+
+  if (message.type === "markTwitterPostDownloaded") {
+    void recordTwitterDownloadedPost(message.postId).then((postIds) =>
+      sendResponse({ ok: true, postIds })
     );
     return true;
   }

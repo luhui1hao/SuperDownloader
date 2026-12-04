@@ -57,20 +57,20 @@ function ConfirmationDialog({
         close();
       }}
       onContextMenu={(event) => event.stopPropagation()}
-      className="m-auto w-[calc(100%-2rem)] max-w-sm overflow-y-auto overscroll-contain rounded-xl border bg-card p-5 text-card-foreground backdrop:bg-black/50"
+      className="m-auto w-[calc(100%-2rem)] max-w-sm overflow-y-auto overscroll-contain rounded-2xl border bg-card p-6 text-card-foreground shadow-lg backdrop:bg-foreground/30 backdrop:backdrop-blur-[2px]"
     >
-      <h2 id={`${id}-title`} className="text-base font-semibold text-balance">
+      <h2 id={`${id}-title`} className="font-editorial text-lg font-semibold text-balance">
         {confirmation.title}
       </h2>
       <p id={`${id}-description`} className="mt-2 wrap-anywhere text-sm leading-relaxed text-muted-foreground">
         {confirmation.description}
       </p>
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
+      <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button
           ref={cancelRef}
           type="button"
           onClick={close}
-          className="rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="rounded-xl border bg-background/60 px-3.5 py-2 text-sm font-medium transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           返回
         </button>
@@ -80,7 +80,7 @@ function ConfirmationDialog({
             close();
             confirmation.onConfirm();
           }}
-          className="rounded-md bg-red-700 px-3 py-2 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="rounded-xl bg-destructive px-3.5 py-2 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           {confirmation.confirmLabel}
         </button>

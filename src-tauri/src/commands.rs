@@ -20,6 +20,15 @@ pub async fn setup_chrome_session_bridge(
 }
 
 #[tauri::command]
+pub async fn reveal_browser_extension_dir(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::browser_session_bridge::reveal_extension_folder(&app)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub fn consume_pending_browser_url(
     app: tauri::AppHandle,
 ) -> Option<crate::extension_ipc::BrowserUrlRequest> {
@@ -235,21 +244,54 @@ pub async fn retry_download(
         }
     };
 
-    if original_task.task_type == TaskType::File {
+    if crate::downloader::is_direct_transfer_task(&original_task) {
         if original_task.status == crate::downloader::TaskStatus::Completed {
-            let new_task_id = manager
-                .start_file_download(
+            if original_task.task_type == TaskType::File {
+                let new_task_id = manager
+                    .start_file_download(
+                        &app,
+                        &original_task.url,
+                        Some(original_task.title),
+                        &config.download_path,
+                        &config.proxy,
+                        config.max_concurrent,
+                        config.file_download_concurrency,
+                    )
+                    .await?;
+                manager.remove_task(&task_id).await?;
+                return Ok(new_task_id);
+            }
+            let item = crate::downloader::DirectMediaItem {
+                url: original_task.url.clone(),
+                filename: original_task
+                    .filepath
+                    .as_deref()
+                    .and_then(|path| std::path::Path::new(path).file_name())
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string),
+                media_type: Some(
+                    if original_task.task_type == TaskType::Image {
+                        "image".to_string()
+                    } else {
+                        "gif".to_string()
+                    },
+                ),
+                thumbnail: original_task.thumbnail.clone(),
+            };
+            let new_ids = manager
+                .start_direct_media_download(
                     &app,
-                    &original_task.url,
+                    original_task
+                        .group_url
+                        .as_deref()
+                        .unwrap_or(&original_task.url),
                     Some(original_task.title),
-                    &config.download_path,
-                    &config.proxy,
-                    config.max_concurrent,
-                    config.file_download_concurrency,
+                    vec![item],
+                    &config,
                 )
                 .await?;
             manager.remove_task(&task_id).await?;
-            return Ok(new_task_id);
+            return Ok(new_ids.into_iter().next().unwrap_or(task_id));
         }
         manager
             .retry_file_download(

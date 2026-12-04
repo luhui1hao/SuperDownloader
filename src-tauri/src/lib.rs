@@ -29,6 +29,7 @@ pub fn run() {
         .manage(DownloadManager::new())
         .setup(|app| {
             browser_session_bridge::ensure_native_host_registered();
+            browser_session_bridge::sync_staged_extension_if_installed(app.handle());
             match extension_ipc::start_server(app.handle().clone()) {
                 Ok(ipc_state) => {
                     app.manage(ipc_state);
@@ -49,6 +50,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::parse_url,
             commands::setup_chrome_session_bridge,
+            commands::reveal_browser_extension_dir,
             commands::consume_pending_browser_url,
             commands::cancel_parse,
             commands::update_ytdlp,

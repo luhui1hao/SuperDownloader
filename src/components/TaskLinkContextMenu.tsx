@@ -110,7 +110,7 @@ export function useTaskLinkContextMenu(url: string) {
           aria-label="任务操作"
           onContextMenu={(event) => event.preventDefault()}
           onPointerDown={(event) => event.stopPropagation()}
-          className="fixed z-[100] w-38 rounded-md border bg-popover p-1 shadow-lg"
+          className="fixed z-[100] w-38 rounded-xl border bg-popover p-1 shadow-[0_8px_24px_rgba(31,29,26,0.12)]"
           style={{ left: position.left, top: position.top }}
         >
           <button
@@ -119,7 +119,7 @@ export function useTaskLinkContextMenu(url: string) {
             autoFocus
             disabled={status === "copying"}
             onClick={() => void copyLink()}
-            className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-accent focus:bg-accent focus:outline-none disabled:cursor-wait"
+            className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm hover:bg-secondary focus:bg-secondary focus:outline-none disabled:cursor-wait"
           >
             {icon}
             <span>{label}</span>

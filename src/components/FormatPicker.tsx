@@ -89,7 +89,7 @@ export function FormatPicker() {
       : "下载所选格式";
 
   return (
-    <div className="rounded-lg border bg-card p-4 shadow-sm">
+    <div className="rounded-2xl border bg-card p-4">
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 items-start gap-3">
           {videoInfo.thumbnail && (
@@ -154,7 +154,7 @@ export function FormatPicker() {
           type="button"
           onClick={() => void runDownload(false)}
           disabled={pendingAction !== null}
-          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pendingAction === "single" ? (
             <Loader2 size={16} className="animate-spin" />
@@ -169,7 +169,7 @@ export function FormatPicker() {
             type="button"
             onClick={() => void runDownload(true)}
             disabled={pendingAction !== null}
-            className="flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex h-11 items-center justify-center gap-2 rounded-xl border bg-background/60 px-4 text-sm font-medium transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60"
           >
             {pendingAction === "playlist" ? (
               <Loader2 size={16} className="animate-spin" />

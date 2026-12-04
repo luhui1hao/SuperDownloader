@@ -114,4 +114,84 @@ test('content.js avoids innerHTML so Trusted Types sites like X and YouTube neve
   const contentSource = fs.readFileSync(new URL('./content.js', import.meta.url), 'utf8');
   assert.equal(/\.(innerHTML|outerHTML)\s*=/.test(contentSource), false);
   assert.equal(/insertAdjacentHTML\s*\(/.test(contentSource), false);
+  // Syntax check content.js parses cleanly and supports new XDS engagement-action selectors.
+  new vm.Script(contentSource, { filename: 'content.js' });
+  assert.match(contentSource, /data-engagement-action="share"/);
+  assert.match(contentSource, /data-slot="embedded-tweet-frame"/);
+  assert.match(contentSource, /node\.shadowRoot/);
+  // Timeline tweet cards are wrapped in <div role="link" tabindex="0"> around <article>;
+  // injectTwitter must only skip embedded quote frames, never outer timeline card wrappers.
+  assert.equal(/article\.closest\(TWITTER_QUOTED_SELECTOR\)/.test(contentSource), false);
+});
+
+test('parses X status URLs and normalizes original-quality photo and GIF direct URLs', () => {
+  assert.deepEqual(
+    { ...Adapters.parseTwitterStatusUrl('https://x.com/home', '/alice_01/status/1890123456/photo/2') },
+    {
+      userId: 'alice_01',
+      postId: '1890123456',
+      canonicalUrl: 'https://x.com/alice_01/status/1890123456',
+    }
+  );
+  assert.deepEqual(
+    { ...Adapters.parseTwitterStatusUrl('https://twitter.com/i/web/status/999', null) },
+    {
+      userId: 'x',
+      postId: '999',
+      canonicalUrl: 'https://x.com/i/web/status/999',
+    }
+  );
+  assert.equal(Adapters.parseTwitterStatusUrl('https://example.com/alice/status/123', null), null);
+
+  const photoQuery = Adapters.normalizeTwitterImageUrl(
+    'https://pbs.twimg.com/media/AbC123?format=png&name=small'
+  );
+  assert.equal(photoQuery.url, 'https://pbs.twimg.com/media/AbC123?format=png&name=orig');
+  assert.equal(photoQuery.ext, 'png');
+  assert.equal(photoQuery.mediaType, 'image');
+
+  const photoLegacy = Adapters.normalizeTwitterImageUrl(
+    'https://pbs.twimg.com/media/XyZ789.jpeg:large'
+  );
+  assert.equal(photoLegacy.url, 'https://pbs.twimg.com/media/XyZ789.jpeg?name=orig');
+  assert.equal(photoLegacy.ext, 'jpg');
+
+  assert.equal(
+    Adapters.normalizeTwitterImageUrl('https://evil.example/media/AbC123?format=jpg&name=small'),
+    null
+  );
+
+  const gifFromThumb = Adapters.normalizeTwitterGifUrl(
+    'https://pbs.twimg.com/tweet_video_thumb/Gf12345.jpg?format=jpg&name=small'
+  );
+  assert.equal(gifFromThumb.url, 'https://video.twimg.com/tweet_video/Gf12345.mp4');
+  assert.equal(gifFromThumb.ext, 'mp4');
+  assert.equal(gifFromThumb.mediaType, 'gif');
+
+  const gifFromVideo = Adapters.normalizeTwitterGifUrl(
+    'https://video.twimg.com/tweet_video/Gf12345.mp4?tag=1'
+  );
+  assert.equal(gifFromVideo.url, 'https://video.twimg.com/tweet_video/Gf12345.mp4');
+  assert.equal(gifFromVideo.key, gifFromThumb.key);
+
+  assert.equal(
+    Adapters.buildTwitterDirectFilename({
+      userId: 'alice_01',
+      postId: '1890123456',
+      mediaType: 'image',
+      index: 2,
+      ext: 'png',
+    }),
+    'alice_01-1890123456-img2.png'
+  );
+  assert.equal(
+    Adapters.buildTwitterDirectFilename({
+      userId: 'alice_01',
+      postId: '1890123456',
+      mediaType: 'gif',
+      index: 1,
+      ext: 'mp4',
+    }),
+    'alice_01-1890123456-gif1.mp4'
+  );
 });

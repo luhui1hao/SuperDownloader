@@ -453,7 +453,7 @@ export function TaskGroupItem({
     .map((task) => task.speed);
 
   return (
-    <div className="rounded-xl border bg-card p-3 transition-all hover:shadow-sm">
+    <div className="rounded-2xl border bg-card p-3.5 transition-colors hover:border-foreground/15">
       <div
         onContextMenu={onContextMenu}
         onClick={() => setExpanded((current) => !current)}

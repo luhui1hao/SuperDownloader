@@ -100,6 +100,88 @@ pub enum TorrentEngine {
     Qbittorrent,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectMediaItem {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+}
+
+pub fn is_direct_transfer_task(task: &DownloadTask) -> bool {
+    task.task_type == TaskType::File || task.format_id == "direct"
+}
+
+pub fn validate_direct_media_items(
+    items: &[DirectMediaItem],
+) -> Result<Vec<DirectMediaItem>, String> {
+    if items.is_empty() {
+        return Err("直链媒体列表不能为空".to_string());
+    }
+    if items.len() > 20 {
+        return Err("直链媒体数量超出单次限制".to_string());
+    }
+
+    let mut seen = HashSet::new();
+    let mut validated = Vec::with_capacity(items.len());
+    for item in items {
+        let trimmed = item.url.trim();
+        if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
+            return Err("直链媒体地址无效".to_string());
+        }
+        let parsed = url::Url::parse(trimmed).map_err(|_| "直链媒体地址格式无效".to_string())?;
+        if parsed.scheme() != "https" {
+            return Err("直链媒体仅支持 https 链接".to_string());
+        }
+        let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+        if !matches!(host.as_str(), "pbs.twimg.com" | "video.twimg.com") {
+            return Err("不支持的直链媒体域名".to_string());
+        }
+        if !seen.insert(trimmed.to_string()) {
+            continue;
+        }
+        let filename = item
+            .filename
+            .as_deref()
+            .map(sanitize_filename)
+            .filter(|name| !name.is_empty())
+            .map(|name| name.chars().take(180).collect());
+        let media_type = item.media_type.as_deref().and_then(|kind| {
+            match kind.trim().to_ascii_lowercase().as_str() {
+                "image" => Some("image".to_string()),
+                "gif" => Some("gif".to_string()),
+                "video" => Some("video".to_string()),
+                _ => None,
+            }
+        });
+        let thumbnail = item.thumbnail.as_deref().and_then(|raw| {
+            let thumb = raw.trim();
+            let parsed_thumb = url::Url::parse(thumb).ok()?;
+            let thumb_host = parsed_thumb.host_str()?.to_ascii_lowercase();
+            (parsed_thumb.scheme() == "https"
+                && matches!(thumb_host.as_str(), "pbs.twimg.com" | "video.twimg.com")
+                && thumb.len() <= 4096
+                && !thumb.chars().any(char::is_control))
+            .then(|| thumb.to_string())
+        });
+        validated.push(DirectMediaItem {
+            url: trimmed.to_string(),
+            filename,
+            media_type,
+            thumbnail,
+        });
+    }
+
+    if validated.is_empty() {
+        return Err("未找到有效的直链媒体地址".to_string());
+    }
+    Ok(validated)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadProgress {
     pub task_id: String,
@@ -1904,6 +1986,137 @@ impl DownloadManager {
         Ok(task_id)
     }
 
+    pub async fn start_direct_media_download(
+        &self,
+        app: &AppHandle,
+        page_url: &str,
+        title_hint: Option<String>,
+        items: Vec<DirectMediaItem>,
+        config: &AppConfig,
+    ) -> Result<Vec<String>, String> {
+        config.validate()?;
+        std::fs::create_dir_all(&config.download_path)
+            .map_err(|error| format!("Failed to create download directory: {error}"))?;
+        let items = validate_direct_media_items(&items)?;
+        self.limiter.set_limit(config.max_concurrent).await;
+
+        let group_title = title_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| page_url.to_string());
+        let total = items.len() as u32;
+        let is_group = total > 1;
+        let (target_dir, group_id, group_dir_str) = if is_group {
+            let group_dir = allocate_group_directory(&config.download_path, &group_title)?;
+            let dir_str = group_dir.to_string_lossy().to_string();
+            (dir_str.clone(), Some(uuid::Uuid::new_v4().to_string()), Some(dir_str))
+        } else {
+            (config.download_path.clone(), None, None)
+        };
+
+        let created_at_base = unix_timestamp_millis();
+        let mut created_tasks = Vec::with_capacity(items.len());
+        let mut jobs = Vec::with_capacity(items.len());
+        let mut task_ids = Vec::with_capacity(items.len());
+
+        {
+            let mut tasks = self.tasks.lock().await;
+            for (pos, item) in items.into_iter().enumerate() {
+                let index = (pos + 1) as u32;
+                let task_type = match item.media_type.as_deref() {
+                    Some("gif") | Some("video") => TaskType::Video,
+                    _ => TaskType::Image,
+                };
+                let filename = item
+                    .filename
+                    .as_deref()
+                    .map(sanitize_filename)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| filename_from_url(&item.url));
+                let (filepath, temp_filepath) =
+                    allocate_direct_file_paths(&target_dir, &filename, &tasks)?;
+                let task_id = uuid::Uuid::new_v4().to_string();
+                let display_title = if is_group {
+                    let kind_label = if task_type == TaskType::Image {
+                        "图片"
+                    } else {
+                        "GIF"
+                    };
+                    format!("{group_title} ({kind_label} {index}/{total})")
+                } else {
+                    group_title.clone()
+                };
+                let thumbnail = item
+                    .thumbnail
+                    .or_else(|| (task_type == TaskType::Image).then(|| item.url.clone()));
+
+                let task = DownloadTask {
+                    id: task_id.clone(),
+                    created_at: created_at_base + pos as u64,
+                    completed_at: None,
+                    url: item.url.clone(),
+                    task_type,
+                    title: display_title,
+                    format_id: "direct".to_string(),
+                    is_playlist: false,
+                    playlist_index: is_group.then_some(index),
+                    playlist_count: is_group.then_some(total),
+                    group_id: group_id.clone(),
+                    group_title: is_group.then(|| group_title.clone()),
+                    group_url: is_group.then(|| page_url.to_string()),
+                    group_dir: group_dir_str.clone(),
+                    group_index: is_group.then_some(index),
+                    group_count: is_group.then_some(total),
+                    status: TaskStatus::Pending,
+                    progress: 0.0,
+                    speed: String::new(),
+                    eta: String::new(),
+                    error: None,
+                    thumbnail,
+                    filepath: Some(filepath.to_string_lossy().to_string()),
+                    browser: None,
+                    browser_cookie_file: None,
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                    transfer_lanes: None,
+                    fragments: None,
+                    temp_filepath: Some(temp_filepath.to_string_lossy().to_string()),
+                    direct_file_validator: None,
+                    aria2_gid: None,
+                    torrent_engine: TorrentEngine::default(),
+                };
+                tasks.insert(task_id.clone(), task.clone());
+                created_tasks.push(task);
+                task_ids.push(task_id.clone());
+                jobs.push(DirectFileJob {
+                    task_id,
+                    url: item.url,
+                    filepath,
+                    temp_filepath,
+                    proxy: config.proxy.clone(),
+                    validator: None,
+                    max_connections: 1,
+                });
+            }
+
+            if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                for task_id in &task_ids {
+                    tasks.remove(task_id);
+                }
+                return Err(error);
+            }
+        }
+
+        for (task, job) in created_tasks.into_iter().zip(jobs.into_iter()) {
+            let _ = app.emit("download-task-added", &task);
+            self.spawn_direct_file_download(app, job).await?;
+        }
+
+        Ok(task_ids)
+    }
+
     pub async fn start_torrent_download(
         &self,
         app: &AppHandle,
@@ -2169,7 +2382,7 @@ impl DownloadManager {
                 let task = tasks
                     .get_mut(task_id)
                     .ok_or_else(|| "Task not found".to_string())?;
-                if task.task_type != TaskType::File {
+                if !is_direct_transfer_task(task) {
                     return Err("Only direct file tasks can be paused".to_string());
                 }
                 if !matches!(task.status, TaskStatus::Pending | TaskStatus::Downloading) {
@@ -2232,7 +2445,7 @@ impl DownloadManager {
                 let task = tasks
                     .get_mut(task_id)
                     .ok_or_else(|| "Task not found".to_string())?;
-                if task.task_type != TaskType::File {
+                if !is_direct_transfer_task(task) {
                     return Err("Only direct file tasks can be cancelled here".to_string());
                 }
                 if task.status == TaskStatus::Completed {
@@ -2290,7 +2503,7 @@ impl DownloadManager {
                 let task = tasks
                     .get_mut(task_id)
                     .ok_or_else(|| "Task not found".to_string())?;
-                if task.task_type != TaskType::File {
+                if !is_direct_transfer_task(task) {
                     return Err("Only direct file tasks can be resumed".to_string());
                 }
                 if task.status == TaskStatus::Completed {
@@ -2369,6 +2582,14 @@ impl DownloadManager {
     }
 
     pub async fn cancel_download(&self, app: &AppHandle, task_id: &str) -> Result<(), String> {
+        let is_direct = {
+            let tasks = self.tasks.lock().await;
+            tasks.get(task_id).is_some_and(is_direct_transfer_task)
+        };
+        if is_direct {
+            return self.cancel_file_download(app, task_id).await;
+        }
+
         let sender = self.cancel_senders.lock().await.get(task_id).cloned();
         if let Some(sender) = sender {
             let _ = sender.send(true);
@@ -2414,7 +2635,7 @@ impl DownloadManager {
             task.clone()
         };
 
-        if task.task_type != TaskType::Video {
+        if task.task_type != TaskType::Video || is_direct_transfer_task(&task) {
             let filepath = task
                 .filepath
                 .as_deref()
@@ -3365,7 +3586,7 @@ async fn report_direct_file_progress(
     let Some(task) = tasks.get_mut(&event.task_id) else {
         return Ok(());
     };
-    if task.task_type != TaskType::File || task.status != TaskStatus::Downloading {
+    if !is_direct_transfer_task(task) || task.status != TaskStatus::Downloading {
         return Ok(());
     }
     task.downloaded_bytes = event.downloaded_bytes;
@@ -3401,7 +3622,7 @@ async fn finalize_direct_file_task(
             let Some(task) = tasks.get_mut(&job.task_id) else {
                 return;
             };
-            if task.task_type != TaskType::File {
+            if !is_direct_transfer_task(task) {
                 return;
             }
             task.transfer_lanes = None;
@@ -3554,7 +3775,7 @@ fn allocate_direct_file_paths(
         let filepath = directory.join(candidate_name);
         let temp_filepath = direct_part_path(&filepath);
         let reserved = tasks.values().any(|task| {
-            task.task_type == TaskType::File
+            is_direct_transfer_task(task)
                 && task.status != TaskStatus::Completed
                 && [task.filepath.as_deref(), task.temp_filepath.as_deref()]
                     .into_iter()
@@ -6067,5 +6288,57 @@ mod tests {
 
         drop(manager);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn validates_and_deduplicates_x_direct_media_items_only() {
+        let items = vec![
+            DirectMediaItem {
+                url: "https://pbs.twimg.com/media/Abc123?format=jpg&name=orig".to_string(),
+                filename: Some("alice-1-img1.jpg".to_string()),
+                media_type: Some("image".to_string()),
+                thumbnail: Some("https://pbs.twimg.com/media/Abc123?format=jpg&name=small".to_string()),
+            },
+            DirectMediaItem {
+                url: "https://pbs.twimg.com/media/Abc123?format=jpg&name=orig".to_string(),
+                filename: Some("dup.jpg".to_string()),
+                media_type: Some("image".to_string()),
+                thumbnail: None,
+            },
+            DirectMediaItem {
+                url: "https://video.twimg.com/tweet_video/Gif99.mp4".to_string(),
+                filename: Some("alice-1-gif2.mp4".to_string()),
+                media_type: Some("gif".to_string()),
+                thumbnail: Some("https://evil.example/thumb.jpg".to_string()),
+            },
+        ];
+
+        let validated = validate_direct_media_items(&items).unwrap();
+        assert_eq!(validated.len(), 2);
+        assert_eq!(validated[0].filename.as_deref(), Some("alice-1-img1.jpg"));
+        assert!(validated[0].thumbnail.is_some());
+        assert_eq!(validated[1].media_type.as_deref(), Some("gif"));
+        assert!(validated[1].thumbnail.is_none());
+
+        assert!(validate_direct_media_items(&[]).is_err());
+        assert!(validate_direct_media_items(&[DirectMediaItem {
+            url: "http://pbs.twimg.com/media/Abc123?format=jpg&name=orig".to_string(),
+            filename: None,
+            media_type: None,
+            thumbnail: None,
+        }])
+        .is_err());
+        assert!(validate_direct_media_items(&[DirectMediaItem {
+            url: "https://evil.example/media/Abc123.jpg".to_string(),
+            filename: None,
+            media_type: None,
+            thumbnail: None,
+        }])
+        .is_err());
+
+        let mut direct_image_task = download_task(TaskStatus::Pending);
+        direct_image_task.task_type = TaskType::Image;
+        direct_image_task.format_id = "direct".to_string();
+        assert!(is_direct_transfer_task(&direct_image_task));
     }
 }

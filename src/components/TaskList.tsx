@@ -19,10 +19,14 @@ export function TaskList() {
 
   if (mediaTasks.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-        <DownloadCloud size={48} strokeWidth={1} className="mb-4 opacity-40" />
-        <p className="text-sm">暂无下载任务</p>
-        <p className="mt-1 text-xs opacity-60">
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/90 bg-card/50 px-6 py-16 text-center">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-secondary text-muted-foreground">
+          <DownloadCloud size={24} strokeWidth={1.6} />
+        </div>
+        <p className="font-editorial text-base font-medium text-foreground">
+          暂无下载任务
+        </p>
+        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
           粘贴链接开始下载，支持 YouTube、B站、Instagram、X 等网站
         </p>
       </div>

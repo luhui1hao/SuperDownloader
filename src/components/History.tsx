@@ -92,10 +92,12 @@ export function History() {
 
   if (counts.total === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-        <HistoryIcon size={48} strokeWidth={1} className="mb-4 opacity-40" />
-        <p className="text-sm">暂无下载记录</p>
-        <p className="mt-1 text-xs opacity-60">完成、失败或取消的任务会显示在这里</p>
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/90 bg-card/50 px-6 py-16 text-center">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-secondary text-muted-foreground">
+          <HistoryIcon size={24} strokeWidth={1.6} />
+        </div>
+        <p className="font-editorial text-base font-medium text-foreground">暂无下载记录</p>
+        <p className="mt-1.5 text-xs text-muted-foreground">完成、失败或取消的任务会显示在这里</p>
       </div>
     );
   }
@@ -106,8 +108,8 @@ export function History() {
     value === "all" ? counts.total : counts.byStatus[value];
 
   return (
-    <div className="space-y-3">
-      <section className="rounded-xl border bg-card p-3 shadow-sm">
+    <div className="space-y-3.5">
+      <section className="rounded-2xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -251,7 +253,7 @@ function FilterGroup({
     <div
       role="group"
       aria-label={label}
-      className="flex items-center gap-0.5 rounded-lg bg-secondary p-0.5"
+      className="flex items-center gap-0.5 rounded-[10px] bg-secondary p-[3px]"
     >
       {children}
     </div>
@@ -273,9 +275,9 @@ function FilterButton({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
+        "flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-xs transition-colors",
         active
-          ? "bg-background font-medium text-foreground shadow-sm"
+          ? "bg-card font-medium text-foreground shadow-[0_1px_2px_rgba(31,29,26,0.08)]"
           : "text-muted-foreground hover:text-foreground"
       )}
     >

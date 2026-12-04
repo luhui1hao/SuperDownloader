@@ -47,7 +47,7 @@ export function ClearInvalidRecordsButton({ disabled = false }: { disabled?: boo
         })}
         disabled={disabled || isClearing || count === 0}
         title="清除失败、已取消及本地文件已不存在的记录；保留有效下载和进行中的任务，不删除文件"
-        className="flex h-8 w-44 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45"
+        className="flex h-8 w-44 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-45"
       >
         {isClearing ? <Loader2 size={14} className="animate-spin" /> : <ListX size={14} />}
         {isClearing ? "正在清理…" : `清除失效记录 (${count})`}
@@ -56,7 +56,7 @@ export function ClearInvalidRecordsButton({ disabled = false }: { disabled?: boo
       {feedback && createPortal(
         <div
           role={feedback.error ? "alert" : "status"}
-          className={`fixed bottom-12 right-6 z-50 flex max-w-[calc(100vw-3rem)] items-start gap-3 rounded-lg border bg-background px-3 py-2 text-sm shadow-lg ${feedback.error ? "text-destructive" : "text-foreground"}`}
+          className={`fixed bottom-12 right-6 z-50 flex max-w-[calc(100vw-3rem)] items-start gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-sm shadow-[0_8px_24px_rgba(31,29,26,0.12)] ${feedback.error ? "text-destructive" : "text-foreground"}`}
         >
           <p className="min-w-0 break-words">{feedback.text}</p>
           <button

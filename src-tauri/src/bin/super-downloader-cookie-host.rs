@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use tauri_app_lib::browser_cookies::CookieSite;
 use tauri_app_lib::extension_ipc::{
-    self, ExtensionTaskSummary, OpenUrlDelivery, QuickDownloadDelivery,
+    self, DirectMediaItem, ExtensionTaskSummary, OpenUrlDelivery, QuickDownloadDelivery,
 };
 
 const EXTENSION_ID: &str = "ddbacnjabnldknjepmocklfbheeogbim";
@@ -21,6 +21,8 @@ struct BridgeRequest {
     title: Option<String>,
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    direct_media: Option<Vec<DirectMediaItem>>,
     #[serde(default)]
     limit: Option<usize>,
     #[serde(default)]
@@ -146,16 +148,29 @@ fn handle_payload(payload: &[u8], host_executable: &std::path::Path) -> BridgeRe
                 url,
                 request.title,
                 request.source,
+                request.direct_media,
                 host_executable,
             ) {
-                Ok(QuickDownloadDelivery::QueuedInRunningApp { task_id }) => BridgeResponse {
+                Ok(QuickDownloadDelivery::QueuedInRunningApp {
+                    task_id,
+                    direct,
+                    count,
+                }) => BridgeResponse {
                     ok: true,
-                    message: Some("已加入后台下载队列".to_string()),
+                    message: Some(if direct {
+                        if count > 1 {
+                            format!("已极速直链加入 {count} 个下载任务")
+                        } else {
+                            "已极速直链开始下载".to_string()
+                        }
+                    } else {
+                        "已加入后台下载队列".to_string()
+                    }),
                     status: Some("queued".to_string()),
                     app_running: Some(true),
                     version: None,
                     task_id,
-                    active_count: None,
+                    active_count: Some(count),
                     tasks: None,
                 },
                 Ok(QuickDownloadDelivery::LaunchedApp) => BridgeResponse {
@@ -416,6 +431,12 @@ mod tests {
             fake_host,
         );
         assert!(!bad_quick.ok);
+
+        let bad_direct_host = handle_payload(
+            br#"{"kind":"quickDownload","url":"https://x.com/a/status/1","directMedia":[{"url":"https://evil.example/a.jpg"}]}"#,
+            fake_host,
+        );
+        assert!(!bad_direct_host.ok);
 
         let missing_action = handle_payload(br#"{"kind":"taskAction"}"#, fake_host);
         assert!(!missing_action.ok);

@@ -290,3 +290,94 @@ test('handles quickDownload silently and updates toolbar badge from getTasks', a
   assert.equal(tasksRes.tasks.length, 1);
   assert.equal(badgeTexts.at(-1), '2');
 });
+
+test('forwards validated X directMedia without blocking cookie sync and records downloaded postIds', async () => {
+  const messages = [];
+  const storageData = {};
+  const events = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const chrome = {
+    cookies: {
+      getAll: async () => [cookie('.x.com', 'auth_token'), cookie('.x.com', 'ct0')],
+      onChanged: listener('cookieChanged'),
+    },
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: storageData[key] }),
+        set: async (obj) => { Object.assign(storageData, obj); },
+      },
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        messages.push(message);
+        if (message.kind === 'quickDownload') {
+          return {
+            ok: true,
+            status: 'queued',
+            taskId: 'direct-1',
+            message: '已极速直链加入 2 个下载任务',
+          };
+        }
+        return { ok: true };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  const quickRes = await new Promise((resolve) => {
+    events.message(
+      {
+        type: 'quickDownload',
+        url: 'https://x.com/alice/status/1890123456',
+        title: 'Alice photos',
+        source: 'twitter',
+        directMedia: [
+          {
+            url: 'https://pbs.twimg.com/media/Img1?format=jpg&name=orig',
+            filename: 'alice-1890123456-img1.jpg',
+            mediaType: 'image',
+          },
+          {
+            url: 'https://video.twimg.com/tweet_video/Gif2.mp4',
+            filename: 'alice-1890123456-gif2.mp4',
+            mediaType: 'gif',
+          },
+          {
+            url: 'https://evil.example/payload.exe',
+            filename: 'bad.exe',
+            mediaType: 'image',
+          },
+        ],
+      },
+      {},
+      resolve
+    );
+  });
+
+  assert.equal(quickRes.ok, true);
+  assert.equal(quickRes.direct, true);
+  assert.equal(quickRes.count, 2);
+  // Direct media skips synchronous cookie sync round-trip.
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].kind, 'quickDownload');
+  assert.equal(messages[0].directMedia.length, 2);
+  assert.deepEqual(
+    Array.from(messages[0].directMedia, (item) => item.url),
+    [
+      'https://pbs.twimg.com/media/Img1?format=jpg&name=orig',
+      'https://video.twimg.com/tweet_video/Gif2.mp4',
+    ]
+  );
+
+  const downloaded = await new Promise((resolve) => {
+    events.message({ type: 'getTwitterDownloadedPosts' }, {}, resolve);
+  });
+  assert.equal(downloaded.ok, true);
+  assert.deepEqual(Array.from(downloaded.postIds), ['1890123456']);
+});

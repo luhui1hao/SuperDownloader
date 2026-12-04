@@ -12,7 +12,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
-  Download,
+  Copy,
   FolderDown,
   FolderOpen,
   Gauge,
@@ -53,6 +53,7 @@ import {
   type SettingsDraft,
   type SettingsValidationErrors,
 } from "@/lib/settings";
+import { writeClipboardText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { useConfirmation } from "./ConfirmationDialog";
@@ -100,8 +101,8 @@ function SectionGroup({
 }) {
   return (
     <section className="space-y-2.5">
-      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
-      <div className="divide-y rounded-xl border bg-card">{children}</div>
+      <h3 className="px-0.5 text-xs font-medium text-muted-foreground">{title}</h3>
+      <div className="divide-y rounded-2xl border bg-card">{children}</div>
     </section>
   );
 }
@@ -133,7 +134,7 @@ function ToggleSwitch({
     >
       <span
         className={cn(
-          "pointer-events-none block h-5 w-5 rounded-full bg-background shadow-xs transition-transform duration-150",
+          "pointer-events-none block h-5 w-5 rounded-full bg-card shadow-xs transition-transform duration-150",
           checked ? "translate-x-5" : "translate-x-0"
         )}
       />
@@ -260,10 +261,12 @@ export function Settings({
   >(null);
   const [connectingBrowser, setConnectingBrowser] = useState<"chrome" | "edge" | null>(null);
   const [bridgeExtensionDir, setBridgeExtensionDir] = useState<string | null>(null);
+  const [bridgeDirCopied, setBridgeDirCopied] = useState(false);
   const [bridgeSetupMessage, setBridgeSetupMessage] = useState<{
     kind: "success" | "error";
     text: string;
   } | null>(null);
+  const bridgeCopyTimerRef = useRef<number | null>(null);
 
   const downloadPathInputRef = useRef<HTMLInputElement>(null);
   const filenameTemplateInputRef = useRef<HTMLInputElement>(null);
@@ -297,6 +300,50 @@ export function Settings({
     };
   }, [loadAppVersion]);
 
+  useEffect(() => {
+    return () => {
+      if (bridgeCopyTimerRef.current !== null) {
+        window.clearTimeout(bridgeCopyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const markBridgeDirCopied = () => {
+    setBridgeDirCopied(true);
+    if (bridgeCopyTimerRef.current !== null) {
+      window.clearTimeout(bridgeCopyTimerRef.current);
+    }
+    bridgeCopyTimerRef.current = window.setTimeout(() => {
+      setBridgeDirCopied(false);
+      bridgeCopyTimerRef.current = null;
+    }, 2000);
+  };
+
+  const handleCopyBridgeExtensionDir = async () => {
+    if (!bridgeExtensionDir) return;
+    try {
+      await writeClipboardText(bridgeExtensionDir);
+      markBridgeDirCopied();
+    } catch (error) {
+      setBridgeSetupMessage({
+        kind: "error",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  const handleRevealBridgeExtensionDir = async () => {
+    try {
+      const dir = await invoke<string>("reveal_browser_extension_dir");
+      setBridgeExtensionDir(dir);
+    } catch (error) {
+      setBridgeSetupMessage({
+        kind: "error",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   const handleConnectBrowserExtension = async (browser: "chrome" | "edge") => {
     setConnectingBrowser(browser);
     setBridgeSetupMessage(null);
@@ -306,10 +353,18 @@ export function Settings({
         { browser }
       );
       setBridgeExtensionDir(result.extension_dir);
+      let copied = false;
+      try {
+        await writeClipboardText(result.extension_dir);
+        copied = true;
+        markBridgeDirCopied();
+      } catch {
+        // Best-effort auto-copy; user can still drag folder or copy manually.
+      }
       const label = result.browser === "edge" ? "Microsoft Edge" : "Google Chrome";
       setBridgeSetupMessage({
         kind: "success",
-        text: `已为 ${label} 注册本机桥接组件并打开扩展管理页。开启“开发者模式”后点击“加载已解压的扩展程序”选择下方目录即可。`,
+        text: `已为 ${label} 注册本机桥接组件、打开扩展管理页，并在文件管理器中选中了扩展文件夹${copied ? "（路径已自动复制）" : ""}。开启“开发者模式”后，直接将高亮的 browser-extension 文件夹拖入扩展页即可（或点击“加载已解压的扩展程序”粘贴下方路径）。`,
       });
     } catch (error) {
       setBridgeSetupMessage({
@@ -513,12 +568,12 @@ export function Settings({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
       {/* Left Navigation Rail (Level 1) */}
-      <aside className="flex w-48 shrink-0 flex-col border-r bg-secondary/40 sm:w-52">
+      <aside className="flex w-48 shrink-0 flex-col border-r border-border/80 bg-secondary/55 sm:w-52">
         <div className="flex items-center justify-between px-3 pt-4 pb-2">
           <button
             type="button"
             onClick={handleRequestClose}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-card/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <ArrowLeft size={14} />
             返回
@@ -526,7 +581,7 @@ export function Settings({
         </div>
 
         <div className="px-5 pt-1 pb-3">
-          <h2 className="text-base font-semibold tracking-tight text-foreground">
+          <h2 className="font-editorial text-lg font-semibold tracking-tight text-foreground">
             设置
           </h2>
         </div>
@@ -553,11 +608,11 @@ export function Settings({
                 aria-controls={`settings-panel-${category.id}`}
                 onClick={() => setActiveCategory(category.id)}
                 className={cn(
-                  "flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150",
+                  "flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150",
                   "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
                   isActive
-                    ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border/70"
-                    : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                    ? "bg-card font-medium text-foreground shadow-[0_1px_2px_rgba(31,29,26,0.06)] ring-1 ring-border/80"
+                    : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
                 )}
               >
                 <span className="flex items-center gap-2.5">
@@ -602,7 +657,7 @@ export function Settings({
           <div className="mx-auto max-w-2xl space-y-6">
             {/* Category Header */}
             <header className="space-y-1">
-              <h2 className="text-lg font-semibold tracking-tight text-foreground">
+              <h2 className="font-editorial text-xl font-semibold tracking-tight text-foreground">
                 {activeCategoryMeta.label}
               </h2>
               <p className="text-sm text-muted-foreground">
@@ -1249,8 +1304,28 @@ export function Settings({
                     )}
 
                     {bridgeExtensionDir && (
-                      <div className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[11px] break-all text-foreground">
-                        {bridgeExtensionDir}
+                      <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 font-mono text-[11px] break-all text-foreground">
+                          {bridgeExtensionDir}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyBridgeExtensionDir()}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                          >
+                            {bridgeDirCopied ? <Check size={12} /> : <Copy size={12} />}
+                            {bridgeDirCopied ? "已复制" : "复制路径"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRevealBridgeExtensionDir()}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                          >
+                            <FolderOpen size={12} />
+                            定位文件夹
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1347,11 +1422,13 @@ export function Settings({
                   <div className="space-y-3 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-                          <Download size={18} />
-                        </div>
+                        <img
+                          src="/icon.png"
+                          alt=""
+                          className="h-10 w-10 shrink-0 rounded-xl"
+                        />
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-foreground">
+                          <p className="font-editorial text-sm font-semibold text-foreground">
                             SuperDownloader
                           </p>
                           <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">

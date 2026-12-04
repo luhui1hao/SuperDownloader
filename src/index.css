@@ -1,53 +1,84 @@
 @import "tailwindcss";
 
 @theme {
-  --color-background: hsl(0 0% 100%);
-  --color-foreground: hsl(222.2 84% 4.9%);
-  --color-card: hsl(0 0% 100%);
-  --color-card-foreground: hsl(222.2 84% 4.9%);
-  --color-popover: hsl(0 0% 100%);
-  --color-popover-foreground: hsl(222.2 84% 4.9%);
-  --color-primary: hsl(221.2 83.2% 53.3%);
-  --color-primary-foreground: hsl(210 40% 98%);
-  --color-secondary: hsl(210 40% 96.1%);
-  --color-secondary-foreground: hsl(222.2 47.4% 11.2%);
-  --color-muted: hsl(210 40% 96.1%);
-  --color-muted-foreground: hsl(215.4 16.3% 46.9%);
-  --color-accent: hsl(210 40% 96.1%);
-  --color-accent-foreground: hsl(222.2 47.4% 11.2%);
-  --color-destructive: hsl(0 84.2% 60.2%);
-  --color-destructive-foreground: hsl(210 40% 98%);
-  --color-border: hsl(214.3 31.8% 91.4%);
-  --color-input: hsl(214.3 31.8% 91.4%);
-  --color-ring: hsl(221.2 83.2% 53.3%);
-  --color-success: hsl(142.1 76.2% 36.3%);
-  --color-success-foreground: hsl(355.7 100% 97.3%);
-  --color-warning: hsl(38 92% 50%);
-  --color-warning-foreground: hsl(48 96% 89%);
+  --color-background: #faf9f5;
+  --color-foreground: #1f1d1a;
+  --color-card: #ffffff;
+  --color-card-foreground: #1f1d1a;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #1f1d1a;
+  --color-primary: #c45a36;
+  --color-primary-foreground: #faf8f4;
+  --color-secondary: #efece3;
+  --color-secondary-foreground: #2c2824;
+  --color-muted: #f2efe7;
+  --color-muted-foreground: #6b655d;
+  --color-accent: #e9e4d8;
+  --color-accent-foreground: #1f1d1a;
+  --color-destructive: #b83b2a;
+  --color-destructive-foreground: #faf8f4;
+  --color-border: #e5e0d5;
+  --color-input: #dfd9cc;
+  --color-ring: #c45a36;
+  --color-success: #2f7a52;
+  --color-success-foreground: #faf8f4;
+  --color-warning: #b66b16;
+  --color-warning-foreground: #fdf5e6;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --font-editorial: "Iowan Old Style", "Georgia", "Songti SC", "STSong", "Noto Serif SC", serif;
 }
 
 @layer base {
   * {
     @apply border-border;
   }
+  html {
+    color-scheme: light;
+    background-color: var(--color-background);
+  }
   body {
     @apply bg-background text-foreground antialiased;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-      "Helvetica Neue", Arial, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+      "Hiragino Sans GB", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     accent-color: var(--color-primary);
+    text-rendering: optimizeLegibility;
   }
   ::selection {
-    background-color: color-mix(in srgb, var(--color-primary) 18%, transparent);
+    background-color: color-mix(in srgb, var(--color-primary) 16%, transparent);
     color: var(--color-foreground);
   }
   input,
   textarea {
     caret-color: var(--color-primary);
   }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #d6cfc2 transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: #d6cfc2;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #bfb7a7;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
 }
 
 @keyframes download-progress-indeterminate {
@@ -64,27 +95,28 @@
 }
 
 .dark {
-  --color-background: hsl(222.2 84% 4.9%);
-  --color-foreground: hsl(210 40% 98%);
-  --color-card: hsl(222.2 84% 4.9%);
-  --color-card-foreground: hsl(210 40% 98%);
-  --color-popover: hsl(222.2 84% 4.9%);
-  --color-popover-foreground: hsl(210 40% 98%);
-  --color-primary: hsl(217.2 91.2% 59.8%);
-  --color-primary-foreground: hsl(222.2 47.4% 11.2%);
-  --color-secondary: hsl(217.2 32.6% 17.5%);
-  --color-secondary-foreground: hsl(210 40% 98%);
-  --color-muted: hsl(217.2 32.6% 17.5%);
-  --color-muted-foreground: hsl(215 20.2% 65.1%);
-  --color-accent: hsl(217.2 32.6% 17.5%);
-  --color-accent-foreground: hsl(210 40% 98%);
-  --color-destructive: hsl(0 62.8% 30.6%);
-  --color-destructive-foreground: hsl(210 40% 98%);
-  --color-border: hsl(217.2 32.6% 17.5%);
-  --color-input: hsl(217.2 32.6% 17.5%);
-  --color-ring: hsl(224.3 76.3% 48%);
-  --color-success: hsl(142.1 70.6% 45.3%);
-  --color-success-foreground: hsl(144.9 80.4% 10%);
-  --color-warning: hsl(48 96% 89%);
-  --color-warning-foreground: hsl(38 92% 50%);
+  color-scheme: dark;
+  --color-background: #1c1a18;
+  --color-foreground: #f2efe9;
+  --color-card: #25221f;
+  --color-card-foreground: #f2efe9;
+  --color-popover: #25221f;
+  --color-popover-foreground: #f2efe9;
+  --color-primary: #df7d5b;
+  --color-primary-foreground: #1a1512;
+  --color-secondary: #2f2b27;
+  --color-secondary-foreground: #f2efe9;
+  --color-muted: #2b2723;
+  --color-muted-foreground: #a69f95;
+  --color-accent: #38332e;
+  --color-accent-foreground: #f2efe9;
+  --color-destructive: #d45847;
+  --color-destructive-foreground: #faf8f4;
+  --color-border: #3a3530;
+  --color-input: #3a3530;
+  --color-ring: #df7d5b;
+  --color-success: #52a878;
+  --color-success-foreground: #132219;
+  --color-warning: #e09b3e;
+  --color-warning-foreground: #261a08;
 }

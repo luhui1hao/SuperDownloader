@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -287,6 +287,8 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
 }
 
 export function FileDownload() {
+  const urlInputRef = useRef<HTMLInputElement>(null);
+  const filenameInputRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState("");
   const [filename, setFilename] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -340,78 +342,117 @@ export function FileDownload() {
   };
 
   return (
-    <div className="space-y-5">
-      <form onSubmit={submit} className="border bg-card p-4 shadow-sm">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <FileDown size={17} className="text-primary" />
-          新建文件 / BT 下载
-        </div>
-        <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_auto]">
-          <div className="relative min-w-0">
-            <Link size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              inputMode="url"
-              value={url}
-              onChange={(event) => { setUrl(event.target.value); setError(null); }}
-              placeholder="粘贴 HTTP/HTTPS 直链或 magnet 链接"
-              className={cn(
-                "h-10 w-full rounded-md border bg-background py-2 pl-9 pr-3 text-sm outline-none transition-colors",
-                "focus:border-primary focus:ring-2 focus:ring-primary/20",
-                url && !valid && "border-destructive"
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-border/60 bg-background px-6 py-4">
+        <form onSubmit={submit} className="mx-auto max-w-4xl rounded-2xl border bg-card p-4">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <FileDown size={17} className="text-primary" />
+            新建文件 / BT 下载
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_auto]">
+            <div className="relative min-w-0">
+              <Link size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                ref={urlInputRef}
+                type="text"
+                inputMode="url"
+                value={url}
+                onChange={(event) => { setUrl(event.target.value); setError(null); }}
+                placeholder="粘贴 HTTP/HTTPS 直链或 magnet 链接"
+                className={cn(
+                  "h-10 w-full rounded-xl border border-input bg-background/60 py-2 pl-9 pr-8 text-sm outline-none transition-colors",
+                  "focus:border-primary/65 focus:bg-card focus:ring-2 focus:ring-primary/15",
+                  url && !valid && "border-destructive"
+                )}
+              />
+              {url && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUrl("");
+                    setError(null);
+                    urlInputRef.current?.focus();
+                  }}
+                  aria-label="清除链接"
+                  title="清除链接"
+                  className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <X size={14} />
+                </button>
               )}
-            />
+            </div>
+            <div className="relative min-w-0">
+              <input
+                ref={filenameInputRef}
+                type="text"
+                value={filename}
+                onChange={(event) => setFilename(event.target.value)}
+                placeholder={isMagnet ? "BT 文件名由种子决定" : "自定义文件名（可选）"}
+                disabled={isMagnet}
+                className="h-10 w-full min-w-0 rounded-xl border border-input bg-background/60 pl-3 pr-8 text-sm outline-none transition-colors focus:border-primary/65 focus:bg-card focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+              />
+              {filename && !isMagnet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilename("");
+                    filenameInputRef.current?.focus();
+                  }}
+                  aria-label="清除文件名"
+                  title="清除文件名"
+                  className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button type="button" title="从剪贴板粘贴链接" aria-label="从剪贴板粘贴链接" onClick={() => void paste()} className="flex h-10 w-10 items-center justify-center rounded-xl border bg-background/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
+                <ClipboardPaste size={17} />
+              </button>
+              <button type="submit" disabled={!valid || isSubmitting} className="flex h-10 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45">
+                {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+                下载
+              </button>
+            </div>
           </div>
-          <input
-            type="text"
-            value={filename}
-            onChange={(event) => setFilename(event.target.value)}
-            placeholder={isMagnet ? "BT 文件名由种子决定" : "自定义文件名（可选）"}
-            disabled={isMagnet}
-            className="h-10 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-          />
-          <div className="flex gap-2">
-            <button type="button" title="从剪贴板粘贴链接" aria-label="从剪贴板粘贴链接" onClick={() => void paste()} className="flex h-10 w-10 items-center justify-center rounded-md border text-muted-foreground hover:bg-accent hover:text-foreground">
-              <ClipboardPaste size={17} />
-            </button>
-            <button type="submit" disabled={!valid || isSubmitting} className="flex h-10 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45">
-              {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
-              下载
-            </button>
-          </div>
-        </div>
-        {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
-      </form>
+          {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+        </form>
+      </div>
 
-      <section className="border bg-card px-4">
-        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b py-2">
-          <h2 className="text-sm font-medium">文件与 BT 任务</h2>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs text-muted-foreground">
-              {fileTasks.filter((task) => task.status === "Downloading" || task.status === "Pending").length} 个进行中
-            </span>
-            <button
-              type="button"
-              title="打开 qBittorrent"
-              onClick={() => void openQbittorrent()}
-              disabled={isOpeningQbittorrent}
-              className="flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {isOpeningQbittorrent ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
-              qBittorrent
-            </button>
-            <ClearInvalidRecordsButton />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <section className="mx-auto max-w-4xl overflow-hidden rounded-2xl border bg-card px-4">
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b py-2.5">
+            <h2 className="text-sm font-medium">文件与 BT 任务</h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs text-muted-foreground">
+                {fileTasks.filter((task) => task.status === "Downloading" || task.status === "Pending").length} 个进行中
+              </span>
+              <button
+                type="button"
+                title="打开 qBittorrent"
+                onClick={() => void openQbittorrent()}
+                disabled={isOpeningQbittorrent}
+                className="flex h-8 items-center gap-1.5 rounded-lg border bg-background/60 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isOpeningQbittorrent ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
+                qBittorrent
+              </button>
+              <ClearInvalidRecordsButton />
+            </div>
           </div>
-        </div>
-        {fileTasks.length === 0 ? (
-          <div className="flex min-h-48 flex-col items-center justify-center text-center text-muted-foreground">
-            <FileDown size={34} strokeWidth={1.4} className="mb-3 opacity-45" />
-            <p className="text-sm">暂无文件任务</p>
-          </div>
-        ) : (
-          <div>{fileTasks.map((task) => <FileTaskItem key={task.id} task={task} />)}</div>
-        )}
-      </section>
+          {fileTasks.length === 0 ? (
+            <div className="flex min-h-48 flex-col items-center justify-center py-8 text-center">
+              <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-secondary text-muted-foreground">
+                <FileDown size={22} strokeWidth={1.6} />
+              </div>
+              <p className="font-editorial text-sm font-medium text-foreground">暂无文件任务</p>
+            </div>
+          ) : (
+            <div>{fileTasks.map((task) => <FileTaskItem key={task.id} task={task} />)}</div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

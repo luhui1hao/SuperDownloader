@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "SuperDownloader - 万能下载器",
+        "title": "SuperDownloader",
         "width": 960,
         "height": 680,
         "minWidth": 720,

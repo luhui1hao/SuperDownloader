@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -64,6 +67,24 @@ pub(crate) fn ensure_native_host_registered() {
     }
 }
 
+pub(crate) fn sync_staged_extension_if_installed(app: &tauri::AppHandle) {
+    let target_dir = staged_extension_dir();
+    if !target_dir.join("manifest.json").is_file() {
+        return;
+    }
+    if let Ok(source_dir) = resolve_source_extension_dir(app) {
+        let _ = sync_extension_dir(&source_dir, &target_dir);
+    }
+}
+
+pub(crate) fn reveal_extension_folder(app: &tauri::AppHandle) -> Result<String, String> {
+    let source_dir = resolve_source_extension_dir(app)?;
+    let extension_dir = staged_extension_dir();
+    sync_extension_dir(&source_dir, &extension_dir)?;
+    reveal_directory(app, &extension_dir)?;
+    Ok(extension_dir.to_string_lossy().to_string())
+}
+
 pub(crate) fn setup(app: &tauri::AppHandle, browser: Option<&str>) -> Result<BridgeSetup, String> {
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let app_dir = executable
@@ -74,24 +95,13 @@ pub(crate) fn setup(app: &tauri::AppHandle, browser: Option<&str>) -> Result<Bri
         return Err("未找到浏览器扩展桥接组件，请重新安装 SuperDownloader".to_string());
     }
 
-    let resource_dir = app
-        .path()
-        .resource_dir()
-        .map_err(|error| error.to_string())?;
-    let extension_dir = [
-        resource_dir.join("browser-extension"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../browser-extension"),
-    ]
-    .into_iter()
-    .find(|path| path.join("manifest.json").is_file())
-    .ok_or("未找到浏览器扩展目录，请重新安装 SuperDownloader")?;
+    let source_extension_dir = resolve_source_extension_dir(app)?;
+    let extension_dir = staged_extension_dir();
+    sync_extension_dir(&source_extension_dir, &extension_dir)?;
 
     let (target_browser, browser_path) = resolve_browser_executable(browser)?;
     register_native_host(&host_executable)?;
 
-    app.opener()
-        .open_path(extension_dir.to_string_lossy().to_string(), None::<&str>)
-        .map_err(|error| format!("无法打开扩展文件夹: {error}"))?;
     let mut process = Command::new(browser_path);
     #[cfg(windows)]
     {
@@ -107,11 +117,123 @@ pub(crate) fn setup(app: &tauri::AppHandle, browser: Option<&str>) -> Result<Bri
                 target_browser.display_name()
             )
         })?;
+    reveal_directory(app, &extension_dir)?;
 
     Ok(BridgeSetup {
         extension_dir: extension_dir.to_string_lossy().to_string(),
         browser: target_browser.as_str().to_string(),
     })
+}
+
+fn staged_extension_dir() -> PathBuf {
+    crate::config::AppConfig::config_path().with_file_name("browser-extension")
+}
+
+fn resolve_source_extension_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let mut candidates = Vec::new();
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        candidates.push(resource_dir.join("browser-extension"));
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../browser-extension"));
+    candidates
+        .into_iter()
+        .find(|path| path.join("manifest.json").is_file())
+        .ok_or_else(|| "未找到浏览器扩展目录，请重新安装 SuperDownloader".to_string())
+}
+
+fn reveal_directory(app: &tauri::AppHandle, extension_dir: &Path) -> Result<(), String> {
+    if app.opener().reveal_item_in_dir(extension_dir).is_ok() {
+        return Ok(());
+    }
+    app.opener()
+        .open_path(extension_dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|error| format!("无法打开扩展文件夹: {error}"))
+}
+
+fn should_include_extension_entry(file_name: &str) -> bool {
+    if file_name.starts_with('.') {
+        return false;
+    }
+    if file_name.eq_ignore_ascii_case("README.md") {
+        return false;
+    }
+    if file_name.ends_with(".test.mjs")
+        || file_name.ends_with(".test.js")
+        || file_name.ends_with(".test.ts")
+    {
+        return false;
+    }
+    true
+}
+
+fn sync_extension_dir(source: &Path, target: &Path) -> Result<(), String> {
+    if !source.join("manifest.json").is_file() {
+        return Err("未找到浏览器扩展清单文件，请重新安装 SuperDownloader".to_string());
+    }
+    if let (Ok(src_canon), Ok(dst_canon)) = (fs::canonicalize(source), fs::canonicalize(target)) {
+        if src_canon == dst_canon {
+            return Ok(());
+        }
+    }
+    sync_dir_recursive(source, target).map_err(|error| format!("无法准备浏览器扩展目录: {error}"))?;
+    if !target.join("manifest.json").is_file() {
+        return Err("浏览器扩展目录同步不完整，请重试".to_string());
+    }
+    Ok(())
+}
+
+fn sync_dir_recursive(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    let mut expected_names = HashSet::<OsString>::new();
+
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let Some(name_str) = file_name.to_str() else {
+            continue;
+        };
+        if !should_include_extension_entry(name_str) {
+            continue;
+        }
+        let source_path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let target_path = target.join(&file_name);
+        expected_names.insert(file_name);
+
+        if file_type.is_dir() {
+            if target_path.is_file() {
+                fs::remove_file(&target_path)?;
+            }
+            sync_dir_recursive(&source_path, &target_path)?;
+        } else if file_type.is_file() {
+            if target_path.is_dir() {
+                fs::remove_dir_all(&target_path)?;
+            }
+            let bytes = fs::read(&source_path)?;
+            let unchanged = fs::read(&target_path)
+                .map(|existing| existing == bytes)
+                .unwrap_or(false);
+            if !unchanged {
+                crate::atomic_file::write(&target_path, &bytes)?;
+            }
+        }
+    }
+
+    for entry in fs::read_dir(target)? {
+        let entry = entry?;
+        if !expected_names.contains(&entry.file_name()) {
+            let stale_path = entry.path();
+            if stale_path.is_dir() {
+                fs::remove_dir_all(stale_path)?;
+            } else {
+                fs::remove_file(stale_path)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn host_executable_in_dir(app_dir: &Path) -> PathBuf {
@@ -288,5 +410,47 @@ mod tests {
         assert_eq!(BridgeBrowser::from_name(Some("firefox")), None);
         assert_eq!(BridgeBrowser::from_name(None), None);
         assert_eq!(BridgeBrowser::Edge.extensions_url(), "edge://extensions/");
+    }
+
+    #[test]
+    fn sync_extension_dir_copies_runtime_files_and_prunes_stale_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "super-downloader-ext-sync-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::create_dir_all(source.join("icons")).unwrap();
+        fs::create_dir_all(target.join("old-dir")).unwrap();
+
+        fs::write(source.join("manifest.json"), br#"{"manifest_version":3}"#).unwrap();
+        fs::write(source.join("background.js"), b"console.log('v2');").unwrap();
+        fs::write(source.join("icons/icon16.png"), b"png-bytes").unwrap();
+        fs::write(source.join("background.test.mjs"), b"test").unwrap();
+        fs::write(source.join("README.md"), b"docs").unwrap();
+        fs::write(source.join(".DS_Store"), b"junk").unwrap();
+
+        fs::write(target.join("background.js"), b"console.log('v1');").unwrap();
+        fs::write(target.join("stale.js"), b"old").unwrap();
+        fs::write(target.join("old-dir/file.txt"), b"old").unwrap();
+
+        sync_extension_dir(&source, &target).unwrap();
+
+        assert_eq!(
+            fs::read(target.join("manifest.json")).unwrap(),
+            br#"{"manifest_version":3}"#
+        );
+        assert_eq!(
+            fs::read(target.join("background.js")).unwrap(),
+            b"console.log('v2');"
+        );
+        assert_eq!(fs::read(target.join("icons/icon16.png")).unwrap(), b"png-bytes");
+        assert!(!target.join("background.test.mjs").exists());
+        assert!(!target.join("README.md").exists());
+        assert!(!target.join(".DS_Store").exists());
+        assert!(!target.join("stale.js").exists());
+        assert!(!target.join("old-dir").exists());
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

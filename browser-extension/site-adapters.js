@@ -112,6 +112,112 @@
     return parsed.toString();
   }
 
+  function parseTwitterStatusUrl(locationHref, candidateHref) {
+    let parsed;
+    try {
+      parsed = new URL(candidateHref || locationHref, locationHref);
+    } catch {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!matchesDomain(host, "x.com") && !matchesDomain(host, "twitter.com")) {
+      return null;
+    }
+    const match = parsed.pathname.match(/^\/([A-Za-z0-9_]+|i\/web)\/status\/(\d+)/);
+    if (!match) return null;
+    const rawUser = match[1];
+    return {
+      userId: rawUser === "i/web" ? "x" : rawUser,
+      postId: match[2],
+      canonicalUrl: `https://x.com/${rawUser}/status/${match[2]}`,
+    };
+  }
+
+  function normalizeTwitterImageUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "pbs.twimg.com") {
+      return null;
+    }
+    if (!parsed.pathname.startsWith("/media/")) return null;
+
+    parsed.pathname = parsed.pathname.replace(/:[a-z0-9]+$/i, "");
+    const extFromQuery = (parsed.searchParams.get("format") || "").trim().toLowerCase();
+    const extFromPathMatch = parsed.pathname.match(/\.([a-z0-9]+)$/i);
+    const rawExt = extFromQuery || (extFromPathMatch ? extFromPathMatch[1].toLowerCase() : "jpg");
+    const allowedExts = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
+    const ext = allowedExts.has(rawExt) ? (rawExt === "jpeg" ? "jpg" : rawExt) : "jpg";
+
+    if (!extFromQuery && !extFromPathMatch) {
+      parsed.searchParams.set("format", ext);
+    }
+    parsed.searchParams.set("name", "orig");
+
+    const mediaKey = parsed.pathname.replace(/\.[a-z0-9]+$/i, "");
+    return {
+      url: parsed.toString(),
+      ext,
+      key: `img:${mediaKey}`,
+      mediaType: "image",
+    };
+  }
+
+  function normalizeTwitterGifUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === "video.twimg.com" && parsed.pathname.startsWith("/tweet_video/")) {
+      const segment = parsed.pathname.split("/").filter(Boolean).pop() || "";
+      const gifId = segment.replace(/\.[a-z0-9]+$/i, "");
+      if (!gifId) return null;
+      return {
+        url: `https://video.twimg.com/tweet_video/${gifId}.mp4`,
+        ext: "mp4",
+        key: `gif:${gifId}`,
+        mediaType: "gif",
+      };
+    }
+
+    if (host === "pbs.twimg.com" && parsed.pathname.startsWith("/tweet_video_thumb/")) {
+      const cleanPath = parsed.pathname.replace(/:[a-z0-9]+$/i, "");
+      const segment = cleanPath.split("/").filter(Boolean).pop() || "";
+      const gifId = segment.replace(/\.[a-z0-9]+$/i, "");
+      if (!gifId) return null;
+      return {
+        url: `https://video.twimg.com/tweet_video/${gifId}.mp4`,
+        ext: "mp4",
+        key: `gif:${gifId}`,
+        mediaType: "gif",
+        thumbnail: parsed.toString(),
+      };
+    }
+
+    return null;
+  }
+
+  function buildTwitterDirectFilename({ userId, postId, mediaType, index, ext }) {
+    const safeUser = String(userId || "x").replace(/[^A-Za-z0-9_.-]/g, "") || "x";
+    const safePost = String(postId || "post").replace(/[^0-9A-Za-z_-]/g, "") || "post";
+    const label = mediaType === "gif" ? "gif" : "img";
+    const safeIndex = Number.isInteger(index) && index > 0 ? index : 1;
+    const safeExt = String(ext || (mediaType === "gif" ? "mp4" : "jpg"))
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "") || "jpg";
+    return `${safeUser}-${safePost}-${label}${safeIndex}.${safeExt}`;
+  }
+
   function resolveRedditUrl(locationHref, permalink) {
     let parsed;
     try {
@@ -243,6 +349,10 @@
     resolveYouTubeUrl,
     resolveInstagramUrl,
     resolveTwitterUrl,
+    parseTwitterStatusUrl,
+    normalizeTwitterImageUrl,
+    normalizeTwitterGifUrl,
+    buildTwitterDirectFilename,
     resolveRedditUrl,
     resolveDouyinUrl,
     resolveBilibiliUrl,
