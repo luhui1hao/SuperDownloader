@@ -1,40 +1,141 @@
-# SuperDownloader
+<div align="center">
+  <img src="src-tauri/icons/icon.png" alt="SuperDownloader 图标" width="112" height="112" />
 
-[English](README.md) | 简体中文
+  <h1>SuperDownloader</h1>
 
-SuperDownloader 是一款基于 Tauri、React、TypeScript、Rust 和 yt-dlp 的桌面媒体下载工具。
-Windows 和 macOS 安装包均内置 yt-dlp，安装后即可下载媒体。
+  <p>
+    一款基于 <strong>Tauri 2</strong>、<strong>React</strong>、<strong>TypeScript</strong>、<strong>Rust</strong> 和 <strong>yt-dlp</strong> 构建的现代桌面万能媒体与文件下载器。
+  </p>
 
-应用支持下载 Instagram 视频和图片。对于多图帖子，应用会根据分享链接中的
-`img_index` 定位当前图片，并提供 **下载当前图片** 和 **下载全部图片** 两个选项。
-每张图片都会创建独立的下载任务，并使用带有唯一序号的文件名。
+  <p>
+    <a href="README.md">English</a> | 简体中文
+  </p>
 
-如果 Instagram 帖子仅对部分用户可见，可以使用浏览器登录状态或导入 Cookie 文件后重试。
-请先确认登录账号有权查看帖子，应用会沿用该账号的访问权限。
-点击 **连接 Chrome** 会注册本机同步组件，并打开 Chrome 扩展页面和扩展文件夹。
-首次加载扩展后，只要 Chrome 保持打开，Instagram 和 YouTube 的登录状态就会同步到本机。
-扩展也支持通过 X 的登录 Cookie 和 CSRF Cookie 同步 X 的会话。
-从 1.2.0 以前的版本升级时，请重新加载扩展并允许访问 X。
-也可以导入 Cookie 文件或选择其他浏览器。
+  <p>
+    <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
+      <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
+    </a>
+    <img src="https://img.shields.io/badge/App-v0.2.4-d97757?style=flat-square" alt="桌面端版本 v0.2.4" />
+    <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.1.0" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-4b5563?style=flat-square" alt="支持平台" />
+    <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
+    <img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black" alt="React 19" />
+    <img src="https://img.shields.io/badge/Rust-Stable-dea584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
+  </p>
+</div>
 
-如果 Reddit 拒绝匿名访问 `/s/` 分享短链，可以在登录后用同样的方式重试。
-请重新加载随应用附带的 1.3.0 版扩展，允许其访问 Reddit，并在 Chrome 中登录 Reddit。
+---
 
-应用支持抖音图文笔记的短分享链接和标准 `/note/` 链接。图文笔记沿用 **下载当前图片**
-和 **下载全部图片** 的操作，也复用应用现有的抖音匿名会话。
+## 项目简介
 
-下载列表、文件列表和历史记录均提供 **清除失效记录** 功能。确认后，应用会移除失败、
-已取消的记录，以及本地文件已丢失的已完成记录。清除时会重新检查本地文件是否存在，
-并保留现有文件、进行中的任务和已暂停的任务。
+**SuperDownloader** 是一款集音视频解析、图文原图保存、多线程文件直链下载与浏览器一键扩展于一体的桌面下载工具。Windows 和 macOS 安装包均已内置经过校验的 **yt-dlp**、**FFmpeg** 和 **Deno**（以及原图提取插件），开箱即用，无需终端用户额外配置环境。
 
-## 环境要求
+## 应用截图
 
-- Windows 10 或更高版本
-- Node.js 和 npm
-- 已安装 `x86_64-pc-windows-msvc` 工具链的 Rust
-- PowerShell 5.1 或更高版本
+<p align="center">
+  <img src="docs/screenshots/main-downloads.png" alt="SuperDownloader 主下载界面" width="100%" />
+  <br />
+  <em>链接自动识别与画质解析、多分片并行进度追踪与图集分组管理</em>
+</p>
 
-## 开发
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/file-downloads.png" alt="直链文件与 BT 下载界面" width="100%" />
+      <br />
+      <em>多线程 HTTP/HTTPS 文件直链下载与 BT / 磁力链接支持</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings.png" alt="设置工作区" width="100%" />
+      <br />
+      <em>设置中心：下载目录、命名模板、并发数、代理、浏览器扩展桥接与自动更新</em>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/browser-extension.png" alt="Chrome 浏览器扩展弹窗" width="320" />
+  <br />
+  <em>配套 Chrome 扩展（v2.1.0）：网页内一键静默下载、实时队列预览与自动会话同步</em>
+</p>
+
+## 核心特性
+
+- **开箱支持 1800+ 媒体站点**：内置 yt-dlp、FFmpeg 与 Deno，支持 YouTube、Bilibili、Instagram、X (Twitter)、TikTok、抖音、小红书、Reddit 等平台的 4K/高帧率音视频合并与播放列表下载。
+- **深度图文与多图帖支持**：
+  - **Instagram**：支持视频、Reels、单图与多图轮播帖；自动识别分享链接中的 `img_index`，提供 **下载当前图片** 与 **下载全部图片**，每张图片独立编号保存。
+  - **X (Twitter)**：支持视频下载以及原图（`name=orig`）/ GIF 极速直链提取与自动分组归档。
+  - **抖音 / 小红书**：支持短分享链接与标准 `/note/` 图文笔记，沿用当前图片 / 全部图片下载体验。
+- **配套 Chrome 浏览器扩展（`v2.1.0`）**：
+  - 在 YouTube、Instagram、X、Reddit、抖音、B站、小红书等页面自动注入原生风格下载按钮，其他媒体网站提供右下角快捷悬浮按钮。
+  - 默认点击即后台静默直下，按住 `Option` / `Alt` 点击可唤起桌面端自由选择画质或单张图片。
+  - 在 Chrome 保持打开时自动于本机同步 YouTube、Instagram、X、Reddit 登录会话，无需频繁手动导出 Cookie。
+- **多线程文件与 BT 下载**：支持 HTTP/HTTPS 直链多线程并发加速、随时暂停/继续，并支持磁力链接（qBittorrent 协同）。
+- **智能任务与历史管理**：
+  - 支持多图与批量任务的折叠分组，一键打开分组文件夹或重试失败项。
+  - 支持展开查看下载文件详细信息，并在下载、文件、历史列表均提供 **清除失效记录**（自动重新校验本地文件是否存在，安全保留有效文件、进行中及已暂停任务）。
+- **签名自动更新与引擎维护**：支持通过 GitHub Releases 一键检测并安装签名更新，同时支持代理环境下的 yt-dlp 在线更新。
+
+## 版本信息
+
+| 组件 | 当前版本 | 说明 |
+| --- | --- | --- |
+| **桌面客户端** | `v0.2.4` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
+| **Chrome 扩展** | `v2.1.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
+| **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
+
+### 近期更新日志
+
+- **最新主分支（`master`）**：
+  - 新增 X (Twitter) 原图与 GIF 极速直链解析与批量分组下载。
+  - 新增浏览器扩展一键后台静默下载、实时队列弹窗以及扩展目录自动同步 / 快速定位。
+  - 全新应用与扩展图标、界面视觉升级，以及 macOS 沉浸式标题栏（`Overlay`）。
+  - 修复非独立版托管 yt-dlp 更新问题并优化更新状态提示。
+- **`v0.2.4`**：
+  - 应用更新器自动适配已配置代理或系统代理，并延长更新包下载超时时间。
+  - 新增中文说明文档与双语发布安装指引。
+- **`v0.2.3`**：
+  - 新增 macOS Apple Silicon 自动化构建发布、小红书提取器、多线程直链文件下载、Reddit `/s/` 登录分享链接支持以及一键清除失效记录。
+
+## 安装使用
+
+前往 [**GitHub Releases**](https://github.com/luhui1hao/SuperDownloader/releases/latest) 下载对应平台安装包：
+
+### macOS (Apple Silicon)
+
+1. 下载 `SuperDownloader_*_aarch64.dmg`，打开后将 `SuperDownloader.app` 拖入 **应用程序 (`Applications`)** 文件夹。
+2. 由于未进行 Apple 开发者公证，首次打开若提示 **“SuperDownloader.app 已损坏，无法打开”**，请在终端执行以下命令清除隔离属性后重新打开：
+
+   ```bash
+   xattr -cr /Applications/SuperDownloader.app
+   ```
+
+### Windows (x64)
+
+1. 下载并运行 `SuperDownloader_*_x64-setup.exe`。
+2. 如弹出 Windows SmartScreen 提示「Windows 已保护你的电脑」，点击 **更多信息 -> 仍要运行** 即可。
+
+### 连接 Chrome 浏览器扩展
+
+1. 在应用 **设置 -> 网络与登录** 中点击 **连接 Chrome**（或在解析需要登录的链接时按提示点击）。
+2. 应用会自动注册本机消息桥接组件，并打开内置的 `browser-extension` 目录。
+3. 在 Chrome 地址栏打开 `chrome://extensions`，开启右上角 **开发者模式**，点击 **加载已解压的扩展程序** 并选择刚打开的目录即可。
+4. 加载后，只要 Chrome 保持打开，YouTube、Instagram、X、Reddit 的登录会话就会同步到本机；同时也保留导入 Cookie 文件和选择其他浏览器的方式。
+
+> **受限内容说明**：登录同步会沿用对应浏览器账号本身的访问权限，请先确认当前登录账号在网页中可以正常查看目标帖子。
+
+---
+
+## 本地开发
+
+### 环境要求
+
+- **Windows**：Windows 10 或更高版本、Node.js 与 npm、已安装 `x86_64-pc-windows-msvc` 工具链的 Rust、PowerShell 5.1+
+- **macOS**：macOS（Apple Silicon / Intel）、Xcode Command Line Tools、Node.js 与 npm、Rust（首次准备环境可运行 `npm run bootstrap:mac`）
+
+### 启动开发模式
+
+**Windows (PowerShell)：**
 
 ```powershell
 npm install
@@ -42,73 +143,70 @@ npm run prepare:sidecars
 npm run tauri dev
 ```
 
-依赖准备脚本会下载固定版本的 yt-dlp、Deno 和 FFmpeg，并使用 SHA256 校验下载的压缩包
-和解压后的文件。下载内容会缓存到 `.cache/sidecars`，可执行文件由 Git 忽略。
+**macOS (Bash/Zsh)：**
 
-可运行 `npm run verify:sidecars`，离线校验当前工作区中已准备的依赖。
+```bash
+npm install
+npm run prepare:sidecars:mac
+npm run tauri dev
+```
 
-## 构建
+依赖准备脚本会下载固定版本的 `yt-dlp`、`Deno` 和 `FFmpeg`，并使用 SHA256 校验压缩包和解压后的二进制文件。下载缓存位于 `.cache/sidecars`，可执行文件由 Git 忽略。
+
+在 Windows 下可运行 `npm run verify:sidecars` 离线校验已准备的依赖。
+
+## 构建与打包
 
 ```powershell
 npm run tauri build
 ```
 
-Tauri 会在开发和正式构建前运行 `prepare:sidecars`，全新检出的工作区也能按
-`src-tauri/sidecars/manifest.json` 准备同一套依赖。
+Tauri 会在开发和正式构建前自动执行依赖准备，全新检出的工作区也能按 `src-tauri/sidecars/manifest.json` 准备同一套依赖。
 
-`src-tauri/yt-dlp-plugins` 下的受信任 Instagram 和抖音图片提取扩展也会作为应用资源一起打包。
-这些扩展为 yt-dlp 提供原图格式，用户无需另装 Python、gallery-dl 或扩展。
+`src-tauri/yt-dlp-plugins` 下的受信任 Instagram、抖音和小红书提取扩展也会作为应用资源一起打包，用户无需另装 Python 或 `gallery-dl`。
 
-### 安装包
+### 生成安装包
 
-Windows 安装包包含经过校验的 `yt-dlp.exe`。
+**Windows**（内置经过校验的 `yt-dlp.exe`、`ffmpeg.exe`、`deno.exe`）：
 
 ```powershell
 npm run package:windows
 ```
 
-可通过 `npm run package:windows -- -Bundles msi` 生成 MSI 安装包，或通过
-`npm run package:windows -- -Bundles both` 同时生成两种格式。产物位于
-`src-tauri/target/release/bundle` 下。打包脚本会跳过更新产物，生成普通安装包无需更新签名密钥。
+可通过 `npm run package:windows -- -Bundles msi` 生成 MSI 安装包，或通过 `npm run package:windows -- -Bundles both` 同时生成两种格式。产物位于 `src-tauri/target/release/bundle` 下。
 
-在 macOS 上，打包脚本会下载固定版本的官方通用版 yt-dlp，根据发布版本的校验和清单验证，
-并将其打包到 `.app` 和 `.dmg` 中。用户的 Mac 无需安装 Homebrew。
+**macOS**（内置官方通用版 `yt-dlp` 到 `.app` 和 `.dmg` 中，终端用户的 Mac 无需安装 Homebrew）：
 
 ```bash
 npm run package:mac
 ```
 
-首次构建 macOS 版需要准备 Tauri 和 Xcode 的原生构建环境。可运行
-`npm run bootstrap:mac` 安装开发依赖。
-
-在已安装两种架构 Rust 编译目标的 Mac 上，可以用以下命令构建通用版安装包。
+在已安装双架构 Rust 编译目标的 Mac 上，可构建通用版安装包：
 
 ```bash
 TAURI_TARGET=universal-apple-darwin npm run package:mac
 ```
 
-## Windows 发布与应用更新
+## 发布与应用更新
 
-Windows 更新通过 GitHub Releases 发布。推送稳定版标签后，
-`.github/workflows/release-windows.yml` 会校验项目各处的版本号、构建带签名的 NSIS 安装包，
-并发布安装包、更新签名和 `latest.json`。
+发布流程由 GitHub Actions（`.github/workflows/release-windows.yml`）驱动。推送稳定版 `v*` 标签后，工作流会自动校验项目各处版本号、构建带签名的 Windows (`nsis`) 与 macOS (`aarch64` `app,dmg`) 安装包，并发布安装包、更新签名及 `latest.json`。
 
-在设置中点击 **检查应用更新** 时，应用会访问以下地址。
+在设置中点击 **检查应用更新** 时，应用会请求以下地址：
 
 ```text
 https://github.com/luhui1hao/SuperDownloader/releases/latest/download/latest.json
 ```
 
-### 首次配置签名
+### 首次配置更新签名
 
-正式发布使用的私钥和密码保存在以下由 Git 忽略的本地文件中。
+正式发布使用的私钥和密码保存在以下由 Git 忽略的本地文件中：
 
 ```text
 .cache/super-downloader-updater.key
 .cache/super-downloader-updater.password
 ```
 
-登录 GitHub CLI 后，将它们写入仓库的加密 Secrets。
+登录 GitHub CLI 后，将其写入仓库的加密 Secrets：
 
 ```powershell
 gh auth login
@@ -118,33 +216,27 @@ Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo luhui1hao/SuperDownloader
 ```
 
-请将两个本地文件备份到安全的密码管理器或加密归档中。GitHub Secrets 上传后无法读回。
-丢失其中任一项，都将无法发布现有应用可以接受的更新。
+请将两个本地文件妥善备份至密码管理器或加密归档中。GitHub Secrets 上传后无法读回，丢失任一项将无法为既有安装推送有效更新。
 
-### 发布版本
+### 发布新版本
 
-使用不带 `v` 前缀的稳定版语义化版本号。发布准备命令会同步更新 `package.json`、
-`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json`。
+使用不带 `v` 前缀的语义化版本号。`release:prepare` 会同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json`：
 
 ```powershell
-npm run release:prepare -- 0.2.3
+npm run release:prepare -- 0.2.5
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
-git commit -m "chore: release v0.2.3"
+git commit -m "chore: release v0.2.5"
 git push origin master
-git tag v0.2.3
-git push origin v0.2.3
+git tag v0.2.5
+git push origin v0.2.5
 ```
 
-标签必须与项目各处的版本号一致，否则工作流会在构建前停止。工作流成功后，
-请检查 GitHub Release 是否包含 `latest.json`、NSIS 安装程序和对应的 `.sig` 签名文件。
-草稿和预发布版本不会成为应用获取的 `latest` 更新。
+标签必须与项目各处的版本号完全一致，否则工作流会在构建前终止。工作流成功后，请确认 GitHub Release 包含 `latest.json`、安装包与 `.sig` 签名文件。
 
 ### 本地签名构建
-
-发布前可在本地构建 NSIS 安装包，确认正式发布所用的签名密钥。
 
 ```powershell
 $env:TAURI_SIGNING_PRIVATE_KEY=(Get-Content -LiteralPath ".cache/super-downloader-updater.key" -Raw)
@@ -152,21 +244,29 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD=(Get-Content -LiteralPath ".cache/super-
 npm run tauri build -- --bundles nsis
 ```
 
-常规发布应继续使用现有的更新签名密钥。已安装的应用信任安装时内置的公钥。
-如需轮换密钥，先用旧私钥签署一个内置新公钥的过渡版本，后续版本再用新私钥签署。
+常规发布请保持现有签名密钥不变；如需轮换密钥，须先用旧私钥发布内置新公钥的过渡版本。
 
-## 验证
+## 验证与测试
 
 ```powershell
+npm test
 npm run build
 npm run verify:sidecars
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ```
 
-Instagram、X、Reddit 和 YouTube 提取器的离线回归测试需要固定版本的 Python 测试依赖
-`yt-dlp==2026.8.19`。可以分别运行 `python scripts/test-instagram-extractor.py`、
-`python scripts/test-twitter-extractor.py`、`python scripts/test-reddit-extractor.py` 和
-`python scripts/test-youtube-extractor.py`。安装和使用已打包的应用无需 Python。
+Instagram、X、Reddit 和 YouTube 提取器的离线回归测试需要固定版本的 Python 依赖（`yt-dlp==2026.8.19`），可分别运行：
 
-随应用分发的第三方许可证文本位于 `src-tauri/sidecars`。
+```bash
+python scripts/test-instagram-extractor.py
+python scripts/test-twitter-extractor.py
+python scripts/test-reddit-extractor.py
+python scripts/test-youtube-extractor.py
+```
+
+使用已打包的桌面应用无需安装 Python。
+
+## 第三方许可
+
+随应用分发的第三方许可证文本位于 [`src-tauri/sidecars`](src-tauri/sidecars)。

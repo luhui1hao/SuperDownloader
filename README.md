@@ -1,47 +1,141 @@
-# SuperDownloader
+<div align="center">
+  <img src="src-tauri/icons/icon.png" alt="SuperDownloader Icon" width="112" height="112" />
 
-English | [简体中文](README.zh-CN.md)
+  <h1>SuperDownloader</h1>
 
-SuperDownloader is a desktop media downloader built with Tauri, React,
-TypeScript, Rust, and yt-dlp. Windows and macOS installers bundle yt-dlp, so
-end users can download media immediately after installation.
+  <p>
+    A fast, modern desktop media &amp; file downloader built with <strong>Tauri 2</strong>, <strong>React</strong>, <strong>TypeScript</strong>, <strong>Rust</strong>, and <strong>yt-dlp</strong>.
+  </p>
 
-Instagram image posts are supported alongside videos. For carousel posts, the
-app follows the `img_index` in a shared URL and offers both **Download current
-image** and **Download all images**. Each carousel image is saved as an
-independent task with a unique numbered filename.
+  <p>
+    English | <a href="README.zh-CN.md">简体中文</a>
+  </p>
 
-If Instagram restricts a post to certain audiences, the app offers browser
-login and cookie-file retries. First confirm that the signed-in account can
-view the post; login does not remove restrictions on that account.
-The **Connect Chrome** action opens the bundled session extension and registers
-its native host. After loading the extension once, Instagram and YouTube login
-sessions synchronize locally while Chrome stays open. The same bridge supports
-X posts using X's login and CSRF cookies; reload extension version 1.2.0 and allow
-X access after upgrading. Cookie-file import and
-other browser selections remain available.
+  <p>
+    <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
+      <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
+    </a>
+    <img src="https://img.shields.io/badge/App-v0.2.4-d97757?style=flat-square" alt="App Version v0.2.4" />
+    <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="Browser Extension v2.1.0" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-4b5563?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
+    <img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black" alt="React 19" />
+    <img src="https://img.shields.io/badge/Rust-Stable-dea584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
+  </p>
+</div>
 
-Reddit `/s/` share links use the same sign-in retry when Reddit blocks anonymous
-requests. Reload the bundled session extension (version 1.3.0), allow Reddit
-access, and sign in to Reddit in Chrome.
+---
 
-Douyin image notes are supported through both short share links and canonical
-`/note/` URLs. They use the same current-image and all-images workflow while
-reusing the app's anonymous Douyin session handling.
+## Overview
 
-The download, file, and history lists include **Clear invalid records**. After
-confirmation, the app removes failed or cancelled records and completed records
-whose local files are missing. It rechecks file availability and preserves
-existing files, active tasks, and paused tasks.
+**SuperDownloader** is an all-in-one desktop downloader for videos, image posts, direct files, and magnets. Windows and macOS installers bundle verified **yt-dlp**, **FFmpeg**, and **Deno** sidecars (plus built-in image extractor plugins), so end users can start downloading immediately with zero external dependencies.
 
-## Requirements
+## Screenshots
 
-- Windows 10 or later
-- Node.js and npm
-- Rust with the `x86_64-pc-windows-msvc` toolchain
-- PowerShell 5.1 or later
+<p align="center">
+  <img src="docs/screenshots/main-downloads.png" alt="SuperDownloader Main Download Interface" width="100%" />
+  <br />
+  <em>Media URL parsing, quality selection, multi-fragment progress tracking, and collapsible task groups</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/file-downloads.png" alt="Direct File and BT Downloads" width="100%" />
+      <br />
+      <em>Multi-lane parallel HTTP/HTTPS direct file &amp; BT downloads</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings.png" alt="Settings Workspace" width="100%" />
+      <br />
+      <em>Settings workspace: storage, concurrency, proxy, browser sync &amp; updates</em>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/browser-extension.png" alt="Chrome Browser Extension Popup" width="320" />
+  <br />
+  <em>Bundled Chrome Extension (v2.1.0): one-click silent downloads, live queue &amp; automatic login session sync</em>
+</p>
+
+## Highlights & Supported Platforms
+
+- **1800+ Media Sites Out of the Box**: Supports YouTube, Bilibili, Instagram, X (Twitter), TikTok, Douyin, Xiaohongshu, Reddit, and more via bundled yt-dlp + FFmpeg + Deno.
+- **Image Posts & Carousels**:
+  - **Instagram**: Supports videos, Reels, single photos, and carousels. Follows `img_index` in shared URLs and offers **Download current image** and **Download all images**, saving each image as an independent numbered task.
+  - **X (Twitter)**: Downloads videos, original-quality images (`name=orig`), and GIFs with fast direct-link queuing and automatic task grouping.
+  - **Douyin & Xiaohongshu**: Supports short share links and canonical `/note/` URLs with current-image / all-images workflows.
+- **Bundled Chrome Extension (`v2.1.0`)**:
+  - Injects native-feeling one-click download buttons directly into YouTube, Instagram, X, Reddit, Douyin, Bilibili, and Xiaohongshu pages (plus a floating button on other media pages).
+  - Supports silent background downloads by default, or hold `Option` / `Alt` while clicking to open the desktop quality picker.
+  - Synchronizes Chrome login sessions locally (YouTube, Instagram, X, and Reddit) while Chrome is open, and provides a live download queue inside the extension popup.
+- **Parallel Direct File & BT Downloads**: Multi-lane HTTP/HTTPS file downloading with pause/resume support, plus magnet link handling via qBittorrent integration.
+- **Smart Task & History Management**:
+  - Collapsible task groups for multi-image / batch downloads with quick folder open and group retry.
+  - Detailed file metadata inspection and one-click **Clear invalid records** across Downloads, Files, and History (rechecks local file existence while preserving active, paused, and valid tasks).
+- **Signed Auto-Updates & Managed yt-dlp**: One-click in-app updates via GitHub Releases and built-in yt-dlp self-update with proxy support.
+
+## Version & Releases
+
+| Component | Version | Notes |
+| --- | --- | --- |
+| **Desktop App** | `v0.2.4` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
+| **Chrome Extension** | `v2.1.0` | Bundled in `browser-extension/`, synced automatically via Settings |
+| **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
+
+### Recent Changelog
+
+- **Latest (`master`)**:
+  - Added X (Twitter) direct original-image & GIF extraction and fast direct-link downloads.
+  - Added browser extension one-click silent downloads, task grouping, and automatic extension sync / reveal folder.
+  - Refreshed app & extension icons, UI polish, and macOS overlay titlebar (`titleBarStyle: "Overlay"`).
+  - Repaired non-standalone managed yt-dlp handling and improved update status UI.
+- **`v0.2.4`**:
+  - Resolved configured or system proxy for the app updater and extended update download timeout.
+  - Added bilingual documentation and release install notes.
+- **`v0.2.3`**:
+  - Added macOS Apple Silicon CI release workflow, Xiaohongshu extractor, parallel direct file downloads, authenticated Reddit `/s/` share links, and one-click invalid record cleanup.
+
+## Installation
+
+Download the latest installer from [**GitHub Releases**](https://github.com/luhui1hao/SuperDownloader/releases/latest):
+
+### macOS (Apple Silicon)
+
+1. Download `SuperDownloader_*_aarch64.dmg`, open it, and drag `SuperDownloader.app` into **Applications**.
+2. Because the app is not notarized with an Apple Developer certificate, macOS may show *"SuperDownloader.app is damaged and can't be opened"* on first launch. Run this command in Terminal to clear the quarantine attribute, then launch the app:
+
+   ```bash
+   xattr -cr /Applications/SuperDownloader.app
+   ```
+
+### Windows (x64)
+
+1. Download and run `SuperDownloader_*_x64-setup.exe`.
+2. If Windows SmartScreen appears, click **More info -> Run anyway**.
+
+### Connecting the Chrome Extension
+
+1. Open **Settings -> Network & Login** (or click **Connect Chrome** when prompted by a login-restricted URL).
+2. The app registers its local native messaging host and opens the bundled `browser-extension` folder.
+3. In Chrome, go to `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the opened folder.
+4. Once loaded, Chrome sessions for YouTube, Instagram, X, and Reddit sync locally while Chrome stays open. Cookie-file import and other browser selections remain available as fallbacks.
+
+> **Note on restricted posts**: Logging in does not bypass restrictions that the signed-in account itself cannot view. Confirm your account can access the post in the browser first.
+
+---
 
 ## Development
+
+### Requirements
+
+- **Windows**: Windows 10+, Node.js & npm, Rust (`x86_64-pc-windows-msvc`), PowerShell 5.1+
+- **macOS**: macOS (Apple Silicon / Intel), Xcode Command Line Tools, Node.js & npm, Rust (run `npm run bootstrap:mac` on a fresh Mac)
+
+### Run Locally
+
+**Windows (PowerShell):**
 
 ```powershell
 npm install
@@ -49,83 +143,70 @@ npm run prepare:sidecars
 npm run tauri dev
 ```
 
-The sidecar preparation script downloads fixed releases of yt-dlp, Deno, and
-FFmpeg, then validates both archives and extracted files with SHA256. Downloads
-are cached under `.cache/sidecars` and executable files remain ignored by Git.
+**macOS (Bash/Zsh):**
 
-Use `npm run verify:sidecars` to validate an existing checkout without network
-access.
+```bash
+npm install
+npm run prepare:sidecars:mac
+npm run tauri dev
+```
 
-## Build
+The sidecar preparation script downloads fixed releases of `yt-dlp`, `Deno`, and `FFmpeg`, then validates both archives and extracted binaries with SHA256. Downloads are cached under `.cache/sidecars` and binaries remain ignored by Git.
+
+Use `npm run verify:sidecars` on Windows to validate an existing checkout offline.
+
+## Build & Packaging
 
 ```powershell
 npm run tauri build
 ```
 
-Tauri runs `prepare:sidecars` before development and production builds, so a
-clean checkout can produce the same sidecar set described by
-`src-tauri/sidecars/manifest.json`.
+Tauri runs sidecar preparation before development and production builds so a clean checkout produces the exact sidecar set described by `src-tauri/sidecars/manifest.json`.
 
-The trusted Instagram and Douyin image extractor extensions under
-`src-tauri/yt-dlp-plugins` are also bundled as application resources. They add
-original-image formats to yt-dlp without requiring Python, gallery-dl, or a
-separate user installation.
+The trusted Instagram, Douyin, and Xiaohongshu extractor plugins under `src-tauri/yt-dlp-plugins` are bundled as application resources. They provide original-image formats without requiring Python, `gallery-dl`, or separate installations.
 
-### Release packages
+### Release Packages
 
-Windows release packages include the verified `yt-dlp.exe` sidecar:
+**Windows** (includes verified `yt-dlp.exe`, `ffmpeg.exe`, `deno.exe`):
 
 ```powershell
 npm run package:windows
 ```
 
-Use `npm run package:windows -- -Bundles msi` or
-`npm run package:windows -- -Bundles both` to choose the installer format.
-Output is written below `src-tauri/target/release/bundle`. These release
-scripts skip updater artifacts, so an update signing key is not required for a
-normal installable package.
+Use `npm run package:windows -- -Bundles msi` or `npm run package:windows -- -Bundles both` to choose installer formats. Output is written under `src-tauri/target/release/bundle`.
 
-On macOS, the package script downloads the pinned official universal yt-dlp
-binary, verifies it against the release checksum list, and includes it in both
-the `.app` and `.dmg` outputs. Homebrew is not needed on an end user's Mac.
+**macOS** (includes verified official universal `yt-dlp` inside `.app` and `.dmg`; no Homebrew required for end users):
 
 ```bash
 npm run package:mac
 ```
 
-The first macOS build still needs the native Tauri/Xcode prerequisites. Run
-`npm run bootstrap:mac` to install the development dependencies.
-
-To create a universal macOS build on a Mac with both Rust targets installed:
+To build a universal macOS binary when both Rust targets are installed:
 
 ```bash
 TAURI_TARGET=universal-apple-darwin npm run package:mac
 ```
 
-## Windows Releases And App Updates
+## Releases & App Updates
 
-Windows updates are published through GitHub Releases. Pushing a stable version
-tag starts `.github/workflows/release-windows.yml`, which validates every project
-version, builds a signed NSIS package, and publishes the installer, updater
-signature, and `latest.json`.
+Releases are built and published via GitHub Actions (`.github/workflows/release-windows.yml`) whenever a stable `v*` tag is pushed. The workflow validates all project version files, builds signed Windows (`nsis`) and macOS (`aarch64` `app,dmg`) packages, and publishes the installers, updater signatures, and `latest.json`.
 
-The application checks this endpoint when the user selects **Check for updates**
-in Settings:
+When a user selects **Check for updates** in Settings, the app checks:
 
 ```text
 https://github.com/luhui1hao/SuperDownloader/releases/latest/download/latest.json
 ```
 
-### One-time signing setup
+### One-Time Signing Setup
 
-The production private key and password are stored locally as ignored files:
+The production private key and password are stored locally as Git-ignored files:
 
 ```text
 .cache/super-downloader-updater.key
 .cache/super-downloader-updater.password
 ```
 
-After authenticating GitHub CLI, copy them into encrypted repository secrets:
+Upload them to encrypted repository secrets via GitHub CLI:
 
 ```powershell
 gh auth login
@@ -135,36 +216,27 @@ Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo luhui1hao/SuperDownloader
 ```
 
-Back up both local files in a secure password manager or encrypted archive.
-GitHub does not allow reading a secret back after upload. Losing either value
-prevents publishing updates accepted by existing installations.
+Back up both files in a secure password manager. GitHub Secrets cannot be read back after upload, and losing either key prevents publishing updates accepted by existing installations.
 
-### Publish a version
+### Publish a Version
 
-Use a stable semantic version without a leading `v`. The preparation command
-updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
-`src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` together:
+Use a stable semantic version without a leading `v`. `release:prepare` updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` together:
 
 ```powershell
-npm run release:prepare -- 0.2.3
+npm run release:prepare -- 0.2.5
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
-git commit -m "chore: release v0.2.3"
+git commit -m "chore: release v0.2.5"
 git push origin master
-git tag v0.2.3
-git push origin v0.2.3
+git tag v0.2.5
+git push origin v0.2.5
 ```
 
-The tag must match all project versions or the workflow stops before building.
-After the workflow succeeds, verify that the GitHub Release includes
-`latest.json`, an NSIS setup executable, and its `.sig` signature. Draft and
-prerelease entries do not become the application's `latest` update.
+The tag must match all project versions or CI stops before building. After CI succeeds, confirm the GitHub Release includes `latest.json`, installers, and `.sig` signatures.
 
-### Local signed build
-
-To confirm the production signing identity before publishing:
+### Local Signed Build
 
 ```powershell
 $env:TAURI_SIGNING_PRIVATE_KEY=(Get-Content -LiteralPath ".cache/super-downloader-updater.key" -Raw)
@@ -172,26 +244,29 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD=(Get-Content -LiteralPath ".cache/super-
 npm run tauri build -- --bundles nsis
 ```
 
-Do not rotate the updater key as a normal release. Existing installations trust
-the public key embedded in their installed application. Key rotation requires a
-bridge release signed by the old key that embeds the new public key, followed by
-later releases signed with the new private key.
+Do not rotate the updater key during normal releases; key rotation requires a bridge release signed with the old key embedding the new public key.
 
 ## Verification
 
 ```powershell
+npm test
 npm run build
 npm run verify:sidecars
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ```
 
-The Instagram, X, Reddit and YouTube extractors' offline regression tests require the
-pinned Python test dependency (`yt-dlp==2026.8.19`) and run with
-`python scripts/test-instagram-extractor.py`,
-`python scripts/test-twitter-extractor.py`, `python scripts/test-reddit-extractor.py`, and
-`python scripts/test-youtube-extractor.py`. Python is not required to use the
-packaged application.
+Offline regression tests for the Instagram, X, Reddit, and YouTube extractors require the pinned Python dependency (`yt-dlp==2026.8.19`) and can be run via:
 
-Third-party license texts bundled with the application are stored in
-`src-tauri/sidecars`.
+```bash
+python scripts/test-instagram-extractor.py
+python scripts/test-twitter-extractor.py
+python scripts/test-reddit-extractor.py
+python scripts/test-youtube-extractor.py
+```
+
+Python is not required to use the packaged application.
+
+## Third-Party Licenses
+
+Third-party license texts bundled with the application are stored in [`src-tauri/sidecars`](src-tauri/sidecars).
