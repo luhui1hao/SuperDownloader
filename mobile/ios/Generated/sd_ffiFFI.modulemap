@@ -1,0 +1,4 @@
+module sd_ffiFFI {
+    header "sd_ffiFFI.h"
+    export *
+}

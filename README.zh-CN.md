@@ -4,7 +4,7 @@
   <h1>SuperDownloader</h1>
 
   <p>
-    一款基于 <strong>Tauri 2</strong>、<strong>React</strong>、<strong>TypeScript</strong>、<strong>Rust</strong> 和 <strong>yt-dlp</strong> 构建的现代桌面万能媒体与文件下载器。
+    一款基于统一 <strong>Rust</strong> 核心、<strong>Tauri 2</strong>、<strong>React</strong>、<strong>Jetpack Compose</strong>、<strong>SwiftUI</strong> 与 <strong>yt-dlp</strong> 构建的桌面与移动端万能媒体下载器。
   </p>
 
   <p>
@@ -17,8 +17,9 @@
     </a>
     <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="桌面端版本 v0.2.5" />
     <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.1.0" />
-    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-4b5563?style=flat-square" alt="支持平台" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
+    <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI 移动端" />
     <img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black" alt="React 19" />
     <img src="https://img.shields.io/badge/Rust-Stable-dea584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
   </p>
@@ -28,7 +29,10 @@
 
 ## 项目简介
 
-**SuperDownloader** 是一款集音视频解析、图文原图保存、多线程文件直链下载与浏览器一键扩展于一体的桌面下载工具。Windows 和 macOS 安装包均已内置经过校验的 **yt-dlp**、**FFmpeg** 和 **Deno**（以及原图提取插件），开箱即用，无需终端用户额外配置环境。
+**SuperDownloader** 是一款覆盖 **桌面端（Windows / macOS）** 与 **移动端（Android / iOS）** 的全能媒体与文件下载工具，底层由统一的 Cargo Workspace Rust 核心（`crates/sd-core` + `crates/sd-ffi`）驱动。
+
+- **桌面端（Tauri 2 + React 19）**：安装包内置经过校验的 **yt-dlp**、**FFmpeg** 与 **Deno**（以及原图提取插件），并复用共享 Rust 核心，开箱支持 1800+ 媒体站点、多线程直链文件、BT 磁力下载与 Chrome 扩展一键静默下载。
+- **移动端（Android Jetpack Compose & iOS SwiftUI 原生）**：通过 Mozilla **UniFFI** 直接链接 Rust 核心，**100% 手机纯本地运行（不依赖服务器或桌面端）**，内置纯 Rust 站点解析器、多线程直链与 HLS（`.m3u8`）并发下载、零 FFmpeg 系统原生无损混流（`MediaMuxer` / `AVMutableComposition`）、系统分享半屏直下、内置 WebView 会话登录以及直接保存到系统相册（含实况图）。
 
 ## 应用截图
 
@@ -59,6 +63,21 @@
   <em>配套 Chrome 扩展（v2.1.0）：网页内一键静默下载、实时队列预览与自动会话同步</em>
 </p>
 
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/mobile-android-home.png" alt="SuperDownloader Android 主界面" width="260" />
+      <br />
+      <em>Android（Jetpack Compose）：与桌面端一脉相承的暖纸编辑风界面与分享口令自动提取</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/mobile-android-share.png" alt="SuperDownloader Android 分享半屏卡片" width="260" />
+      <br />
+      <em>Android 系统分享半屏弹窗：不离开当前 App，解析后一键保存原图/视频到系统相册</em>
+    </td>
+  </tr>
+</table>
+
 ## 核心特性
 
 - **开箱支持 1800+ 媒体站点**：内置 yt-dlp、FFmpeg 与 Deno，支持 YouTube、Bilibili、Instagram、X (Twitter)、TikTok、抖音、小红书、Reddit 等平台的 4K/高帧率音视频合并与播放列表下载。
@@ -75,12 +94,32 @@
   - 支持多图与批量任务的折叠分组，一键打开分组文件夹或重试失败项。
   - 支持展开查看下载文件详细信息，并在下载、文件、历史列表均提供 **清除失效记录**（自动重新校验本地文件是否存在，安全保留有效文件、进行中及已暂停任务）。
 - **签名自动更新与引擎维护**：支持通过 GitHub Releases 一键检测并安装签名更新，同时支持代理环境下的 yt-dlp 在线更新。
+- **桌面 + 移动端统一 Rust 核心（Android & iOS 原生）**：
+  - **共享核心（`crates/sd-core` + `crates/sd-ffi`）**：统一媒体模型、原子写盘、代理规范化、多线程 Range 直链下载、HLS（`.m3u8`）并发分片下载，以及 X、小红书（含实况图）、抖音（含口令提取与去水印）、Reddit、知乎、通用直链等纯 Rust 原生解析器。
+  - **100% 本地原生体验**：Android（Jetpack Compose，完整兼容 Android 15/16+ 16KB 内存页对齐 + 前台服务保活 + `MediaStore` 入相册）与 iOS（SwiftUI + 原地半屏 Share Extension + `AVFoundation` 无损混流 + Live Photo 写入）均通过 `PlatformBridge` 复用系统 WebView 登录态与硬件混流。
+
+## 工作区结构
+
+```text
+SuperDownloader/
+├── Cargo.toml                 # 根目录 Cargo Workspace
+├── crates/
+│   ├── sd-core/               # 跨平台共享 Rust 核心（解析器、直链/HLS 传输、数据模型）
+│   └── sd-ffi/                # Mozilla UniFFI 绑定层与 uniffi-bindgen（生成 Swift / Kotlin SDK）
+├── src/ & src-tauri/          # 桌面端应用（Tauri 2 + React 19，依赖 sd-core）
+├── browser-extension/         # 配套 Chrome 扩展（v2.1.0）
+└── mobile/
+    ├── android/               # Android 原生工程（Jetpack Compose + MediaMuxer + MediaStore + 分享半屏）
+    └── ios/                   # iOS 原生工程（SwiftUI + 原地 Share Extension + AVFoundation + 实况图）
+```
 
 ## 版本信息
 
 | 组件 | 当前版本 | 说明 |
 | --- | --- | --- |
 | **桌面客户端** | `v0.2.5` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
+| **共享 Rust 核心** | `v0.2.5` | `crates/sd-core` 与 `crates/sd-ffi`（UniFFI Swift / Kotlin 绑定） |
+| **移动端原生工程** | `v0.2.5` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
 | **Chrome 扩展** | `v2.1.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
@@ -173,7 +212,7 @@ Tauri 会在开发和正式构建前自动执行依赖准备，全新检出的�
 npm run package:windows
 ```
 
-可通过 `npm run package:windows -- -Bundles msi` 生成 MSI 安装包，或通过 `npm run package:windows -- -Bundles both` 同时生成两种格式。产物位于 `src-tauri/target/release/bundle` 下。
+可通过 `npm run package:windows -- -Bundles msi` 生成 MSI 安装包，或通过 `npm run package:windows -- -Bundles both` 同时生成两种格式。产物位于 `target/release/bundle` 下。
 
 **macOS**（内置官方通用版 `yt-dlp` 到 `.app` 和 `.dmg` 中，终端用户的 Mac 无需安装 Homebrew）：
 
@@ -185,6 +224,31 @@ npm run package:mac
 
 ```bash
 TAURI_TARGET=universal-apple-darwin npm run package:mac
+```
+
+### 移动端构建（Android & iOS）
+
+完整移动端环境配置见 [`mobile/README.md`](mobile/README.md)，常用命令如下：
+
+**Android（Windows / macOS / Linux）：**
+
+```powershell
+# 编译支持 16KB 页对齐的 Rust .so 并自动生成 Kotlin UniFFI 绑定
+powershell -ExecutionPolicy Bypass -File scripts/build-android-core.ps1 -Release -Targets "arm64-v8a,x86_64"
+
+# 构建 Android APK（输出位于 mobile/android/app/build/outputs/apk/debug/）
+cd mobile/android
+.\gradlew.bat assembleDebug
+```
+
+**iOS（macOS + Xcode）：**
+
+```bash
+# 编译 SuperDownloaderCore.xcframework 并自动生成 Swift UniFFI 绑定
+bash scripts/build-ios-core.sh
+
+# 生成并打开 Xcode 工程（含主 App 与原地 Share Extension）
+cd mobile/ios && xcodegen generate && open SuperDownloaderMobile.xcodeproj
 ```
 
 ## 发布与应用更新
@@ -220,14 +284,14 @@ Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
 
 ### 发布新版本
 
-使用不带 `v` 前缀的语义化版本号。`release:prepare` 会同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json`：
+使用不带 `v` 前缀的语义化版本号。`release:prepare` 会同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`crates/sd-core/Cargo.toml`、`crates/sd-ffi/Cargo.toml`、`Cargo.lock` 和 `src-tauri/tauri.conf.json`：
 
 ```powershell
 npm run release:prepare -- 0.2.5
 npm run test:release
 npm test
 npm run build
-git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml src-tauri/tauri.conf.json
 git commit -m "chore: release v0.2.5"
 git push origin master
 git tag v0.2.5
@@ -250,10 +314,11 @@ npm run tauri build -- --bundles nsis
 
 ```powershell
 npm test
+npm run test:release
 npm run build
 npm run verify:sidecars
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Instagram、X、Reddit 和 YouTube 提取器的离线回归测试需要固定版本的 Python 依赖（`yt-dlp==2026.8.19`），可分别运行：

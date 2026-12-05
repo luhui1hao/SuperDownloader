@@ -23,4 +23,4 @@ try {
   Pop-Location
 }
 
-Write-Host "Windows installer output: src-tauri/target/release/bundle"
+Write-Host "Windows installer output: target/release/bundle"

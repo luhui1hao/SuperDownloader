@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-bundle_dir="${BUNDLE_DIR:-src-tauri/target/release/bundle/macos}"
+bundle_dir="${BUNDLE_DIR:-target/release/bundle/macos}"
 output_dir="${OUTPUT_DIR:-dist-updater}"
 base_url="${BASE_URL:-http://127.0.0.1:1422}"
 version="${VERSION:-}"

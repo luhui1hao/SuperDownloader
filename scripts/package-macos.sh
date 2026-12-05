@@ -13,4 +13,4 @@ if [[ -n "${TAURI_TARGET:-}" ]]; then
 fi
 npm run tauri -- "${tauri_args[@]}"
 
-echo "macOS package output: src-tauri/target/release/bundle"
+echo "macOS package output: target/release/bundle"

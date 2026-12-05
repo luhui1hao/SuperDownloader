@@ -1,10 +1,11 @@
+use crate::transfer::build_http_client_with_headers;
 use reqwest::header::{
     HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE,
     RANGE,
 };
 use reqwest::{Client, Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -18,12 +19,12 @@ const MIN_PARALLEL_CHUNKS: u64 = 2;
 const MIN_PARALLEL_SIZE: u64 = RANGE_SIZE * MIN_PARALLEL_CHUNKS;
 
 #[derive(Debug)]
-pub(super) enum TransferError {
+pub enum TransferError {
     Interrupted,
     Failed(String),
 }
 
-pub(super) struct Progress {
+pub struct Progress {
     pub downloaded: u64,
     pub total: u64,
     pub validator: Option<String>,
@@ -84,16 +85,40 @@ impl PartialFile {
     }
 }
 
-pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>(
+pub async fn download<Report: Future<Output = Result<(), String>> + Send>(
     url: &str,
     proxy: &str,
+    path: &Path,
+    validator: Option<String>,
+    max_connections: u64,
+    cancelled: &mut watch::Receiver<bool>,
+    report: impl FnMut(Progress) -> Report,
+) -> Result<(), TransferError> {
+    download_with_headers(
+        url,
+        proxy,
+        &HashMap::new(),
+        path,
+        validator,
+        max_connections,
+        cancelled,
+        report,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn download_with_headers<Report: Future<Output = Result<(), String>> + Send>(
+    url: &str,
+    proxy: &str,
+    headers: &HashMap<String, String>,
     path: &Path,
     mut validator: Option<String>,
     max_connections: u64,
     cancelled: &mut watch::Receiver<bool>,
     mut report: impl FnMut(Progress) -> Report,
 ) -> Result<(), TransferError> {
-    let client = download_client(proxy)?;
+    let client = download_client(proxy, headers)?;
     let max_connections = max_connections.max(1);
     let mut allow_parallel = max_connections > 1;
     loop {
@@ -194,21 +219,9 @@ pub(super) async fn download<Report: Future<Output = Result<(), String>> + Send>
     }
 }
 
-fn download_client(proxy: &str) -> Result<Client, TransferError> {
-    let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent("SuperDownloader/0.2");
-    if !proxy.trim().is_empty() {
-        builder = builder.proxy(
-            reqwest::Proxy::all(proxy)
-                .map_err(|error| TransferError::Failed(format!("Invalid proxy: {error}")))?,
-        );
-    }
-    builder.build().map_err(|error| {
-        TransferError::Failed(format!("Failed to create download client: {error}"))
-    })
+fn download_client(proxy: &str, headers: &HashMap<String, String>) -> Result<Client, TransferError> {
+    build_http_client_with_headers(proxy, "SuperDownloader/0.2", headers)
+        .map_err(|error| TransferError::Failed(error.to_string()))
 }
 
 async fn prepare_transfer(

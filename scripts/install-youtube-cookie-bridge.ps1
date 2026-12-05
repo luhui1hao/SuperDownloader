@@ -13,9 +13,10 @@ $manifestPath = Join-Path $configDirectory "chrome-native-host.json"
 if ([string]::IsNullOrWhiteSpace($HostExecutable)) {
   $candidates = @(
     (Join-Path $env:LOCALAPPDATA "Programs\SuperDownloader\super-downloader-cookie-host.exe"),
+    (Join-Path $root "target\release\super-downloader-cookie-host.exe"),
+    (Join-Path $root "target\debug\super-downloader-cookie-host.exe"),
     (Join-Path $root "src-tauri\target\release\super-downloader-cookie-host.exe"),
-    (Join-Path $root "src-tauri\target\debug\super-downloader-cookie-host.exe"),
-    (Join-Path $root "src-tauri\target\release\super-downloader-cookie-host.exe")
+    (Join-Path $root "src-tauri\target\debug\super-downloader-cookie-host.exe")
   )
   $HostExecutable = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }

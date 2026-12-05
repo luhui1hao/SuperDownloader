@@ -3,13 +3,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const APPLICATION_PACKAGE = "super-downloader";
+const CORE_PACKAGE = "sd-core";
+const FFI_PACKAGE = "sd-ffi";
 
 const PROJECT_FILES = {
   packageJson: "package.json",
   packageLock: "package-lock.json",
   tauriConfig: path.join("src-tauri", "tauri.conf.json"),
   cargoManifest: path.join("src-tauri", "Cargo.toml"),
-  cargoLock: path.join("src-tauri", "Cargo.lock"),
+  coreCargoManifest: path.join("crates", "sd-core", "Cargo.toml"),
+  ffiCargoManifest: path.join("crates", "sd-ffi", "Cargo.toml"),
+  cargoLock: "Cargo.lock",
 };
 
 function detectEol(contents) {
@@ -51,23 +55,23 @@ function findNamedPackageBlock(contents, tableHeader, packageName, fileLabel) {
   throw new Error(`${fileLabel}: package ${packageName} was not found`);
 }
 
-function readTomlPackageVersion(contents, tableHeader, fileLabel) {
+function readTomlPackageVersion(contents, tableHeader, packageName, fileLabel) {
   const { lines, versionIndex } = findNamedPackageBlock(
     contents,
     tableHeader,
-    APPLICATION_PACKAGE,
+    packageName,
     fileLabel
   );
   return lines[versionIndex].match(/^\s*version\s*=\s*"([^"]+)"\s*$/)[1];
 }
 
-function updateTomlPackageVersion(contents, tableHeader, version, fileLabel) {
+function updateTomlPackageVersion(contents, tableHeader, packageName, version, fileLabel) {
   const eol = detectEol(contents);
   const hasTrailingNewline = /\r?\n$/.test(contents);
   const { lines, versionIndex } = findNamedPackageBlock(
     contents,
     tableHeader,
-    APPLICATION_PACKAGE,
+    packageName,
     fileLabel
   );
   lines[versionIndex] = lines[versionIndex].replace(
@@ -102,9 +106,13 @@ export async function readProjectVersions(root) {
   const packageLock = await readJson(path.join(root, PROJECT_FILES.packageLock));
   const tauriConfig = await readJson(path.join(root, PROJECT_FILES.tauriConfig));
   const cargoManifestPath = path.join(root, PROJECT_FILES.cargoManifest);
+  const coreCargoManifestPath = path.join(root, PROJECT_FILES.coreCargoManifest);
+  const ffiCargoManifestPath = path.join(root, PROJECT_FILES.ffiCargoManifest);
   const cargoLockPath = path.join(root, PROJECT_FILES.cargoLock);
-  const [cargoManifest, cargoLock] = await Promise.all([
+  const [cargoManifest, coreCargoManifest, ffiCargoManifest, cargoLock] = await Promise.all([
     readFile(cargoManifestPath, "utf8"),
+    readFile(coreCargoManifestPath, "utf8"),
+    readFile(ffiCargoManifestPath, "utf8"),
     readFile(cargoLockPath, "utf8"),
   ]);
 
@@ -116,11 +124,37 @@ export async function readProjectVersions(root) {
     "src-tauri/Cargo.toml": readTomlPackageVersion(
       cargoManifest,
       "[package]",
+      APPLICATION_PACKAGE,
       PROJECT_FILES.cargoManifest
     ),
-    "src-tauri/Cargo.lock": readTomlPackageVersion(
+    "crates/sd-core/Cargo.toml": readTomlPackageVersion(
+      coreCargoManifest,
+      "[package]",
+      CORE_PACKAGE,
+      PROJECT_FILES.coreCargoManifest
+    ),
+    "crates/sd-ffi/Cargo.toml": readTomlPackageVersion(
+      ffiCargoManifest,
+      "[package]",
+      FFI_PACKAGE,
+      PROJECT_FILES.ffiCargoManifest
+    ),
+    "Cargo.lock (super-downloader)": readTomlPackageVersion(
       cargoLock,
       "[[package]]",
+      APPLICATION_PACKAGE,
+      PROJECT_FILES.cargoLock
+    ),
+    "Cargo.lock (sd-core)": readTomlPackageVersion(
+      cargoLock,
+      "[[package]]",
+      CORE_PACKAGE,
+      PROJECT_FILES.cargoLock
+    ),
+    "Cargo.lock (sd-ffi)": readTomlPackageVersion(
+      cargoLock,
+      "[[package]]",
+      FFI_PACKAGE,
       PROJECT_FILES.cargoLock
     ),
   };
@@ -146,16 +180,27 @@ export async function synchronizeVersion(root, input) {
   const packageLockPath = path.join(root, PROJECT_FILES.packageLock);
   const tauriConfigPath = path.join(root, PROJECT_FILES.tauriConfig);
   const cargoManifestPath = path.join(root, PROJECT_FILES.cargoManifest);
+  const coreCargoManifestPath = path.join(root, PROJECT_FILES.coreCargoManifest);
+  const ffiCargoManifestPath = path.join(root, PROJECT_FILES.ffiCargoManifest);
   const cargoLockPath = path.join(root, PROJECT_FILES.cargoLock);
 
-  const [packageJson, packageLock, tauriConfig, cargoManifest, cargoLock] =
-    await Promise.all([
-      readJson(packageJsonPath),
-      readJson(packageLockPath),
-      readJson(tauriConfigPath),
-      readFile(cargoManifestPath, "utf8"),
-      readFile(cargoLockPath, "utf8"),
-    ]);
+  const [
+    packageJson,
+    packageLock,
+    tauriConfig,
+    cargoManifest,
+    coreCargoManifest,
+    ffiCargoManifest,
+    cargoLock,
+  ] = await Promise.all([
+    readJson(packageJsonPath),
+    readJson(packageLockPath),
+    readJson(tauriConfigPath),
+    readFile(cargoManifestPath, "utf8"),
+    readFile(coreCargoManifestPath, "utf8"),
+    readFile(ffiCargoManifestPath, "utf8"),
+    readFile(cargoLockPath, "utf8"),
+  ]);
 
   packageJson.value.version = version;
   packageLock.value.version = version;
@@ -164,6 +209,28 @@ export async function synchronizeVersion(root, input) {
   }
   packageLock.value.packages[""].version = version;
   tauriConfig.value.version = version;
+
+  let updatedCargoLock = updateTomlPackageVersion(
+    cargoLock,
+    "[[package]]",
+    APPLICATION_PACKAGE,
+    version,
+    PROJECT_FILES.cargoLock
+  );
+  updatedCargoLock = updateTomlPackageVersion(
+    updatedCargoLock,
+    "[[package]]",
+    CORE_PACKAGE,
+    version,
+    PROJECT_FILES.cargoLock
+  );
+  updatedCargoLock = updateTomlPackageVersion(
+    updatedCargoLock,
+    "[[package]]",
+    FFI_PACKAGE,
+    version,
+    PROJECT_FILES.cargoLock
+  );
 
   await Promise.all([
     writeFile(packageJsonPath, formatJson(packageJson.value, packageJson.contents)),
@@ -174,19 +241,32 @@ export async function synchronizeVersion(root, input) {
       updateTomlPackageVersion(
         cargoManifest,
         "[package]",
+        APPLICATION_PACKAGE,
         version,
         PROJECT_FILES.cargoManifest
       )
     ),
     writeFile(
-      cargoLockPath,
+      coreCargoManifestPath,
       updateTomlPackageVersion(
-        cargoLock,
-        "[[package]]",
+        coreCargoManifest,
+        "[package]",
+        CORE_PACKAGE,
         version,
-        PROJECT_FILES.cargoLock
+        PROJECT_FILES.coreCargoManifest
       )
     ),
+    writeFile(
+      ffiCargoManifestPath,
+      updateTomlPackageVersion(
+        ffiCargoManifest,
+        "[package]",
+        FFI_PACKAGE,
+        version,
+        PROJECT_FILES.ffiCargoManifest
+      )
+    ),
+    writeFile(cargoLockPath, updatedCargoLock),
   ]);
 
   await assertVersionSynchronized(root, version);

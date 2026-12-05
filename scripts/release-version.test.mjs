@@ -14,6 +14,8 @@ import {
 async function createFixture(version = "0.2.2") {
   const root = await mkdtemp(path.join(tmpdir(), "super-downloader-release-"));
   await mkdir(path.join(root, "src-tauri"), { recursive: true });
+  await mkdir(path.join(root, "crates", "sd-core"), { recursive: true });
+  await mkdir(path.join(root, "crates", "sd-ffi"), { recursive: true });
 
   await writeFile(
     path.join(root, "package.json"),
@@ -38,11 +40,19 @@ async function createFixture(version = "0.2.2") {
   );
   await writeFile(
     path.join(root, "src-tauri", "Cargo.toml"),
-    `[package]\nname = "super-downloader"\nversion = "${version}"\nedition = "2021"\n\n[dependencies]\nserde = "1"\n`
+    `[package]\nname = "super-downloader"\nversion = "${version}"\nedition = "2021"\n\n[dependencies]\nsd-core = { path = "../crates/sd-core" }\nserde = "1"\n`
   );
   await writeFile(
-    path.join(root, "src-tauri", "Cargo.lock"),
-    `version = 4\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "super-downloader"\nversion = "${version}"\ndependencies = [\n "serde",\n]\n`
+    path.join(root, "crates", "sd-core", "Cargo.toml"),
+    `[package]\nname = "sd-core"\nversion = "${version}"\nedition = "2021"\n\n[dependencies]\nserde = "1"\n`
+  );
+  await writeFile(
+    path.join(root, "crates", "sd-ffi", "Cargo.toml"),
+    `[package]\nname = "sd-ffi"\nversion = "${version}"\nedition = "2021"\n\n[dependencies]\nsd-core = { path = "../sd-core" }\n`
+  );
+  await writeFile(
+    path.join(root, "Cargo.lock"),
+    `version = 4\n\n[[package]]\nname = "sd-core"\nversion = "${version}"\ndependencies = [\n "serde",\n]\n\n[[package]]\nname = "sd-ffi"\nversion = "${version}"\ndependencies = [\n "sd-core",\n]\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "super-downloader"\nversion = "${version}"\ndependencies = [\n "sd-core",\n "serde",\n]\n`
   );
 
   return root;
@@ -56,8 +66,8 @@ test("synchronizeVersion updates every application version", async () => {
   const versions = await readProjectVersions(root);
   assert.deepEqual(new Set(Object.values(versions)), new Set(["0.2.3"]));
   assert.match(
-    await readFile(path.join(root, "src-tauri", "Cargo.lock"), "utf8"),
-    /name = "serde"\nversion = "1\.0\.0"[\s\S]*name = "super-downloader"\nversion = "0\.2\.3"/
+    await readFile(path.join(root, "Cargo.lock"), "utf8"),
+    /name = "sd-core"\nversion = "0\.2\.3"[\s\S]*name = "sd-ffi"\nversion = "0\.2\.3"[\s\S]*name = "serde"\nversion = "1\.0\.0"[\s\S]*name = "super-downloader"\nversion = "0\.2\.3"/
   );
 });
 

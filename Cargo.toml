@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sd-core",
+    "crates/sd-ffi",
+    "src-tauri",
+]
+default-members = [
+    "crates/sd-core",
+    "crates/sd-ffi",
+    "src-tauri",
+]

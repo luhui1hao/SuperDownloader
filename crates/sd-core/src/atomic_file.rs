@@ -16,7 +16,7 @@ fn temporary_sibling(target: &Path) -> Result<PathBuf, std::io::Error> {
     Ok(parent.join(format!(".{filename}.{}.tmp", uuid::Uuid::new_v4())))
 }
 
-pub(crate) fn write(target: &Path, content: &[u8]) -> std::io::Result<()> {
+pub fn write(target: &Path, content: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -37,7 +37,7 @@ pub(crate) fn write(target: &Path, content: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-pub(crate) fn replace(staged: &Path, target: &Path) -> std::io::Result<()> {
+pub fn replace(staged: &Path, target: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -68,7 +68,7 @@ pub(crate) fn replace(staged: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn replace(staged: &Path, target: &Path) -> std::io::Result<()> {
+pub fn replace(staged: &Path, target: &Path) -> std::io::Result<()> {
     fs::rename(staged, target)
 }
 

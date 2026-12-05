@@ -183,7 +183,6 @@ pub fn parse_windows_reg_query_output(output: &str) -> Option<String> {
             let value = parts[2].trim();
             proxy_enable = value == "0x1" || value == "1";
         } else if parts[0].eq_ignore_ascii_case("ProxyServer") {
-            // Rejoin value after REG_SZ in case it contains spaces
             if let Some(reg_sz_pos) = trimmed.find(parts[1]) {
                 let after_type = trimmed[reg_sz_pos + parts[1].len()..].trim();
                 if !after_type.is_empty() {

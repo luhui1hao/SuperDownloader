@@ -32,6 +32,16 @@ src-tauri/sidecars/*-apple-darwin
 # Downloaded sidecar archives
 .cache/
 
-# Tauri build output
+# Rust / Tauri build output
+/target/
 src-tauri/target/
 src-tauri/gen/
+
+# Mobile native build outputs
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/android/app/src/main/jniLibs/
+mobile/ios/Frameworks/
+mobile/ios/*.xcodeproj/

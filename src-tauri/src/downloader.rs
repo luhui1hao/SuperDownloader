@@ -34,25 +34,7 @@ fn hidden_command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VideoFormat {
-    pub format_id: String,
-    pub ext: String,
-    pub height: Option<u32>,
-    pub width: Option<u32>,
-    pub fps: Option<f64>,
-    pub filesize: Option<u64>,
-    pub format_note: Option<String>,
-    pub vcodec: Option<String>,
-    pub acodec: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub enum MediaType {
-    #[default]
-    Video,
-    Image,
-}
+pub use sd_core::model::{MediaType, TaskStatus, VideoFormat};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoInfo {
@@ -72,16 +54,6 @@ pub struct VideoInfo {
     pub ffmpeg_available: bool,
     pub browser_used: Option<String>,
     pub browser_cookie_file: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum TaskStatus {
-    Pending,
-    Downloading,
-    Paused,
-    Completed,
-    Failed,
-    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -981,8 +953,7 @@ impl DownloadManager {
         cookie_file: Option<&Path>,
     ) -> Result<VideoInfo, String> {
         if crate::zhihu::is_answer_url(url) {
-            let answer =
-                crate::zhihu::resolve_answer(self.runtime.deno_path.as_deref(), url, proxy).await?;
+            let answer = crate::zhihu::resolve_answer(url, proxy).await?;
             return Ok(video_info_from_zhihu(
                 answer,
                 url,
@@ -4463,7 +4434,7 @@ async fn resolve_download_source(
     proxy: &str,
 ) -> Result<ResolvedDownloadSource, String> {
     if crate::zhihu::is_answer_url(url) {
-        let answer = crate::zhihu::resolve_answer(runtime.deno_path.as_deref(), url, proxy).await?;
+        let answer = crate::zhihu::resolve_answer(url, proxy).await?;
         let format = answer
             .select_format(format_id)
             .ok_or_else(|| "Zhihu returned no playable video formats".to_string())?;

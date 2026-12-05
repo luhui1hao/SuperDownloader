@@ -1,18 +1,18 @@
 mod aria2;
-mod atomic_file;
+pub(crate) use sd_core::atomic_file;
 pub mod browser_cookies;
 mod browser_session_bridge;
 mod commands;
 mod config;
 mod douyin_cookies;
-mod direct_file;
+pub(crate) use sd_core::transfer::direct as direct_file;
 mod downloader;
 pub mod extension_ipc;
-mod proxy;
+pub(crate) use sd_core::proxy;
 mod qbittorrent;
 mod sidecar;
 mod task_store;
-mod zhihu;
+pub(crate) use sd_core::extractor::zhihu;
 
 use downloader::DownloadManager;
 use std::sync::atomic::{AtomicBool, Ordering};

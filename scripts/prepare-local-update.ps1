@@ -1,5 +1,5 @@
 param(
-  [string]$BundleDir = "src-tauri/target/debug/bundle/nsis",
+  [string]$BundleDir = "target/debug/bundle/nsis",
   [string]$OutputDir = "dist-updater",
   [string]$BaseUrl = "http://127.0.0.1:1422",
   [string]$Version = ""

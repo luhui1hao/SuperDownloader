@@ -4,7 +4,7 @@
   <h1>SuperDownloader</h1>
 
   <p>
-    A fast, modern desktop media &amp; file downloader built with <strong>Tauri 2</strong>, <strong>React</strong>, <strong>TypeScript</strong>, <strong>Rust</strong>, and <strong>yt-dlp</strong>.
+    A fast, modern desktop &amp; mobile media downloader built with a unified <strong>Rust</strong> core, <strong>Tauri 2</strong>, <strong>React</strong>, <strong>Jetpack Compose</strong>, <strong>SwiftUI</strong>, and <strong>yt-dlp</strong>.
   </p>
 
   <p>
@@ -17,8 +17,9 @@
     </a>
     <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="App Version v0.2.5" />
     <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="Browser Extension v2.1.0" />
-    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-4b5563?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
+    <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI Mobile" />
     <img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black" alt="React 19" />
     <img src="https://img.shields.io/badge/Rust-Stable-dea584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
   </p>
@@ -28,7 +29,10 @@
 
 ## Overview
 
-**SuperDownloader** is an all-in-one desktop downloader for videos, image posts, direct files, and magnets. Windows and macOS installers bundle verified **yt-dlp**, **FFmpeg**, and **Deno** sidecars (plus built-in image extractor plugins), so end users can start downloading immediately with zero external dependencies.
+**SuperDownloader** is an all-in-one media &amp; file downloader across **Desktop (Windows / macOS)** and **Mobile (Android / iOS)** powered by a shared Cargo workspace (`crates/sd-core` + `crates/sd-ffi`).
+
+- **Desktop (Tauri 2 + React 19)**: Bundles verified **yt-dlp**, **FFmpeg**, and **Deno** sidecars (plus built-in image extractor plugins) alongside the shared Rust core, supporting 1800+ sites, multi-lane direct files, BT/magnet links, and a companion Chrome extension.
+- **Mobile (Native Android Jetpack Compose &amp; iOS SwiftUI)**: Runs **100% on-device** with zero server or desktop dependency via Mozilla **UniFFI**, featuring pure-Rust extractors, concurrent direct &amp; HLS (`.m3u8`) transfer, native lossless muxing (`MediaMuxer` / `AVMutableComposition`), system Share Sheet integration, built-in WebView session login, and direct Gallery / Photos (including Live Photo) saving.
 
 ## Screenshots
 
@@ -59,6 +63,21 @@
   <em>Bundled Chrome Extension (v2.1.0): one-click silent downloads, live queue &amp; automatic login session sync</em>
 </p>
 
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/mobile-android-home.png" alt="SuperDownloader Android Main Workspace" width="260" />
+      <br />
+      <em>Android (Jetpack Compose): unified warm editorial UI with smart share-text URL extraction</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/mobile-android-share.png" alt="SuperDownloader Android Share Sheet" width="260" />
+      <br />
+      <em>Android Share Sheet: translucent bottom sheet parsing &amp; saving straight to Gallery</em>
+    </td>
+  </tr>
+</table>
+
 ## Highlights & Supported Platforms
 
 - **1800+ Media Sites Out of the Box**: Supports YouTube, Bilibili, Instagram, X (Twitter), TikTok, Douyin, Xiaohongshu, Reddit, and more via bundled yt-dlp + FFmpeg + Deno.
@@ -75,12 +94,32 @@
   - Collapsible task groups for multi-image / batch downloads with quick folder open and group retry.
   - Detailed file metadata inspection and one-click **Clear invalid records** across Downloads, Files, and History (rechecks local file existence while preserving active, paused, and valid tasks).
 - **Signed Auto-Updates & Managed yt-dlp**: One-click in-app updates via GitHub Releases and built-in yt-dlp self-update with proxy support.
+- **Shared Rust Core & Native Mobile Apps (`Android` & `iOS`)**:
+  - **Unified Workspace (`crates/sd-core` + `crates/sd-ffi`)**: Shares domain models, atomic file persistence, proxy normalization, multi-connection HTTP transfer, concurrent HLS (`.m3u8`) segment downloader, and pure-Rust extractors (X, Xiaohongshu incl. Live Photo, Douyin, Reddit, Zhihu, direct media) across Desktop, Android, and iOS.
+  - **100% On-Device Mobile Experience**: Native **Android (Jetpack Compose)** and **iOS (SwiftUI + in-place Share Extension)** apps using `PlatformBridge` for WebView cookie/anti-bot hydration, zero-FFmpeg hardware muxing (`MediaMuxer` / `AVFoundation`), Foreground Service progress notifications (Android), 16 KB ELF page-size alignment, and direct Gallery / Photos saving.
+
+## Workspace Structure
+
+```text
+SuperDownloader/
+├── Cargo.toml                 # Root Cargo Workspace
+├── crates/
+│   ├── sd-core/               # Shared cross-platform Rust core (extractors, direct & HLS transfer, models)
+│   └── sd-ffi/                # Mozilla UniFFI bindings + uniffi-bindgen CLI for Swift & Kotlin
+├── src/ & src-tauri/          # Desktop app (Tauri 2 + React 19, consumes sd-core)
+├── browser-extension/         # Companion Chrome extension (v2.1.0)
+└── mobile/
+    ├── android/               # Native Android app (Jetpack Compose, MediaMuxer, MediaStore, Share Sheet)
+    └── ios/                   # Native iOS app (SwiftUI, in-place Share Extension, AVFoundation, Live Photo)
+```
 
 ## Version & Releases
 
 | Component | Version | Notes |
 | --- | --- | --- |
 | **Desktop App** | `v0.2.5` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
+| **Shared Rust Core** | `v0.2.5` | `crates/sd-core` & `crates/sd-ffi` (UniFFI Swift / Kotlin bindings) |
+| **Mobile Apps** | `v0.2.5` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
 | **Chrome Extension** | `v2.1.0` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
@@ -173,7 +212,7 @@ The trusted Instagram, Douyin, and Xiaohongshu extractor plugins under `src-taur
 npm run package:windows
 ```
 
-Use `npm run package:windows -- -Bundles msi` or `npm run package:windows -- -Bundles both` to choose installer formats. Output is written under `src-tauri/target/release/bundle`.
+Use `npm run package:windows -- -Bundles msi` or `npm run package:windows -- -Bundles both` to choose installer formats. Output is written under `target/release/bundle`.
 
 **macOS** (includes verified official universal `yt-dlp` inside `.app` and `.dmg`; no Homebrew required for end users):
 
@@ -185,6 +224,31 @@ To build a universal macOS binary when both Rust targets are installed:
 
 ```bash
 TAURI_TARGET=universal-apple-darwin npm run package:mac
+```
+
+### Mobile Builds (Android & iOS)
+
+See [`mobile/README.md`](mobile/README.md) for full mobile toolchain setup. Quick commands:
+
+**Android (Windows / macOS / Linux):**
+
+```powershell
+# Compile 16 KB-aligned Rust .so libraries and regenerate Kotlin UniFFI bindings
+powershell -ExecutionPolicy Bypass -File scripts/build-android-core.ps1 -Release -Targets "arm64-v8a,x86_64"
+
+# Build the Android APK (output under mobile/android/app/build/outputs/apk/debug/)
+cd mobile/android
+.\gradlew.bat assembleDebug
+```
+
+**iOS (macOS + Xcode):**
+
+```bash
+# Build SuperDownloaderCore.xcframework and regenerate Swift UniFFI bindings
+bash scripts/build-ios-core.sh
+
+# Generate and open the Xcode project (Main App + Share Extension)
+cd mobile/ios && xcodegen generate && open SuperDownloaderMobile.xcodeproj
 ```
 
 ## Releases & App Updates
@@ -220,14 +284,14 @@ Back up both files in a secure password manager. GitHub Secrets cannot be read b
 
 ### Publish a Version
 
-Use a stable semantic version without a leading `v`. `release:prepare` updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` together:
+Use a stable semantic version without a leading `v`. `release:prepare` updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `crates/sd-core/Cargo.toml`, `crates/sd-ffi/Cargo.toml`, `Cargo.lock`, and `src-tauri/tauri.conf.json` together:
 
 ```powershell
 npm run release:prepare -- 0.2.5
 npm run test:release
 npm test
 npm run build
-git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml src-tauri/tauri.conf.json
 git commit -m "chore: release v0.2.5"
 git push origin master
 git tag v0.2.5
@@ -250,10 +314,11 @@ Do not rotate the updater key during normal releases; key rotation requires a br
 
 ```powershell
 npm test
+npm run test:release
 npm run build
 npm run verify:sidecars
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Offline regression tests for the Instagram, X, Reddit, and YouTube extractors require the pinned Python dependency (`yt-dlp==2026.8.19`) and can be run via:
