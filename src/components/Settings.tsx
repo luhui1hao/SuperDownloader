@@ -18,6 +18,7 @@ import {
   Gauge,
   Globe,
   Minus,
+  Monitor,
   Plus,
   Puzzle,
   RefreshCw,
@@ -32,13 +33,20 @@ import {
   FILE_CONNECTION_PRESETS,
   FORMAT_OPTIONS,
   FRAGMENT_PRESETS,
+  LANGUAGE_OPTIONS,
   MAX_CONCURRENT_DOWNLOADS,
   MAX_FILE_CONNECTIONS,
   MAX_VIDEO_FRAGMENTS,
   MIN_CONCURRENT_DOWNLOADS,
   MIN_FILE_CONNECTIONS,
+  MIN_SPEED_LIMIT_KBPS,
   MIN_VIDEO_FRAGMENTS,
+  MAX_SPEED_LIMIT_KBPS,
+  ORGANIZE_MODE_OPTIONS,
+  SPEED_LIMIT_PRESETS,
   TEMPLATE_VARIABLES,
+  THEME_OPTIONS,
+  TORRENT_ENGINE_OPTIONS,
   createSettingsDraft,
   formatEngineUpdateError,
   formatEngineUpdateSuccess,
@@ -66,6 +74,12 @@ interface CategoryMeta {
 }
 
 const CATEGORIES: ReadonlyArray<CategoryMeta> = [
+  {
+    id: "appearance",
+    label: "外观与桌面",
+    subtitle: "设置深浅色主题、系统托盘常驻与下载完成通知",
+    icon: Monitor,
+  },
   {
     id: "storage",
     label: "下载与存储",
@@ -235,7 +249,7 @@ export function Settings({
   } = useDownloadStore();
 
   const [activeCategory, setActiveCategory] =
-    useState<SettingsCategoryId>("storage");
+    useState<SettingsCategoryId>("appearance");
   const [draft, setDraft] = useState<SettingsDraft>(() =>
     createSettingsDraft(config)
   );
@@ -273,6 +287,7 @@ export function Settings({
   const maxConcurrentInputRef = useRef<HTMLInputElement>(null);
   const fileConcurrencyInputRef = useRef<HTMLInputElement>(null);
   const fragmentInputRef = useRef<HTMLInputElement>(null);
+  const speedLimitInputRef = useRef<HTMLInputElement>(null);
 
   const { confirmAction, confirmationDialog } = useConfirmation();
 
@@ -411,7 +426,9 @@ export function Settings({
             ? maxConcurrentInputRef
             : pendingFocusField === "file_download_concurrency"
               ? fileConcurrencyInputRef
-              : fragmentInputRef;
+              : pendingFocusField === "speed_limit_kbps"
+                ? speedLimitInputRef
+                : fragmentInputRef;
     targetRef.current?.focus();
     setPendingFocusField(null);
   }, [activeCategory, pendingFocusField]);
@@ -665,6 +682,207 @@ export function Settings({
               </p>
             </header>
 
+            {/* Panel 0: Appearance & Desktop */}
+            {activeCategory === "appearance" && (
+              <div className="space-y-6">
+                <section className="space-y-2.5">
+                  <h3 className="px-0.5 text-xs font-medium text-muted-foreground">
+                    界面主题
+                  </h3>
+                  <div
+                    role="radiogroup"
+                    aria-label="界面主题"
+                    className="grid gap-2.5 sm:grid-cols-3"
+                  >
+                    {THEME_OPTIONS.map((option) => {
+                      const selected = (draft.config.theme ?? "system") === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() =>
+                            updateDraft((prev) => ({
+                              ...prev,
+                              config: {
+                                ...prev.config,
+                                theme: option.value,
+                              },
+                            }))
+                          }
+                          className={cn(
+                            "flex items-start justify-between gap-2.5 rounded-xl border p-3.5 text-left transition-colors duration-150",
+                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                            selected
+                              ? "border-primary bg-primary/[0.04]"
+                              : "border-border bg-card hover:bg-accent/50"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground">
+                              {option.label}
+                            </p>
+                            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                              {option.description}
+                            </p>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                              selected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-muted-foreground/40 bg-background"
+                            )}
+                          >
+                            {selected && <Check size={11} strokeWidth={3} />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <SectionGroup title="桌面常驻与提醒">
+                  <div className="flex items-center justify-between gap-4 p-4">
+                    <div className="min-w-0">
+                      <p
+                        id="close-to-tray-label"
+                        className="text-sm font-medium text-foreground"
+                      >
+                        关闭窗口时最小化到系统托盘
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        关闭主窗口后保持后台运行，方便浏览器扩展静默直下；可从菜单栏/托盘图标重新打开或退出
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      id="close-to-tray"
+                      ariaLabelledBy="close-to-tray-label"
+                      checked={draft.config.close_to_tray ?? true}
+                      onChange={(checked) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          config: { ...prev.config, close_to_tray: checked },
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 p-4">
+                    <div className="min-w-0">
+                      <p
+                        id="notify-on-complete-label"
+                        className="text-sm font-medium text-foreground"
+                      >
+                        下载完成或失败时发送系统通知
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        单个任务或整个合集结束时弹出桌面通知提醒（多图与播放列表合并为一条汇总通知）
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      id="notify-on-complete"
+                      ariaLabelledBy="notify-on-complete-label"
+                      checked={draft.config.notify_on_complete ?? true}
+                      onChange={(checked) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          config: { ...prev.config, notify_on_complete: checked },
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 p-4">
+                    <div className="min-w-0">
+                      <p
+                        id="clipboard-watch-label"
+                        className="text-sm font-medium text-foreground"
+                      >
+                        剪贴板链接自动嗅探
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        开启后，当窗口处于前台或切回应用时，自动识别剪贴板中新的媒体或磁力链接并在底部浮窗提示一键解析
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      id="clipboard-watch"
+                      ariaLabelledBy="clipboard-watch-label"
+                      checked={draft.config.clipboard_watch ?? false}
+                      onChange={(checked) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          config: { ...prev.config, clipboard_watch: checked },
+                        }))
+                      }
+                    />
+                  </div>
+                </SectionGroup>
+
+                <section className="space-y-2.5">
+                  <h3 className="px-0.5 text-xs font-medium text-muted-foreground">
+                    界面语言 / Language
+                  </h3>
+                  <div
+                    role="radiogroup"
+                    aria-label="界面语言"
+                    className="grid gap-2.5 sm:grid-cols-2"
+                  >
+                    {LANGUAGE_OPTIONS.map((option) => {
+                      const selected =
+                        (draft.config.language ?? "zh-CN") === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() =>
+                            updateDraft((prev) => ({
+                              ...prev,
+                              config: {
+                                ...prev.config,
+                                language: option.value,
+                              },
+                            }))
+                          }
+                          className={cn(
+                            "flex items-start justify-between gap-2.5 rounded-xl border p-3.5 text-left transition-colors duration-150",
+                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                            selected
+                              ? "border-primary bg-primary/[0.04]"
+                              : "border-border bg-card hover:bg-accent/50"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground">
+                              {option.label}
+                            </p>
+                            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                              {option.description}
+                            </p>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                              selected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-muted-foreground/40 bg-background"
+                            )}
+                          >
+                            {selected && <Check size={11} strokeWidth={3} />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+            )}
+
             {/* Panel 1: Storage & Format */}
             {activeCategory === "storage" && (
               <div className="space-y-6">
@@ -865,6 +1083,130 @@ export function Settings({
                           }
                           className={cn(
                             "flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150",
+                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                            selected
+                              ? "border-primary bg-primary/[0.04]"
+                              : "border-border bg-card hover:bg-accent/50"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground">
+                              {option.label}
+                            </p>
+                            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                              {option.description}
+                            </p>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                              selected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-muted-foreground/40 bg-background"
+                            )}
+                          >
+                            {selected && <Check size={11} strokeWidth={3} />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="space-y-2.5">
+                  <h3 className="px-0.5 text-xs font-medium text-muted-foreground">
+                    自动分类归档
+                  </h3>
+                  <div
+                    role="radiogroup"
+                    aria-label="自动分类归档"
+                    className="grid gap-2.5 sm:grid-cols-2"
+                  >
+                    {ORGANIZE_MODE_OPTIONS.map((option) => {
+                      const currentMode =
+                        draft.config.organize_mode === "none"
+                          ? ""
+                          : (draft.config.organize_mode ?? "");
+                      const selected = currentMode === option.value;
+                      return (
+                        <button
+                          key={option.value || "none"}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() =>
+                            updateDraft((prev) => ({
+                              ...prev,
+                              config: {
+                                ...prev.config,
+                                organize_mode: option.value,
+                              },
+                            }))
+                          }
+                          className={cn(
+                            "flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150",
+                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                            selected
+                              ? "border-primary bg-primary/[0.04]"
+                              : "border-border bg-card hover:bg-accent/50"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground">
+                              {option.label}
+                            </p>
+                            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                              {option.description}
+                            </p>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                              selected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-muted-foreground/40 bg-background"
+                            )}
+                          >
+                            {selected && <Check size={11} strokeWidth={3} />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="space-y-2.5">
+                  <h3 className="px-0.5 text-xs font-medium text-muted-foreground">
+                    BT 下载引擎
+                  </h3>
+                  <div
+                    role="radiogroup"
+                    aria-label="BT 下载引擎"
+                    className="grid gap-2.5 sm:grid-cols-3"
+                  >
+                    {TORRENT_ENGINE_OPTIONS.map((option) => {
+                      const selected =
+                        (draft.config.torrent_engine_preference ?? "auto") ===
+                        option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() =>
+                            updateDraft((prev) => ({
+                              ...prev,
+                              config: {
+                                ...prev.config,
+                                torrent_engine_preference: option.value,
+                              },
+                            }))
+                          }
+                          className={cn(
+                            "flex items-start justify-between gap-2.5 rounded-xl border p-3.5 text-left transition-colors duration-150",
                             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                             selected
                               ? "border-primary bg-primary/[0.04]"
@@ -1132,6 +1474,103 @@ export function Settings({
                     )}
                   </div>
                 </SectionGroup>
+
+                <SectionGroup title="带宽限速">
+                  <div className="space-y-3 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <label
+                          htmlFor="speed-limit-kbps"
+                          className="block text-sm font-medium text-foreground"
+                        >
+                          单任务下载限速（KB/s）
+                        </label>
+                        <p
+                          id="speed-limit-help"
+                          className="mt-0.5 text-xs text-muted-foreground"
+                        >
+                          适用于视频、图片及多线程文件直链下载，避免打满带宽。填 {MIN_SPEED_LIMIT_KBPS} 表示不限速（上限 {MAX_SPEED_LIMIT_KBPS} KB/s）。
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          ref={speedLimitInputRef}
+                          id="speed-limit-kbps"
+                          name="speed_limit_kbps"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={draft.speedLimitText}
+                          onChange={(event) =>
+                            updateDraft(
+                              (prev) => ({
+                                ...prev,
+                                speedLimitText: event.target.value,
+                              }),
+                              "speed_limit_kbps"
+                            )
+                          }
+                          aria-describedby={
+                            validationErrors.speed_limit_kbps
+                              ? "speed-limit-help speed-limit-error"
+                              : "speed-limit-help"
+                          }
+                          aria-invalid={Boolean(validationErrors.speed_limit_kbps)}
+                          className={cn(
+                            "h-9 w-28 rounded-lg border bg-background px-2.5 text-right text-sm font-medium tabular-nums outline-none transition-colors",
+                            validationErrors.speed_limit_kbps
+                              ? "border-destructive"
+                              : "focus:border-primary focus:ring-2 focus:ring-primary/20"
+                          )}
+                        />
+                        <span className="text-xs text-muted-foreground">KB/s</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 text-xs text-muted-foreground">
+                        常用预设：
+                      </span>
+                      {SPEED_LIMIT_PRESETS.map((preset) => {
+                        const isSelected =
+                          draft.speedLimitText.trim() === String(preset.value);
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            onClick={() =>
+                              updateDraft(
+                                (prev) => ({
+                                  ...prev,
+                                  speedLimitText: String(preset.value),
+                                }),
+                                "speed_limit_kbps"
+                              )
+                            }
+                            className={cn(
+                              "rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors",
+                              isSelected
+                                ? "border-primary bg-primary/10 text-primary"
+                                : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                            )}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {validationErrors.speed_limit_kbps && (
+                      <p
+                        id="speed-limit-error"
+                        role="alert"
+                        className="text-xs text-destructive"
+                      >
+                        {validationErrors.speed_limit_kbps}
+                      </p>
+                    )}
+                  </div>
+                </SectionGroup>
               </div>
             )}
 
@@ -1264,7 +1703,7 @@ export function Settings({
                           网页内一键下载与登录同步扩展
                         </p>
                         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                          在 YouTube、Instagram、X、Reddit、抖音、B站、小红书等网页中注入下载按钮，点击即可唤起本应用自动解析，并自动同步受限网站的登录状态。
+                          在 YouTube、Instagram、X、Reddit、抖音、B站、小红书等网页中注入下载按钮，自动同步各平台登录会话，支持接管浏览器大文件多线程下载与网页 m3u8 / MP4 流媒体嗅探。
                         </p>
                       </div>
                     </div>

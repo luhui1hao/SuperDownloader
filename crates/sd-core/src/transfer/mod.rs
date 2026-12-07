@@ -12,10 +12,23 @@ pub fn build_http_client(proxy: &str, user_agent: &str) -> Result<Client, CoreEr
     build_http_client_with_headers(proxy, user_agent, &HashMap::new())
 }
 
+pub fn build_no_redirect_http_client(proxy: &str, user_agent: &str) -> Result<Client, CoreError> {
+    build_http_client_inner(proxy, user_agent, &HashMap::new(), reqwest::redirect::Policy::none())
+}
+
 pub fn build_http_client_with_headers(
     proxy: &str,
     user_agent: &str,
     headers: &HashMap<String, String>,
+) -> Result<Client, CoreError> {
+    build_http_client_inner(proxy, user_agent, headers, reqwest::redirect::Policy::limited(10))
+}
+
+fn build_http_client_inner(
+    proxy: &str,
+    user_agent: &str,
+    headers: &HashMap<String, String>,
+    redirect_policy: reqwest::redirect::Policy,
 ) -> Result<Client, CoreError> {
     let mut default_headers = HeaderMap::new();
     for (name, value) in headers {
@@ -30,7 +43,7 @@ pub fn build_http_client_with_headers(
     let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(redirect_policy)
         .user_agent(user_agent)
         .default_headers(default_headers);
 

@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import UIKit
 
 /// Saves downloaded images, videos, and iOS Live Photos directly to the Photos library.
 enum PhotoLibrarySaver {
@@ -26,8 +27,20 @@ enum PhotoLibrarySaver {
 
     static func saveImage(at fileUrl: URL) async throws {
         try await ensureAddOnlyPermission()
-        try await PHPhotoLibrary.shared().performChanges {
-            PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: fileUrl, options: nil)
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: fileUrl, options: nil)
+            }
+        } catch {
+            // Fallback for WebP/AVIF or mismatched extensions that PHAssetCreationRequest rejects directly.
+            let rawData = try Data(contentsOf: fileUrl)
+            guard let image = UIImage(data: rawData),
+                  let jpegData = image.jpegData(compressionQuality: 0.96) else {
+                throw error
+            }
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: jpegData, options: nil)
+            }
         }
     }
 

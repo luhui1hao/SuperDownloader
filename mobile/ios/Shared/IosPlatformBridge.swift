@@ -12,6 +12,14 @@ final class IosPlatformBridge: FfiPlatformBridge, @unchecked Sendable {
     static let appGroupId = "group.com.luhui.superdownloader"
     static let cookieCacheKey = "sd_shared_cookies_by_domain"
 
+    static var sharedDefaults: UserDefaults {
+        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil,
+           let groupDefaults = UserDefaults(suiteName: appGroupId) {
+            return groupDefaults
+        }
+        return .standard
+    }
+
     func getCookies(url: String) async -> String? {
         guard let targetUrl = URL(string: url), let host = targetUrl.host?.lowercased() else {
             return nil
@@ -29,8 +37,7 @@ final class IosPlatformBridge: FfiPlatformBridge, @unchecked Sendable {
         }
 
         // Fallback to App Group snapshot (allows Share Extension to reuse main app login cookies).
-        if let defaults = UserDefaults(suiteName: Self.appGroupId),
-           let map = defaults.dictionary(forKey: Self.cookieCacheKey) as? [String: String] {
+        if let map = Self.sharedDefaults.dictionary(forKey: Self.cookieCacheKey) as? [String: String] {
             for (domain, cookieHeader) in map {
                 let cleanDomain = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 if host == cleanDomain || host.hasSuffix(".\(cleanDomain)") {
@@ -126,22 +133,104 @@ final class IosPlatformBridge: FfiPlatformBridge, @unchecked Sendable {
     /// Snapshots cookies from `WKWebsiteDataStore` into App Group UserDefaults so the
     /// Share Extension can seamlessly access signed-in sessions.
     static func syncCookiesToAppGroup() {
-        Task { @MainActor in
-            let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-            var grouped: [String: [String]] = [:]
-            for cookie in cookies {
-                let domain = cookie.domain.lowercased()
-                grouped[domain, default: []].append("\(cookie.name)=\(cookie.value)")
-            }
-            let flattened = grouped.mapValues { $0.joined(separator: "; ") }
-            UserDefaults(suiteName: appGroupId)?.set(flattened, forKey: cookieCacheKey)
+        Task {
+            await syncCookiesToAppGroupAsync()
         }
     }
 
+    static func syncCookiesToAppGroupAsync() async {
+        let now = Date()
+        let cookies = await MainActor.run {
+            WKWebsiteDataStore.default().httpCookieStore
+        }.allCookiesAsync()
+        var grouped: [String: [String]] = [:]
+        for cookie in cookies {
+            if let expiresDate = cookie.expiresDate, expiresDate <= now {
+                continue
+            }
+            let domain = cookie.domain.lowercased()
+            grouped[domain, default: []].append("\(cookie.name)=\(cookie.value)")
+        }
+        let flattened = grouped.mapValues { $0.joined(separator: "; ") }
+        sharedDefaults.set(flattened, forKey: cookieCacheKey)
+    }
+
+    static func hasAuthenticatedSession(
+        forDomains domains: [String],
+        matching predicate: (String, String) -> Bool
+    ) async -> Bool {
+        let normalized = domains.map {
+            $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        }
+        let now = Date()
+        let cookies = await MainActor.run {
+            WKWebsiteDataStore.default().httpCookieStore
+        }.allCookiesAsync()
+        return cookies.contains { cookie in
+            if let expiresDate = cookie.expiresDate, expiresDate <= now {
+                return false
+            }
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let domainMatches = normalized.contains { target in
+                domain == target || domain.hasSuffix(".\(target)")
+            }
+            return domainMatches && predicate(cookie.name, cookie.value)
+        }
+    }
+
+    static func clearSession(forDomains domains: [String]) async {
+        let normalized = domains.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+
+        await MainActor.run { () -> Void in }
+        let store = await MainActor.run { WKWebsiteDataStore.default() }
+
+        let allCookies = await store.httpCookieStore.allCookiesAsync()
+        let matchingCookies = allCookies.filter { cookie in
+            let d = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return normalized.contains { target in d == target || d.hasSuffix(".\(target)") }
+        }
+        for cookie in matchingCookies {
+            await store.httpCookieStore.deleteCookieAsync(cookie)
+        }
+
+        let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+        let records = await store.fetchDataRecordsAsync(ofTypes: dataTypes)
+        let matchingRecords = records.filter { record in
+            let name = record.displayName.lowercased()
+            return normalized.contains { target in
+                name == target || name.hasSuffix(".\(target)") || target.contains(name)
+            }
+        }
+        if !matchingRecords.isEmpty {
+            await store.removeDataAsync(ofTypes: dataTypes, for: matchingRecords)
+        }
+
+        if var map = sharedDefaults.dictionary(forKey: cookieCacheKey) as? [String: String] {
+            for key in Array(map.keys) {
+                let d = key.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                if normalized.contains(where: { target in d == target || d.hasSuffix(".\(target)") }) {
+                    map.removeValue(forKey: key)
+                }
+            }
+            sharedDefaults.set(map, forKey: cookieCacheKey)
+        }
+    }
+
+    static func clearAllSessions() async {
+        let store = await MainActor.run { WKWebsiteDataStore.default() }
+        let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+        await store.removeAllDataAsync(ofTypes: dataTypes)
+        sharedDefaults.removeObject(forKey: cookieCacheKey)
+    }
+
     private func readWebKitCookies(forHost host: String) async -> String? {
-        await MainActor.run {
+        let now = Date()
+        return await MainActor.run {
             WKWebsiteDataStore.default().httpCookieStore
         }.allCookiesAsync().compactMap { cookie -> String? in
+            if let expiresDate = cookie.expiresDate, expiresDate <= now {
+                return nil
+            }
             let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
             guard host == domain || host.hasSuffix(".\(domain)") else { return nil }
             return "\(cookie.name)=\(cookie.value)"
@@ -155,6 +244,48 @@ private extension WKHTTPCookieStore {
             DispatchQueue.main.async {
                 self.getAllCookies { cookies in
                     continuation.resume(returning: cookies)
+                }
+            }
+        }
+    }
+
+    func deleteCookieAsync(_ cookie: HTTPCookie) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                self.delete(cookie) {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+}
+
+private extension WKWebsiteDataStore {
+    func fetchDataRecordsAsync(ofTypes types: Set<String>) async -> [WKWebsiteDataRecord] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                self.fetchDataRecords(ofTypes: types) { records in
+                    continuation.resume(returning: records)
+                }
+            }
+        }
+    }
+
+    func removeDataAsync(ofTypes types: Set<String>, for records: [WKWebsiteDataRecord]) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                self.removeData(ofTypes: types, for: records) {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    func removeAllDataAsync(ofTypes types: Set<String>) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                self.removeData(ofTypes: types, modifiedSince: .distantPast) {
+                    continuation.resume()
                 }
             }
         }
@@ -209,7 +340,12 @@ private final class OffscreenWebViewRunner: NSObject, WKNavigationDelegate {
         config.userContentController.addUserScript(
             WKUserScript(source: hookSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         )
-        let isDesktopWeb = url.absoluteString.contains("www.douyin.com/video/") || url.absoluteString.contains("www.douyin.com/note/")
+        let isDesktopWeb = url.absoluteString.contains("www.douyin.com/video/")
+            || url.absoluteString.contains("www.douyin.com/note/")
+            || url.absoluteString.contains("xiaohongshu.com/explore/")
+        if isDesktopWeb {
+            config.defaultWebpagePreferences.preferredContentMode = .desktop
+        }
         let frame = isDesktopWeb ? CGRect(x: 0, y: 0, width: 1280, height: 720) : CGRect(x: 0, y: 0, width: 390, height: 844)
         let wv = WKWebView(frame: frame, configuration: config)
         if isDesktopWeb {

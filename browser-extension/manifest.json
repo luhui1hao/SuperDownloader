@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SuperDownloader",
-  "description": "一键后台静默下载 YouTube、Instagram、X、Reddit、抖音、B站、小红书等媒体内容，弹窗内实时查看进度并自动同步登录会话。",
-  "version": "2.1.0",
+  "description": "一键后台静默下载 YouTube、Instagram、X、Reddit、抖音、B站、小红书等媒体内容，支持登录会话同步、大文件下载接管与网页流媒体嗅探。",
+  "version": "2.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7A8Ffr6Xel4m5Dj9Ym6kh3yctHkgH5vR/OaPHmn4SUr4Tc8wGCTZFnMjRW9SD6X/FVyXFMQCTGG5ul75Fg5x4hbGWGkPoUuuXYS3oroIBeJaWhtJfeZ45Wq8LhVgXH92ySqtMZbkMZFqqjyCuduhBR8MORtNEPZAxsQFJz0YQN/fS127AtzuAoHYMibeRYriJawXp4GycD5xKCxi3iDQar0fRgSD6y9unJRYmMNNqPQLaXnSlmHkyETzFVtMhFNfT8rpZwFrs7Rv4U4LpinMo3OU3SMwGkgvMJZQ2IZGYlizA//lDrGRnkVr2LnoBnYPzIivx0JHvvOYkQ0Tsq8rHwIDAQAB",
   "icons": {
     "16": "icons/icon16.png",
@@ -26,9 +26,13 @@
     "nativeMessaging",
     "storage",
     "contextMenus",
-    "activeTab"
+    "activeTab",
+    "downloads",
+    "webRequest"
   ],
   "host_permissions": [
+    "http://*/*",
+    "https://*/*",
     "https://x.com/*",
     "https://*.x.com/*",
     "https://youtube.com/*",
@@ -40,7 +44,15 @@
     "https://instagram.com/*",
     "https://*.instagram.com/*",
     "https://reddit.com/*",
-    "https://*.reddit.com/*"
+    "https://*.reddit.com/*",
+    "https://bilibili.com/*",
+    "https://*.bilibili.com/*",
+    "https://douyin.com/*",
+    "https://*.douyin.com/*",
+    "https://iesdouyin.com/*",
+    "https://*.iesdouyin.com/*",
+    "https://xiaohongshu.com/*",
+    "https://*.xiaohongshu.com/*"
   ],
   "background": {
     "service_worker": "background.js"

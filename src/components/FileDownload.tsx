@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,8 +6,10 @@ import {
   ExternalLink,
   FileDown,
   FileIcon,
+  FileUp,
   FolderOpen,
   Link,
+  ListPlus,
   Loader2,
   Pause,
   Play,
@@ -16,14 +18,18 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { readClipboardUrl } from "@/lib/clipboard";
+import { open } from "@tauri-apps/plugin-dialog";
+import { extractAllUrls, readClipboardUrl } from "@/lib/clipboard";
+import { findDuplicateCompletedTask } from "@/lib/duplicateCheck";
 import { formatBytes, cn } from "@/lib/utils";
 import { isDownloadSourceUrl } from "@/lib/platform";
 import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
 import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
 import { DownloadDetails, DownloadDetailsButton } from "./DownloadDetails";
+import { TaskDiagnosticsButton, TaskDiagnosticsPanel } from "./TaskDiagnostics";
 import { useConfirmation } from "./ConfirmationDialog";
+import { useT } from "@/lib/i18n";
 
 type ActionName = "open" | "reveal" | "pause" | "resume" | "cancel" | "retry" | "remove";
 
@@ -108,7 +114,9 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
   const [pendingAction, setPendingAction] = useState<ActionName | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [diagExpanded, setDiagExpanded] = useState(false);
   const detailsId = useId();
+  const diagId = useId();
   const { confirmAction, confirmationDialog } = useConfirmation();
   const { onContextMenu, contextMenu } = useTaskLinkContextMenu(task.url);
   const isTorrent = task.task_type === "Torrent";
@@ -260,6 +268,13 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
               </ActionButton>
             </>
           )}
+          {task.status === "Failed" && (
+            <TaskDiagnosticsButton
+              controls={diagId}
+              expanded={diagExpanded}
+              onClick={() => setDiagExpanded((value) => !value)}
+            />
+          )}
           {(task.status === "Failed" || task.status === "Cancelled") && (
             <ActionButton label="重新下载" loading={pendingAction === "retry"} disabled={pendingAction !== null} onClick={() => void runAction("retry", () => retryDownload(task.id))}>
               <RotateCcw size={15} />
@@ -280,6 +295,9 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
       {task.status === "Completed" && (
         <DownloadDetails task={task} id={detailsId} expanded={detailsExpanded} />
       )}
+      {task.status === "Failed" && (
+        <TaskDiagnosticsPanel taskId={task.id} id={diagId} expanded={diagExpanded} />
+      )}
       {contextMenu}
       {confirmationDialog}
     </article>
@@ -287,17 +305,42 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
 }
 
 export function FileDownload() {
+  const { t } = useT();
   const urlInputRef = useRef<HTMLInputElement>(null);
   const filenameInputRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState("");
   const [filename, setFilename] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOpeningQbittorrent, setIsOpeningQbittorrent] = useState(false);
+  const [pendingBulk, setPendingBulk] = useState<"pause" | "resume" | "retry" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { tasks, startFileDownload, startTorrentDownload, showQbittorrent } = useDownloadStore();
+  const {
+    tasks,
+    startFileDownload,
+    startTorrentDownload,
+    startTorrentFileDownload,
+    showQbittorrent,
+    openBatchImport,
+    pauseAllFileDownloads,
+    resumeAllFileDownloads,
+    retryAllFailedTasks,
+    openDownload,
+    revealDownload,
+  } = useDownloadStore();
   const fileTasks = tasks.filter((task) => task.task_type === "File" || task.task_type === "Torrent");
+  const activeCount = fileTasks.filter(
+    (task) => task.status === "Downloading" || task.status === "Pending"
+  ).length;
+  const pausedCount = fileTasks.filter((task) => task.status === "Paused").length;
+  const failedCount = fileTasks.filter(
+    (task) => task.status === "Failed" || task.status === "Cancelled"
+  ).length;
   const isMagnet = url.trim().toLowerCase().startsWith("magnet:");
   const valid = isDownloadSourceUrl(url.trim());
+  const duplicateTask = useMemo(
+    () => (valid ? findDuplicateCompletedTask(tasks, url.trim()) : null),
+    [tasks, url, valid]
+  );
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -328,6 +371,51 @@ export function FileDownload() {
     }
   };
 
+  const handleInputPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData("text");
+    if (!pasted) return;
+    const urls = extractAllUrls(pasted);
+    if (urls.length > 1) {
+      event.preventDefault();
+      setError(null);
+      openBatchImport(urls, "file");
+    }
+  };
+
+  const handlePickTorrentFile = async () => {
+    setError(null);
+    try {
+      const selected = await open({
+        multiple: true,
+        directory: false,
+        filters: [{ name: "BitTorrent 种子文件", extensions: ["torrent"] }],
+      });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      for (const path of paths) {
+        await startTorrentFileDownload(path);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const runBulkAction = async (
+    action: "pause" | "resume" | "retry",
+    fn: () => Promise<number>
+  ) => {
+    if (pendingBulk) return;
+    setPendingBulk(action);
+    setError(null);
+    try {
+      await fn();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setPendingBulk(null);
+    }
+  };
+
   const openQbittorrent = async () => {
     if (isOpeningQbittorrent) return;
     setIsOpeningQbittorrent(true);
@@ -347,7 +435,7 @@ export function FileDownload() {
         <form onSubmit={submit} className="mx-auto max-w-4xl rounded-2xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm font-medium">
             <FileDown size={17} className="text-primary" />
-            新建文件 / BT 下载
+            {t("files.newTitle")}
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_auto]">
             <div className="relative min-w-0">
@@ -357,8 +445,9 @@ export function FileDownload() {
                 type="text"
                 inputMode="url"
                 value={url}
+                onPaste={handleInputPaste}
                 onChange={(event) => { setUrl(event.target.value); setError(null); }}
-                placeholder="粘贴 HTTP/HTTPS 直链或 magnet 链接"
+                placeholder={t("files.placeholder")}
                 className={cn(
                   "h-10 w-full rounded-xl border border-input bg-background/60 py-2 pl-9 pr-8 text-sm outline-none transition-colors",
                   "focus:border-primary/65 focus:bg-card focus:ring-2 focus:ring-primary/15",
@@ -407,15 +496,59 @@ export function FileDownload() {
               )}
             </div>
             <div className="flex gap-2">
+              <button
+                type="button"
+                title="选择本地 .torrent 种子文件"
+                aria-label="选择本地种子文件"
+                onClick={() => void handlePickTorrentFile()}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border bg-background/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <FileUp size={17} />
+              </button>
+              <button
+                type="button"
+                title="批量导入直链或磁力链接"
+                aria-label="批量导入链接"
+                onClick={() => openBatchImport(valid ? [url.trim()] : [], "file")}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border bg-background/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <ListPlus size={17} />
+              </button>
               <button type="button" title="从剪贴板粘贴链接" aria-label="从剪贴板粘贴链接" onClick={() => void paste()} className="flex h-10 w-10 items-center justify-center rounded-xl border bg-background/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
                 <ClipboardPaste size={17} />
               </button>
               <button type="submit" disabled={!valid || isSubmitting} className="flex h-10 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-45">
                 {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
-                下载
+                {t("files.download")}
               </button>
             </div>
           </div>
+          {duplicateTask && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+                <CheckCircle2 size={13} className="shrink-0 text-warning" />
+                <span className="truncate">
+                  已下载过此链接：<strong className="font-medium">{duplicateTask.title}</strong>
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void openDownload(duplicateTask.id)}
+                  className="inline-flex h-6 items-center gap-1 rounded border bg-card px-2 text-[11px] font-medium hover:bg-secondary"
+                >
+                  打开文件
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void revealDownload(duplicateTask.id)}
+                  className="inline-flex h-6 items-center gap-1 rounded border bg-card px-2 text-[11px] font-medium hover:bg-secondary"
+                >
+                  定位文件夹
+                </button>
+              </div>
+            </div>
+          )}
           {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
         </form>
       </div>
@@ -423,11 +556,44 @@ export function FileDownload() {
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <section className="mx-auto max-w-4xl overflow-hidden rounded-2xl border bg-card px-4">
           <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b py-2.5">
-            <h2 className="text-sm font-medium">文件与 BT 任务</h2>
-            <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-medium">{t("files.listTitle")}</h2>
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">
-                {fileTasks.filter((task) => task.status === "Downloading" || task.status === "Pending").length} 个进行中
+                {t("tasks.activeCount", { count: activeCount })}
               </span>
+              {activeCount > 0 && (
+                <button
+                  type="button"
+                  disabled={pendingBulk !== null}
+                  onClick={() => void runBulkAction("pause", pauseAllFileDownloads)}
+                  className="flex h-7 items-center gap-1 rounded-md border bg-background/60 px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
+                >
+                  {pendingBulk === "pause" ? <Loader2 size={12} className="animate-spin" /> : <Pause size={12} />}
+                  {t("files.pauseAll")}
+                </button>
+              )}
+              {pausedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={pendingBulk !== null}
+                  onClick={() => void runBulkAction("resume", resumeAllFileDownloads)}
+                  className="flex h-7 items-center gap-1 rounded-md border bg-background/60 px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
+                >
+                  {pendingBulk === "resume" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                  {t("files.resumeAll")}
+                </button>
+              )}
+              {failedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={pendingBulk !== null}
+                  onClick={() => void runBulkAction("retry", () => retryAllFailedTasks("file"))}
+                  className="flex h-7 items-center gap-1 rounded-md border bg-background/60 px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
+                >
+                  {pendingBulk === "retry" ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
+                  {t("tasks.retryFailed", { count: failedCount })}
+                </button>
+              )}
               <button
                 type="button"
                 title="打开 qBittorrent"
@@ -438,7 +604,7 @@ export function FileDownload() {
                 {isOpeningQbittorrent ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
                 qBittorrent
               </button>
-              <ClearInvalidRecordsButton />
+              <ClearInvalidRecordsButton disabled={pendingBulk !== null} />
             </div>
           </div>
           {fileTasks.length === 0 ? (
@@ -446,7 +612,7 @@ export function FileDownload() {
               <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-secondary text-muted-foreground">
                 <FileDown size={22} strokeWidth={1.6} />
               </div>
-              <p className="font-editorial text-sm font-medium text-foreground">暂无文件任务</p>
+              <p className="font-editorial text-sm font-medium text-foreground">{t("files.emptyTitle")}</p>
             </div>
           ) : (
             <div>{fileTasks.map((task) => <FileTaskItem key={task.id} task={task} />)}</div>

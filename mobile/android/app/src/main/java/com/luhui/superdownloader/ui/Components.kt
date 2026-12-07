@@ -85,7 +85,8 @@ fun platformMetaFor(platformOrUrl: String): PlatformMeta? {
             PlatformMeta("小红书", Color(0xFFFF2442), Color.White)
         lower.contains("twitter") || lower.contains("x.com") || lower == "x" ->
             PlatformMeta("X", Color(0xFF18181B), Color.White)
-        lower.contains("instagram") -> PlatformMeta("Instagram", Color(0xFFE1306C), Color.White)
+        lower.contains("instagram") || lower.contains("instagr.am") ->
+            PlatformMeta("Instagram", Color(0xFFE1306C), Color.White)
         lower.contains("reddit") || lower.contains("redd.it") ->
             PlatformMeta("Reddit", Color(0xFFFF4500), Color.White)
         lower.contains("zhihu") -> PlatformMeta("知乎", Color(0xFF0066FF), Color.White)

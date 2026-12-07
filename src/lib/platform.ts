@@ -33,7 +33,7 @@ const URL_PATTERNS: Array<{ pattern: RegExp; platform: string }> = [
   { pattern: /tiktok\.com/i, platform: "tiktok" },
   { pattern: /weibo\.com|weibo\.cn/i, platform: "weibo" },
   { pattern: /douyin\.com|iesdouyin\.com/i, platform: "douyin" },
-  { pattern: /xiaohongshu\.com|xhslink\.com/i, platform: "xiaohongshu" },
+  { pattern: /xiaohongshu\.com|xhslink\.(?:com|cn)/i, platform: "xiaohongshu" },
   { pattern: /zhihu\.com/i, platform: "zhihu" },
   { pattern: /vimeo\.com/i, platform: "vimeo" },
   { pattern: /facebook\.com|fb\.watch/i, platform: "facebook" },
@@ -65,9 +65,20 @@ export function supportsChromeSessionBridge(value: string): boolean {
     const { hostname, protocol } = new URL(value);
     return (protocol === "http:" || protocol === "https:") && (
       hostname === "youtu.be" ||
-      ["youtube.com", "instagram.com", "x.com", "twitter.com", "reddit.com"].some(
-        (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
-      )
+      [
+        "youtube.com",
+        "instagram.com",
+        "x.com",
+        "twitter.com",
+        "reddit.com",
+        "bilibili.com",
+        "b23.tv",
+        "douyin.com",
+        "iesdouyin.com",
+        "xiaohongshu.com",
+        "xhslink.com",
+        "xhslink.cn",
+      ].some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
     );
   } catch {
     return false;

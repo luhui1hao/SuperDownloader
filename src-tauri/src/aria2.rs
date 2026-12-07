@@ -1,9 +1,10 @@
+use base64::Engine;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::ffi::OsStr;
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -89,6 +90,37 @@ impl Aria2Client {
         let options = magnet_options(magnet, directory, proxy);
         let result = self
             .call("aria2.addUri", json!([[magnet], options]))
+            .await?;
+        result
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| "aria2 did not return a task identifier".to_string())
+    }
+
+    pub async fn add_torrent_file(
+        &self,
+        torrent_path: &Path,
+        directory: &str,
+        proxy: &str,
+    ) -> Result<String, String> {
+        let bytes = tokio::fs::read(torrent_path)
+            .await
+            .map_err(|error| format!("无法读取种子文件: {error}"))?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let mut options = json!({
+            "dir": directory,
+            "continue": "true",
+            "file-allocation": "none",
+            "seed-time": "0",
+            "max-connection-per-server": "16",
+            "split": "16",
+            "min-split-size": "1M"
+        });
+        if !proxy.trim().is_empty() {
+            options["all-proxy"] = json!(proxy.trim());
+        }
+        let result = self
+            .call("aria2.addTorrent", json!([encoded, [], options]))
             .await?;
         result
             .as_str()

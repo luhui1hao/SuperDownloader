@@ -13,9 +13,11 @@ import {
 } from "lucide-react";
 import { DownloadTask, useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform } from "@/lib/platform";
+import { getTaskOptionBadges } from "@/lib/mediaOptions";
 import { cn } from "@/lib/utils";
 import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
 import { DownloadDetails, DownloadDetailsButton } from "./DownloadDetails";
+import { TaskDiagnosticsButton, TaskDiagnosticsPanel } from "./TaskDiagnostics";
 import { useConfirmation } from "./ConfirmationDialog";
 
 type ActionName = "open" | "reveal" | "retry" | "remove" | "cancel";
@@ -113,10 +115,13 @@ export function TaskItem({ task }: { task: DownloadTask }) {
   const [pendingAction, setPendingAction] = useState<ActionName | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [diagExpanded, setDiagExpanded] = useState(false);
   const detailsId = useId();
+  const diagId = useId();
   const { confirmAction, confirmationDialog } = useConfirmation();
   const { onContextMenu, contextMenu } = useTaskLinkContextMenu(task.url);
   const platform = detectPlatform(task.url);
+  const optionBadges = getTaskOptionBadges(task.options);
 
   const runAction = async (name: ActionName, action: () => Promise<void>) => {
     if (pendingAction) return;
@@ -191,6 +196,14 @@ export function TaskItem({ task }: { task: DownloadTask }) {
                 图片
               </span>
             )}
+            {optionBadges.map((badge) => (
+              <span
+                key={badge}
+                className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground"
+              >
+                {badge}
+              </span>
+            ))}
           </div>
 
           {(task.status === "Downloading" || task.status === "Pending") && (
@@ -281,6 +294,14 @@ export function TaskItem({ task }: { task: DownloadTask }) {
               </>
             )}
 
+            {task.status === "Failed" && (
+              <TaskDiagnosticsButton
+                controls={diagId}
+                expanded={diagExpanded}
+                onClick={() => setDiagExpanded((value) => !value)}
+              />
+            )}
+
             {canRetry && (
               <ActionButton
                 label={task.status === "Completed" ? "重新下载" : "重试"}
@@ -332,6 +353,9 @@ export function TaskItem({ task }: { task: DownloadTask }) {
       </div>
       {task.status === "Completed" && (
         <DownloadDetails task={task} id={detailsId} expanded={detailsExpanded} />
+      )}
+      {task.status === "Failed" && (
+        <TaskDiagnosticsPanel taskId={task.id} id={diagId} expanded={diagExpanded} />
       )}
       {contextMenu}
       {confirmationDialog}

@@ -2,6 +2,10 @@ use crate::aria2::{Aria2Client, Aria2TaskStatus};
 use crate::config::AppConfig;
 use crate::direct_file::{self, TransferError};
 use crate::qbittorrent::{QbittorrentClient, QbittorrentTaskStatus};
+use crate::subscriptions::{
+    load_subscriptions_from_path, persist_subscriptions_to_path, subscriptions_path, trim_seen_ids,
+    Subscription, SubscriptionCheckResult,
+};
 use crate::task_store::{load_tasks_from_path, persist_tasks_to_path, task_history_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -9,7 +13,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -21,8 +25,13 @@ const BROWSER_COOKIE_ERROR_MARKER: &str = "BROWSER_COOKIE_ERROR:";
 const BROWSER_COOKIE_ENCRYPTED_MARKER: &str = "BROWSER_COOKIE_ENCRYPTED:";
 const DOUYIN_SESSION_ERROR_MARKER: &str = "DOUYIN_SESSION_ERROR:";
 const DRM_PROTECTED_MARKER: &str = "DRM_PROTECTED:";
-const MAX_ERROR_LINES: usize = 8;
+const MAX_ERROR_LINES: usize = 30;
 const ZHIHU_DOWNLOAD_MAX_ATTEMPTS: usize = 3;
+const PLAYLIST_CACHE_TTL: Duration = Duration::from_secs(600);
+const PLAYLIST_CACHE_MAX_ENTRIES: usize = 8;
+const COMPATIBLE_MP4_SORT: &str = "vcodec:h264,lang,quality,res,fps,hdr:12,acodec:aac";
+const DEFAULT_SUBTITLE_LANGS: &str = "zh.*,en.*";
+const SPONSORBLOCK_CATEGORIES: &str = "sponsor,selfpromo,interaction";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -36,6 +45,231 @@ fn hidden_command(program: impl AsRef<OsStr>) -> Command {
 
 pub use sd_core::model::{MediaType, TaskStatus, VideoFormat};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubtitleTrack {
+    pub lang: String,
+    pub name: String,
+    pub is_auto: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleMode {
+    #[default]
+    None,
+    Sidecar,
+    Embed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioExtractFormat {
+    #[default]
+    None,
+    Mp3,
+    M4a,
+    Flac,
+}
+
+impl AudioExtractFormat {
+    fn as_ytdlp_format(&self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Mp3 => Some("mp3"),
+            Self::M4a => Some("m4a"),
+            Self::Flac => Some("flac"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct MediaDownloadOptions {
+    #[serde(default)]
+    pub prefer_compatible_mp4: bool,
+    #[serde(default)]
+    pub audio_format: AudioExtractFormat,
+    #[serde(default)]
+    pub subtitle_mode: SubtitleMode,
+    #[serde(default)]
+    pub subtitle_langs: Vec<String>,
+    #[serde(default)]
+    pub include_auto_subtitles: bool,
+    #[serde(default)]
+    pub clip_start: String,
+    #[serde(default)]
+    pub clip_end: String,
+    #[serde(default)]
+    pub sponsorblock_remove: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referer: Option<String>,
+}
+
+impl MediaDownloadOptions {
+    pub fn is_default(&self) -> bool {
+        !self.prefer_compatible_mp4
+            && self.audio_format == AudioExtractFormat::None
+            && self.subtitle_mode == SubtitleMode::None
+            && self.subtitle_langs.is_empty()
+            && !self.include_auto_subtitles
+            && self.clip_start.trim().is_empty()
+            && self.clip_end.trim().is_empty()
+            && !self.sponsorblock_remove
+            && self
+                .referer
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .is_none()
+    }
+
+    pub fn has_clip_range(&self) -> bool {
+        !self.clip_start.trim().is_empty() || !self.clip_end.trim().is_empty()
+    }
+
+    pub fn normalized(&self) -> Result<Self, String> {
+        let mut seen = HashSet::new();
+        let mut subtitle_langs = Vec::new();
+        for raw in &self.subtitle_langs {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.len() > 32
+                || !trimmed.chars().all(|ch| {
+                    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '*')
+                })
+            {
+                return Err(format!("无效的字幕语言代码: {trimmed}"));
+            }
+            if seen.insert(trimmed.to_string()) {
+                subtitle_langs.push(trimmed.to_string());
+            }
+        }
+        if subtitle_langs.len() > 16 {
+            return Err("单次最多选择 16 种字幕语言".to_string());
+        }
+
+        let clip_start = self.clip_start.trim().to_string();
+        let clip_end = self.clip_end.trim().to_string();
+        let start_secs = if clip_start.is_empty() {
+            None
+        } else {
+            Some(parse_clip_timestamp_secs(&clip_start)?)
+        };
+        let end_secs = if clip_end.is_empty() {
+            None
+        } else {
+            Some(parse_clip_timestamp_secs(&clip_end)?)
+        };
+        if let (Some(start), Some(end)) = (start_secs, end_secs) {
+            if end <= start {
+                return Err("片段结束时间必须晚于开始时间".to_string());
+            }
+        }
+
+        let referer = match self.referer.as_deref().map(str::trim) {
+            Some(value) if !value.is_empty() => {
+                if value.len() > 2048 || value.chars().any(char::is_control) {
+                    return Err("无效的来源页面 Referer 链接".to_string());
+                }
+                let parsed = url::Url::parse(value)
+                    .map_err(|_| "无效的来源页面 Referer 链接".to_string())?;
+                if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+                    return Err("Referer 仅支持 http 或 https 链接".to_string());
+                }
+                Some(value.to_string())
+            }
+            _ => None,
+        };
+
+        Ok(Self {
+            prefer_compatible_mp4: self.prefer_compatible_mp4,
+            audio_format: self.audio_format.clone(),
+            subtitle_mode: self.subtitle_mode.clone(),
+            subtitle_langs,
+            include_auto_subtitles: self.include_auto_subtitles,
+            clip_start,
+            clip_end,
+            sponsorblock_remove: self.sponsorblock_remove,
+            referer,
+        })
+    }
+
+    fn effective_subtitle_langs_arg(&self) -> String {
+        if self.subtitle_langs.is_empty() {
+            DEFAULT_SUBTITLE_LANGS.to_string()
+        } else {
+            self.subtitle_langs.join(",")
+        }
+    }
+
+    fn download_section_arg(&self) -> Option<String> {
+        let start = self.clip_start.trim();
+        let end = self.clip_end.trim();
+        if start.is_empty() && end.is_empty() {
+            return None;
+        }
+        let start_part = if start.is_empty() { "0" } else { start };
+        let end_part = if end.is_empty() { "inf" } else { end };
+        Some(format!("*{start_part}-{end_part}"))
+    }
+}
+
+fn parse_clip_timestamp_secs(raw: &str) -> Result<f64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 16 {
+        return Err("无效的时间格式，请使用如 01:20 或 00:01:20".to_string());
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return Err("无效的时间格式，请使用如 01:20 或 00:01:20".to_string());
+    }
+    let mut total = 0.0_f64;
+    for (idx, part) in parts.iter().enumerate() {
+        let is_last = idx + 1 == parts.len();
+        if part.is_empty() {
+            return Err("无效的时间格式，请使用如 01:20 或 00:01:20".to_string());
+        }
+        if is_last {
+            if !part.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+                return Err("无效的时间格式，请使用如 01:20 或 00:01:20".to_string());
+            }
+            let secs: f64 = part
+                .parse()
+                .map_err(|_| "无效的时间格式，请使用如 01:20 或 00:01:20".to_string())?;
+            if !secs.is_finite() || secs < 0.0 || (parts.len() > 1 && secs >= 60.0) {
+                return Err("秒数必须在 0 到 59 之间".to_string());
+            }
+            total = total * 60.0 + secs;
+        } else {
+            if !part.chars().all(|ch| ch.is_ascii_digit()) {
+                return Err("无效的时间格式，请使用如 01:20 或 00:01:20".to_string());
+            }
+            let val: u64 = part
+                .parse()
+                .map_err(|_| "无效的时间格式，请使用如 01:20 或 00:01:20".to_string())?;
+            if parts.len() == 3 && idx == 1 && val >= 60 {
+                return Err("分钟数必须在 0 到 59 之间".to_string());
+            }
+            total = total * 60.0 + val as f64;
+        }
+    }
+    if total > 86_400.0 {
+        return Err("片段时间不能超过 24 小时".to_string());
+    }
+    Ok(total)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlaylistItemPreview {
+    pub index: u32,
+    pub title: String,
+    pub url: String,
+    pub thumbnail: Option<String>,
+    pub duration: Option<f64>,
+    pub media_type: MediaType,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub id: String,
@@ -47,6 +281,8 @@ pub struct VideoInfo {
     pub playlist_url: Option<String>,
     pub playlist_title: Option<String>,
     pub formats: Vec<VideoFormat>,
+    #[serde(default)]
+    pub subtitles: Vec<SubtitleTrack>,
     pub media_type: MediaType,
     pub is_playlist: bool,
     pub playlist_count: Option<u32>,
@@ -234,6 +470,8 @@ pub struct DownloadTask {
     pub aria2_gid: Option<String>,
     #[serde(default)]
     pub torrent_engine: TorrentEngine,
+    #[serde(default, skip_serializing_if = "MediaDownloadOptions::is_default")]
+    pub options: MediaDownloadOptions,
 }
 
 #[derive(Debug, Clone)]
@@ -242,21 +480,40 @@ pub enum GroupFolderTarget {
     File(PathBuf),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct PlaylistEntry {
     index: u32,
     title: String,
     url: String,
     use_playlist_item: bool,
     thumbnail: Option<String>,
+    duration: Option<f64>,
     media_type: MediaType,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl From<&PlaylistEntry> for PlaylistItemPreview {
+    fn from(entry: &PlaylistEntry) -> Self {
+        Self {
+            index: entry.index,
+            title: entry.title.clone(),
+            url: entry.url.clone(),
+            thumbnail: entry.thumbnail.clone(),
+            duration: entry.duration,
+            media_type: entry.media_type.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 struct FlatPlaylistInfo {
     title: String,
     url: String,
     entries: Vec<PlaylistEntry>,
+}
+
+struct CachedPlaylist {
+    fetched_at: Instant,
+    info: FlatPlaylistInfo,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -267,6 +524,12 @@ struct TaskGroupMeta {
     group_dir: Option<String>,
     group_index: Option<u32>,
     group_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiUrlDownloadResult {
+    pub started: usize,
+    pub failed: Vec<String>,
 }
 
 struct QueuedYtdlpItem {
@@ -285,6 +548,8 @@ struct QueuedYtdlpItem {
     filename_template: String,
     proxy: String,
     video_fragment_concurrency: u32,
+    speed_limit_kbps: u32,
+    options: MediaDownloadOptions,
     created_at: Option<u64>,
 }
 
@@ -394,6 +659,9 @@ pub struct DownloadManager {
     ytdlp_gate: Arc<RwLock<()>>,
     aria2: Aria2Client,
     qbittorrent: QbittorrentClient,
+    playlist_cache: Arc<Mutex<HashMap<String, CachedPlaylist>>>,
+    subscriptions: Arc<Mutex<Vec<Subscription>>>,
+    subscriptions_path: PathBuf,
     runtime: DownloadRuntime,
     history_path: PathBuf,
 }
@@ -426,11 +694,13 @@ struct DownloadJob {
     is_playlist: bool,
     playlist_index: Option<u32>,
     video_fragment_concurrency: u32,
+    speed_limit_kbps: u32,
     download_path: String,
     filename_template: String,
     proxy: String,
     browser: Option<String>,
     browser_cookie_file: Option<String>,
+    options: MediaDownloadOptions,
 }
 
 struct DownloadOutcome {
@@ -448,6 +718,7 @@ struct DirectFileJob {
     proxy: String,
     validator: Option<String>,
     max_connections: u32,
+    speed_limit_kbps: u32,
 }
 
 enum DirectFileOutcome {
@@ -586,6 +857,9 @@ impl DownloadManager {
             let _ = persist_tasks_to_path(&history_path, &tasks);
         }
 
+        let subs_path = subscriptions_path();
+        let subscriptions = load_subscriptions_from_path(&subs_path);
+
         Self {
             tasks: Arc::new(Mutex::new(tasks)),
             active_processes: Arc::new(Mutex::new(HashMap::new())),
@@ -596,6 +870,9 @@ impl DownloadManager {
             ytdlp_gate: Arc::new(RwLock::new(())),
             aria2: Aria2Client::new(crate::sidecar::find_aria2c()),
             qbittorrent: QbittorrentClient::new(crate::sidecar::find_qbittorrent()),
+            playlist_cache: Arc::new(Mutex::new(HashMap::new())),
+            subscriptions: Arc::new(Mutex::new(subscriptions)),
+            subscriptions_path: subs_path,
             runtime: DownloadRuntime {
                 ytdlp_path: crate::sidecar::find_ytdlp(),
                 ytdlp_plugin_dir: crate::sidecar::find_ytdlp_plugin_dir(),
@@ -777,6 +1054,7 @@ impl DownloadManager {
             direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::default(),
+            options: MediaDownloadOptions::default(),
         };
 
         {
@@ -793,15 +1071,28 @@ impl DownloadManager {
         app: &AppHandle,
         placeholder_id: &str,
         url: &str,
+        referer: Option<String>,
         config: &AppConfig,
     ) {
         let selected_browser = (!config.preferred_browser.is_empty())
             .then_some(config.preferred_browser.as_str());
+        let normalized_referer = referer
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
 
         let parsed = {
             let _gate = self.ytdlp_gate.read().await;
-            self.parse_url_for_request(None, url, &config.proxy, selected_browser, None)
-                .await
+            self.parse_url_for_request_with_referer(
+                None,
+                url,
+                &config.proxy,
+                selected_browser,
+                None,
+                normalized_referer.as_deref(),
+            )
+            .await
         };
 
         // Respect cancellation if the user cancelled while metadata was resolving.
@@ -815,6 +1106,11 @@ impl DownloadManager {
             return;
         }
 
+        let quick_options = MediaDownloadOptions {
+            referer: normalized_referer,
+            ..MediaDownloadOptions::default()
+        };
+
         match parsed {
             Ok(info) => {
                 let enqueue_result: Result<(), String> = if info.media_type == MediaType::Image {
@@ -824,17 +1120,15 @@ impl DownloadManager {
                         app,
                         &info.webpage_url,
                         Some(info.title.clone()),
+                        info.uploader.clone(),
                         info.thumbnail.clone(),
                         info.browser_used.clone(),
                         info.browser_cookie_file.clone(),
                         current,
                         count,
                         true,
-                        &config.download_path,
-                        &config.filename_template,
-                        &config.proxy,
-                        config.max_concurrent,
-                        config.video_fragment_concurrency,
+                        None,
+                        config,
                     )
                     .await
                     .map(|_| ())
@@ -849,11 +1143,14 @@ impl DownloadManager {
                         app,
                         target_url,
                         info.playlist_title.clone().or_else(|| Some(info.title.clone())),
+                        info.uploader.clone(),
                         info.thumbnail.clone(),
                         info.browser_used.clone(),
                         info.browser_cookie_file.clone(),
                         &format_id,
                         info.playlist_count,
+                        None,
+                        quick_options.clone(),
                         config,
                     )
                     .await
@@ -865,11 +1162,13 @@ impl DownloadManager {
                         app,
                         &info.webpage_url,
                         Some(info.title.clone()),
+                        info.uploader.clone(),
                         info.thumbnail.clone(),
                         info.browser_used.clone(),
                         info.browser_cookie_file.clone(),
                         &format_id,
                         false,
+                        quick_options,
                         config,
                     )
                     .await
@@ -952,6 +1251,26 @@ impl DownloadManager {
         browser: Option<&str>,
         cookie_file: Option<&Path>,
     ) -> Result<VideoInfo, String> {
+        self.parse_url_for_request_with_referer(
+            request_id,
+            url,
+            proxy,
+            browser,
+            cookie_file,
+            None,
+        )
+        .await
+    }
+
+    async fn parse_url_for_request_with_referer(
+        &self,
+        request_id: Option<&str>,
+        url: &str,
+        proxy: &str,
+        browser: Option<&str>,
+        cookie_file: Option<&Path>,
+        referer: Option<&str>,
+    ) -> Result<VideoInfo, String> {
         if crate::zhihu::is_answer_url(url) {
             let answer = crate::zhihu::resolve_answer(url, proxy).await?;
             return Ok(video_info_from_zhihu(
@@ -961,22 +1280,23 @@ impl DownloadManager {
             ));
         }
 
-        let initial_douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(url) {
-            crate::douyin_cookies::ensure_cookie_file(
-                url,
-                proxy,
-                self.runtime.deno_path.as_deref(),
-                &self.runtime.douyin_cookie_gate,
-                false,
-            )
-            .await
-            .ok()
-        } else {
-            None
-        };
         let browser_cookie_path = cookie_file
             .map(Path::to_path_buf)
             .or_else(|| crate::browser_cookies::existing_cookie_file_for_browser(url, browser));
+        let initial_douyin_cookie_path =
+            if browser_cookie_path.is_none() && crate::douyin_cookies::is_douyin_url(url) {
+                crate::douyin_cookies::ensure_cookie_file(
+                    url,
+                    proxy,
+                    self.runtime.deno_path.as_deref(),
+                    &self.runtime.douyin_cookie_gate,
+                    false,
+                )
+                .await
+                .ok()
+            } else {
+                None
+            };
         let initial_cookie_source = browser_cookie_path
             .as_deref()
             .map(CookieSource::File)
@@ -986,7 +1306,7 @@ impl DownloadManager {
                     .map(CookieSource::File)
             });
         let mut output = self
-            .video_info_output(request_id, url, proxy, initial_cookie_source)
+            .video_info_output(request_id, url, proxy, initial_cookie_source, referer)
             .await?;
         let mut browser_used = None;
         let mut browser_cookie_file = browser_cookie_path
@@ -1001,7 +1321,9 @@ impl DownloadManager {
                 .to_ascii_lowercase()
                 .contains("the page needs to be reloaded")
         {
-            let anonymous = self.video_info_output(request_id, url, proxy, None).await?;
+            let anonymous = self
+                .video_info_output(request_id, url, proxy, None, referer)
+                .await?;
             if anonymous.status.success() {
                 output = anonymous;
                 // Download with the same session choice that produced the formats.
@@ -1027,8 +1349,12 @@ impl DownloadManager {
                         url,
                         proxy,
                         Some(CookieSource::File(&cookie_path)),
+                        referer,
                     )
                     .await?;
+                if output.status.success() {
+                    browser_cookie_file = None;
+                }
             }
         }
         if !output.status.success() {
@@ -1050,7 +1376,13 @@ impl DownloadManager {
                     return Err(error);
                 };
                 output = self
-                    .video_info_output(request_id, url, proxy, Some(CookieSource::Browser(browser)))
+                    .video_info_output(
+                        request_id,
+                        url,
+                        proxy,
+                        Some(CookieSource::Browser(browser)),
+                        referer,
+                    )
                     .await?;
                 browser_used = Some(browser.to_string());
             }
@@ -1099,6 +1431,7 @@ impl DownloadManager {
         url: &str,
         proxy: &str,
         cookie_source: Option<CookieSource<'_>>,
+        referer: Option<&str>,
     ) -> Result<std::process::Output, String> {
         let mut args = vec![
             "--dump-single-json".to_string(),
@@ -1113,6 +1446,10 @@ impl DownloadManager {
         if !proxy.is_empty() {
             args.push("--proxy".to_string());
             args.push(proxy.to_string());
+        }
+        if let Some(referer) = referer.map(str::trim).filter(|value| !value.is_empty()) {
+            args.push("--referer".to_string());
+            args.push(referer.to_string());
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
         append_cookie_args(&mut args, cookie_source);
@@ -1194,13 +1531,22 @@ impl DownloadManager {
         app: &AppHandle,
         url: &str,
         title: Option<String>,
+        uploader: Option<String>,
         thumbnail: Option<String>,
         browser: Option<String>,
         browser_cookie_file: Option<String>,
         format_id: &str,
         is_playlist: bool,
+        options: MediaDownloadOptions,
         config: &AppConfig,
     ) -> Result<String, String> {
+        let options = options.normalized()?;
+        let download_path = resolve_organized_download_path(
+            &config.download_path,
+            &config.organize_mode,
+            url,
+            uploader.as_deref(),
+        )?;
         let mut ids = self
             .enqueue_ytdlp_batch(
                 app,
@@ -1216,10 +1562,12 @@ impl DownloadManager {
                     playlist_index: None,
                     playlist_count: None,
                     group: TaskGroupMeta::default(),
-                    download_path: config.download_path.clone(),
+                    download_path,
                     filename_template: config.filename_template.clone(),
                     proxy: config.proxy.clone(),
                     video_fragment_concurrency: config.video_fragment_concurrency,
+                    speed_limit_kbps: config.speed_limit_kbps,
+                    options,
                     created_at: None,
                 }],
                 config.max_concurrent,
@@ -1230,16 +1578,87 @@ impl DownloadManager {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub async fn fetch_playlist_items(
+        &self,
+        url: &str,
+        proxy: &str,
+        browser: Option<&str>,
+        browser_cookie_file: Option<&str>,
+        fallback_title: Option<&str>,
+        fallback_thumbnail: Option<&str>,
+        playlist_count: Option<u32>,
+        media_type: MediaType,
+    ) -> Result<Vec<PlaylistItemPreview>, String> {
+        let normalized_url = normalize_media_url(url);
+        validate_media_url(&normalized_url)?;
+        if let Some(browser) = browser {
+            validate_browser(browser)?;
+        }
+
+        let fallback_label = fallback_title
+            .map(clean_group_title)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&normalized_url)
+            .to_string();
+
+        match self
+            .fetch_flat_playlist_cached(
+                &normalized_url,
+                proxy,
+                browser,
+                browser_cookie_file,
+                Some(&fallback_label),
+                fallback_thumbnail,
+            )
+            .await
+        {
+            Ok(info) if !info.entries.is_empty() => Ok(info
+                .entries
+                .iter()
+                .map(PlaylistItemPreview::from)
+                .collect()),
+            Ok(_) | Err(_) if playlist_count.is_some_and(|count| count > 1) => {
+                let count = playlist_count.unwrap_or(1);
+                let is_image = media_type == MediaType::Image;
+                let base_title = if is_image {
+                    image_base_title(&fallback_label).to_string()
+                } else {
+                    fallback_label
+                };
+                Ok((1..=count)
+                    .map(|index| PlaylistItemPreview {
+                        index,
+                        title: if is_image {
+                            format!("{base_title} (图片 {index}/{count})")
+                        } else {
+                            format!("{base_title} ({index}/{count})")
+                        },
+                        url: normalized_url.clone(),
+                        thumbnail: fallback_thumbnail.map(ToString::to_string),
+                        duration: None,
+                        media_type: media_type.clone(),
+                    })
+                    .collect())
+            }
+            Ok(_) => Err("未解析到可选择的列表条目".to_string()),
+            Err(error) => Err(error),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_batch_download(
         &self,
         app: &AppHandle,
         url: &str,
         title: Option<String>,
+        uploader: Option<String>,
         thumbnail: Option<String>,
         browser: Option<String>,
         browser_cookie_file: Option<String>,
         format_id: &str,
         playlist_count: Option<u32>,
+        selected_indices: Option<Vec<u32>>,
+        options: MediaDownloadOptions,
         config: &AppConfig,
     ) -> Result<Vec<String>, String> {
         let url = normalize_media_url(url);
@@ -1247,11 +1666,18 @@ impl DownloadManager {
         if let Some(browser) = browser.as_deref() {
             validate_browser(browser)?;
         }
-        if format_requires_ffmpeg(format_id) && self.runtime.ffmpeg_path.is_none() {
+        let options = options.normalized()?;
+        if options_require_ffmpeg(format_id, &options) && self.runtime.ffmpeg_path.is_none() {
             return Err(
-                "FFmpeg was not found. Install FFmpeg before using merged formats.".to_string(),
+                "未检测到 FFmpeg，无法执行音频提取、音视频合并或字幕内嵌。".to_string(),
             );
         }
+        let target_base_dir = resolve_organized_download_path(
+            &config.download_path,
+            &config.organize_mode,
+            &url,
+            uploader.as_deref(),
+        )?;
 
         let fallback_title = title
             .as_deref()
@@ -1261,7 +1687,7 @@ impl DownloadManager {
             .to_string();
 
         let flat_playlist = self
-            .fetch_flat_playlist(
+            .fetch_flat_playlist_cached(
                 &url,
                 &config.proxy,
                 browser.as_deref(),
@@ -1282,6 +1708,7 @@ impl DownloadManager {
                         url: url.clone(),
                         use_playlist_item: true,
                         thumbnail: thumbnail.clone(),
+                        duration: None,
                         media_type: MediaType::Video,
                     })
                     .collect();
@@ -1293,11 +1720,13 @@ impl DownloadManager {
                         app,
                         &url,
                         Some(fallback_title),
+                        uploader,
                         thumbnail,
                         browser,
                         browser_cookie_file,
                         format_id,
                         true,
+                        options,
                         config,
                     )
                     .await?;
@@ -1305,6 +1734,8 @@ impl DownloadManager {
             }
             Err(error) => return Err(error),
         };
+
+        let entries = filter_entries_by_indices(entries, selected_indices.as_deref())?;
 
         if entries.len() == 1 {
             let entry = entries.into_iter().next().unwrap();
@@ -1334,13 +1765,19 @@ impl DownloadManager {
                         playlist_index: entry.use_playlist_item.then_some(entry.index),
                         playlist_count: entry.use_playlist_item.then_some(1),
                         group: TaskGroupMeta::default(),
-                        download_path: config.download_path.clone(),
+                        download_path: target_base_dir,
                         filename_template: config.filename_template.clone(),
                         proxy: config.proxy.clone(),
                         video_fragment_concurrency: if is_image {
                             1
                         } else {
                             config.video_fragment_concurrency
+                        },
+                        speed_limit_kbps: config.speed_limit_kbps,
+                        options: if is_image {
+                            MediaDownloadOptions::default()
+                        } else {
+                            options
                         },
                         created_at: None,
                     }],
@@ -1349,7 +1786,7 @@ impl DownloadManager {
                 .await;
         }
 
-        let group_dir = allocate_group_directory(&config.download_path, &group_title)?;
+        let group_dir = allocate_group_directory(&target_base_dir, &group_title)?;
         let group_dir_str = group_dir.to_string_lossy().to_string();
         let group_id = uuid::Uuid::new_v4().to_string();
         let total = entries.len() as u32;
@@ -1412,6 +1849,12 @@ impl DownloadManager {
                     } else {
                         config.video_fragment_concurrency
                     },
+                    speed_limit_kbps: config.speed_limit_kbps,
+                    options: if is_image {
+                        MediaDownloadOptions::default()
+                    } else {
+                        options.clone()
+                    },
                     created_at: Some(created_at),
                 }
             })
@@ -1427,18 +1870,28 @@ impl DownloadManager {
         app: &AppHandle,
         url: &str,
         title: Option<String>,
+        uploader: Option<String>,
         thumbnail: Option<String>,
         browser: Option<String>,
         browser_cookie_file: Option<String>,
         current_index: u32,
         playlist_count: u32,
         all: bool,
-        download_path: &str,
-        filename_template: &str,
-        proxy: &str,
-        max_concurrent: u32,
-        video_fragment_concurrency: u32,
+        selected_indices: Option<Vec<u32>>,
+        config: &AppConfig,
     ) -> Result<Vec<String>, String> {
+        let download_path = resolve_organized_download_path(
+            &config.download_path,
+            &config.organize_mode,
+            url,
+            uploader.as_deref(),
+        )?;
+        let filename_template = config.filename_template.as_str();
+        let proxy = config.proxy.as_str();
+        let max_concurrent = config.max_concurrent;
+        let video_fragment_concurrency = config.video_fragment_concurrency;
+        let speed_limit_kbps = config.speed_limit_kbps;
+
         let playlist_count = playlist_count.max(1);
         let current_index = current_index.clamp(1, playlist_count);
         let base_title = title
@@ -1446,7 +1899,7 @@ impl DownloadManager {
             .map(|value| image_base_title(&value).to_string())
             .unwrap_or_else(|| url.to_string());
 
-        if !all || playlist_count <= 1 {
+        if selected_indices.is_none() && (!all || playlist_count <= 1) {
             let item_title = if playlist_count > 1 {
                 format!("{base_title} (图片 {current_index}/{playlist_count})")
             } else {
@@ -1469,10 +1922,12 @@ impl DownloadManager {
                         playlist_index: Some(current_index),
                         playlist_count: Some(playlist_count),
                         group: TaskGroupMeta::default(),
-                        download_path: download_path.to_string(),
+                        download_path,
                         filename_template: item_filename_template,
                         proxy: proxy.to_string(),
                         video_fragment_concurrency: 1,
+                        speed_limit_kbps,
+                        options: MediaDownloadOptions::default(),
                         created_at: None,
                     }],
                     max_concurrent,
@@ -1482,7 +1937,7 @@ impl DownloadManager {
 
         let normalized_url = normalize_media_url(url);
         let flat_playlist = self
-            .fetch_flat_playlist(
+            .fetch_flat_playlist_cached(
                 &normalized_url,
                 proxy,
                 browser.as_deref(),
@@ -1492,7 +1947,7 @@ impl DownloadManager {
             )
             .await
             .ok()
-            .filter(|info| info.entries.len() > 1);
+            .filter(|info| !info.entries.is_empty());
 
         let (group_title, group_url, entries) = match flat_playlist {
             Some(info) => (info.title, info.url, info.entries),
@@ -1504,6 +1959,7 @@ impl DownloadManager {
                         url: normalized_url.clone(),
                         use_playlist_item: true,
                         thumbnail: thumbnail.clone(),
+                        duration: None,
                         media_type: MediaType::Image,
                     })
                     .collect();
@@ -1511,7 +1967,66 @@ impl DownloadManager {
             }
         };
 
-        let group_dir = allocate_group_directory(download_path, &group_title)?;
+        let entries = filter_entries_by_indices(entries, selected_indices.as_deref())?;
+
+        if entries.len() == 1 {
+            let entry = entries.into_iter().next().unwrap();
+            let is_image = entry.media_type == MediaType::Image;
+            let item_title = if entry.title == group_title && playlist_count > 1 {
+                if is_image {
+                    format!("{group_title} (图片 {}/{playlist_count})", entry.index)
+                } else {
+                    format!("{group_title} ({}/{playlist_count})", entry.index)
+                }
+            } else {
+                entry.title
+            };
+            let item_filename_template = if is_image {
+                image_filename_template(filename_template, entry.index, playlist_count)
+            } else {
+                filename_template.to_string()
+            };
+            return self
+                .enqueue_ytdlp_batch(
+                    app,
+                    vec![QueuedYtdlpItem {
+                        url: entry.url,
+                        title: Some(item_title),
+                        thumbnail: entry.thumbnail.or(thumbnail),
+                        browser,
+                        browser_cookie_file,
+                        format_id: if is_image {
+                            "image".to_string()
+                        } else {
+                            "best".to_string()
+                        },
+                        task_type: if is_image {
+                            TaskType::Image
+                        } else {
+                            TaskType::Video
+                        },
+                        is_playlist: entry.use_playlist_item,
+                        playlist_index: entry.use_playlist_item.then_some(entry.index),
+                        playlist_count: entry.use_playlist_item.then_some(playlist_count),
+                        group: TaskGroupMeta::default(),
+                        download_path,
+                        filename_template: item_filename_template,
+                        proxy: proxy.to_string(),
+                        video_fragment_concurrency: if is_image {
+                            1
+                        } else {
+                            video_fragment_concurrency
+                        },
+                        speed_limit_kbps,
+                        options: MediaDownloadOptions::default(),
+                        created_at: None,
+                    }],
+                    max_concurrent,
+                )
+                .await;
+        }
+
+        let group_dir = allocate_group_directory(&download_path, &group_title)?;
         let group_dir_str = group_dir.to_string_lossy().to_string();
         let group_id = uuid::Uuid::new_v4().to_string();
         let total = entries.len() as u32;
@@ -1574,6 +2089,8 @@ impl DownloadManager {
                     } else {
                         video_fragment_concurrency
                     },
+                    speed_limit_kbps,
+                    options: MediaDownloadOptions::default(),
                     created_at: Some(created_at),
                 }
             })
@@ -1657,6 +2174,12 @@ impl DownloadManager {
                     } else {
                         config.video_fragment_concurrency
                     },
+                    speed_limit_kbps: config.speed_limit_kbps,
+                    options: if is_image {
+                        MediaDownloadOptions::default()
+                    } else {
+                        original_task.options
+                    },
                     created_at,
                 }],
                 config.max_concurrent,
@@ -1664,6 +2187,63 @@ impl DownloadManager {
             .await?;
         ids.pop()
             .ok_or_else(|| "Download task was not created".to_string())
+    }
+
+    async fn fetch_flat_playlist_cached(
+        &self,
+        url: &str,
+        proxy: &str,
+        browser: Option<&str>,
+        browser_cookie_file: Option<&str>,
+        fallback_title: Option<&str>,
+        fallback_thumbnail: Option<&str>,
+    ) -> Result<FlatPlaylistInfo, String> {
+        let cache_key = format!(
+            "{}\0{}\0{}",
+            url,
+            browser.unwrap_or(""),
+            browser_cookie_file.unwrap_or("")
+        );
+        {
+            let mut cache = self.playlist_cache.lock().await;
+            cache.retain(|_, entry| entry.fetched_at.elapsed() < PLAYLIST_CACHE_TTL);
+            if let Some(cached) = cache.get(&cache_key) {
+                return Ok(cached.info.clone());
+            }
+        }
+
+        let info = self
+            .fetch_flat_playlist(
+                url,
+                proxy,
+                browser,
+                browser_cookie_file,
+                fallback_title,
+                fallback_thumbnail,
+            )
+            .await?;
+
+        if !info.entries.is_empty() {
+            let mut cache = self.playlist_cache.lock().await;
+            if cache.len() >= PLAYLIST_CACHE_MAX_ENTRIES {
+                if let Some(oldest_key) = cache
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.fetched_at)
+                    .map(|(key, _)| key.clone())
+                {
+                    cache.remove(&oldest_key);
+                }
+            }
+            cache.insert(
+                cache_key,
+                CachedPlaylist {
+                    fetched_at: Instant::now(),
+                    info: info.clone(),
+                },
+            );
+        }
+
+        Ok(info)
     }
 
     async fn fetch_flat_playlist(
@@ -1676,19 +2256,23 @@ impl DownloadManager {
         fallback_thumbnail: Option<&str>,
     ) -> Result<FlatPlaylistInfo, String> {
         let _gate = self.ytdlp_gate.read().await;
-        let douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(url) {
-            crate::douyin_cookies::ensure_cookie_file(
-                url,
-                proxy,
-                self.runtime.deno_path.as_deref(),
-                &self.runtime.douyin_cookie_gate,
-                false,
-            )
-            .await
-            .ok()
-        } else {
-            None
-        };
+        let browser_cookie_path = browser_cookie_file
+            .map(PathBuf::from)
+            .filter(|path| path.is_file());
+        let douyin_cookie_path =
+            if browser_cookie_path.is_none() && crate::douyin_cookies::is_douyin_url(url) {
+                crate::douyin_cookies::ensure_cookie_file(
+                    url,
+                    proxy,
+                    self.runtime.deno_path.as_deref(),
+                    &self.runtime.douyin_cookie_gate,
+                    false,
+                )
+                .await
+                .ok()
+            } else {
+                None
+            };
 
         let mut args = vec![
             "--dump-single-json".to_string(),
@@ -1706,13 +2290,10 @@ impl DownloadManager {
             args.push(proxy.to_string());
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
-        if let Some(cookie_path) = douyin_cookie_path.as_deref() {
+        if let Some(cookie_path) = browser_cookie_path.as_deref() {
             append_cookie_args(&mut args, Some(CookieSource::File(cookie_path)));
-        } else if let Some(cookie_path) = browser_cookie_file
-            .map(PathBuf::from)
-            .filter(|path| path.is_file())
-        {
-            append_cookie_args(&mut args, Some(CookieSource::File(&cookie_path)));
+        } else if let Some(cookie_path) = douyin_cookie_path.as_deref() {
+            append_cookie_args(&mut args, Some(CookieSource::File(cookie_path)));
         } else if let Some(browser) = browser {
             append_cookie_args(&mut args, Some(CookieSource::Browser(browser)));
         }
@@ -1774,9 +2355,15 @@ impl DownloadManager {
             if let Some(browser) = item.browser.as_deref() {
                 validate_browser(browser)?;
             }
-            if format_requires_ffmpeg(&item.format_id) && self.runtime.ffmpeg_path.is_none() {
+            let options = if item.task_type == TaskType::Video {
+                item.options.normalized()?
+            } else {
+                MediaDownloadOptions::default()
+            };
+            if options_require_ffmpeg(&item.format_id, &options) && self.runtime.ffmpeg_path.is_none()
+            {
                 return Err(
-                    "FFmpeg was not found. Install FFmpeg before using merged formats.".to_string(),
+                    "未检测到 FFmpeg，无法执行音频提取、音视频合并或字幕内嵌。".to_string(),
                 );
             }
 
@@ -1818,6 +2405,7 @@ impl DownloadManager {
                 direct_file_validator: None,
                 aria2_gid: None,
                 torrent_engine: TorrentEngine::Aria2,
+                options: options.clone(),
             };
 
             let job = DownloadJob {
@@ -1828,11 +2416,13 @@ impl DownloadManager {
                 is_playlist: item.is_playlist,
                 playlist_index: item.playlist_index,
                 video_fragment_concurrency: item.video_fragment_concurrency,
+                speed_limit_kbps: item.speed_limit_kbps,
                 download_path: item.download_path,
                 filename_template: item.filename_template,
                 proxy: item.proxy,
                 browser: item.browser,
                 browser_cookie_file: item.browser_cookie_file,
+                options,
             };
             prepared.push((task_id, task, job));
         }
@@ -1875,9 +2465,11 @@ impl DownloadManager {
             }
         }
 
+        notify_and_refresh_tray(app, &self.tasks, None).await;
         Ok(task_ids)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_file_download(
         &self,
         app: &AppHandle,
@@ -1887,6 +2479,7 @@ impl DownloadManager {
         proxy: &str,
         max_concurrent: u32,
         file_download_concurrency: u32,
+        speed_limit_kbps: u32,
     ) -> Result<String, String> {
         validate_direct_file_url(url)?;
         self.limiter.set_limit(max_concurrent).await;
@@ -1934,6 +2527,7 @@ impl DownloadManager {
             direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
+            options: MediaDownloadOptions::default(),
         };
 
         tasks.insert(task_id.clone(), task.clone());
@@ -1951,6 +2545,7 @@ impl DownloadManager {
             proxy: proxy.to_string(),
             validator: None,
             max_connections: file_download_concurrency,
+            speed_limit_kbps,
         };
         self.spawn_direct_file_download(app, job).await?;
         let _ = app.emit("download-task-added", task);
@@ -2057,6 +2652,7 @@ impl DownloadManager {
                     direct_file_validator: None,
                     aria2_gid: None,
                     torrent_engine: TorrentEngine::default(),
+                    options: MediaDownloadOptions::default(),
                 };
                 tasks.insert(task_id.clone(), task.clone());
                 created_tasks.push(task);
@@ -2069,6 +2665,7 @@ impl DownloadManager {
                     proxy: config.proxy.clone(),
                     validator: None,
                     max_connections: 1,
+                    speed_limit_kbps: config.speed_limit_kbps,
                 });
             }
 
@@ -2131,6 +2728,7 @@ impl DownloadManager {
             direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
+            options: MediaDownloadOptions::default(),
         };
         {
             let mut tasks = self.tasks.lock().await;
@@ -2141,20 +2739,173 @@ impl DownloadManager {
             }
         }
 
-        let (torrent_engine, gid) = match self.qbittorrent.add_magnet(magnet, download_path).await {
-            Ok(hash) => (TorrentEngine::Qbittorrent, hash),
-            Err(qbittorrent_error) => {
-                match self.aria2.add_magnet(magnet, download_path, proxy).await {
+        let prefer_aria2 = crate::config::AppConfig::load().torrent_engine_preference == "aria2";
+        let (torrent_engine, gid) = if prefer_aria2 {
+            match self.aria2.add_magnet(magnet, download_path, proxy).await {
+                Ok(gid) => (TorrentEngine::Aria2, gid),
+                Err(aria2_error) => match self.qbittorrent.add_magnet(magnet, download_path).await {
+                    Ok(hash) => (TorrentEngine::Qbittorrent, hash),
+                    Err(qbittorrent_error) => {
+                        let mut tasks = self.tasks.lock().await;
+                        tasks.remove(&task_id);
+                        let _ = persist_tasks_to_path(&self.history_path, &tasks);
+                        return Err(format!(
+                            "aria2 engine failed: {aria2_error}; qBittorrent fallback failed: {qbittorrent_error}"
+                        ));
+                    }
+                },
+            }
+        } else {
+            match self.qbittorrent.add_magnet(magnet, download_path).await {
+                Ok(hash) => (TorrentEngine::Qbittorrent, hash),
+                Err(qbittorrent_error) => {
+                    match self.aria2.add_magnet(magnet, download_path, proxy).await {
+                        Ok(gid) => (TorrentEngine::Aria2, gid),
+                        Err(aria2_error) => {
+                            let mut tasks = self.tasks.lock().await;
+                            tasks.remove(&task_id);
+                            let _ = persist_tasks_to_path(&self.history_path, &tasks);
+                            return Err(format!(
+                            "qBittorrent engine failed: {qbittorrent_error}; aria2 fallback failed: {aria2_error}"
+                        ));
+                        }
+                    }
+                }
+            }
+        };
+        let added_task = {
+            let mut tasks = self.tasks.lock().await;
+            if let Some(task) = tasks.get_mut(&task_id) {
+                task.aria2_gid = Some(gid.clone());
+                task.torrent_engine = torrent_engine.clone();
+            }
+            persist_tasks_to_path(&self.history_path, &tasks)?;
+            tasks
+                .get(&task_id)
+                .cloned()
+                .ok_or_else(|| "Task was removed before it could start".to_string())?
+        };
+        let _ = app.emit("download-task-added", added_task);
+        self.spawn_torrent_monitor(app, task_id.clone(), gid, torrent_engine)
+            .await;
+        Ok(task_id)
+    }
+
+    pub async fn start_torrent_file_download(
+        &self,
+        app: &AppHandle,
+        torrent_path: &str,
+        download_path: &str,
+        proxy: &str,
+    ) -> Result<String, String> {
+        let path = PathBuf::from(torrent_path.trim());
+        if !path.is_file() {
+            return Err("找不到指定的 .torrent 种子文件".to_string());
+        }
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|error| format!("无法读取种子文件: {error}"))?;
+        let meta = crate::qbittorrent::parse_torrent_file_metadata(&bytes)?;
+        let fallback_name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.trim().is_empty())
+            .unwrap_or("BT 任务")
+            .to_string();
+        let initial_title = meta.name.unwrap_or(fallback_name);
+
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let task = DownloadTask {
+            id: task_id.clone(),
+            created_at: unix_timestamp_millis(),
+            completed_at: None,
+            url: format!("magnet:?xt=urn:btih:{}", meta.info_hash),
+            task_type: TaskType::Torrent,
+            title: initial_title,
+            format_id: "torrent".to_string(),
+            is_playlist: false,
+            playlist_index: None,
+            playlist_count: None,
+            group_id: None,
+            group_title: None,
+            group_url: None,
+            group_dir: None,
+            group_index: None,
+            group_count: None,
+            status: TaskStatus::Pending,
+            progress: 0.0,
+            speed: String::new(),
+            eta: String::new(),
+            error: None,
+            thumbnail: None,
+            filepath: None,
+            browser: None,
+            browser_cookie_file: None,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            transfer_lanes: None,
+            fragments: None,
+            temp_filepath: None,
+            direct_file_validator: None,
+            aria2_gid: None,
+            torrent_engine: TorrentEngine::Aria2,
+            options: MediaDownloadOptions::default(),
+        };
+        {
+            let mut tasks = self.tasks.lock().await;
+            tasks.insert(task_id.clone(), task.clone());
+            if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                tasks.remove(&task_id);
+                return Err(error);
+            }
+        }
+
+        let prefer_aria2 = crate::config::AppConfig::load().torrent_engine_preference == "aria2";
+        let (torrent_engine, gid) = if prefer_aria2 {
+            match self
+                .aria2
+                .add_torrent_file(&path, download_path, proxy)
+                .await
+            {
+                Ok(gid) => (TorrentEngine::Aria2, gid),
+                Err(aria2_error) => match self
+                    .qbittorrent
+                    .add_torrent_file(&path, download_path)
+                    .await
+                {
+                    Ok((hash, _)) => (TorrentEngine::Qbittorrent, hash),
+                    Err(qbittorrent_error) => {
+                        let mut tasks = self.tasks.lock().await;
+                        tasks.remove(&task_id);
+                        let _ = persist_tasks_to_path(&self.history_path, &tasks);
+                        return Err(format!(
+                            "aria2 engine failed: {aria2_error}; qBittorrent fallback failed: {qbittorrent_error}"
+                        ));
+                    }
+                },
+            }
+        } else {
+            match self
+                .qbittorrent
+                .add_torrent_file(&path, download_path)
+                .await
+            {
+                Ok((hash, _)) => (TorrentEngine::Qbittorrent, hash),
+                Err(qbittorrent_error) => match self
+                    .aria2
+                    .add_torrent_file(&path, download_path, proxy)
+                    .await
+                {
                     Ok(gid) => (TorrentEngine::Aria2, gid),
                     Err(aria2_error) => {
                         let mut tasks = self.tasks.lock().await;
                         tasks.remove(&task_id);
                         let _ = persist_tasks_to_path(&self.history_path, &tasks);
                         return Err(format!(
-                        "qBittorrent engine failed: {qbittorrent_error}; aria2 fallback failed: {aria2_error}"
-                    ));
+                            "qBittorrent engine failed: {qbittorrent_error}; aria2 fallback failed: {aria2_error}"
+                        ));
                     }
-                }
+                },
             }
         };
         let added_task = {
@@ -2393,9 +3144,16 @@ impl DownloadManager {
         task_id: &str,
         proxy: &str,
         file_download_concurrency: u32,
+        speed_limit_kbps: u32,
     ) -> Result<(), String> {
-        self.queue_existing_file_download(app, task_id, proxy, file_download_concurrency)
-            .await
+        self.queue_existing_file_download(
+            app,
+            task_id,
+            proxy,
+            file_download_concurrency,
+            speed_limit_kbps,
+        )
+        .await
     }
 
     pub async fn retry_file_download(
@@ -2404,9 +3162,16 @@ impl DownloadManager {
         task_id: &str,
         proxy: &str,
         file_download_concurrency: u32,
+        speed_limit_kbps: u32,
     ) -> Result<(), String> {
-        self.queue_existing_file_download(app, task_id, proxy, file_download_concurrency)
-            .await
+        self.queue_existing_file_download(
+            app,
+            task_id,
+            proxy,
+            file_download_concurrency,
+            speed_limit_kbps,
+        )
+        .await
     }
 
     pub async fn cancel_file_download(&self, app: &AppHandle, task_id: &str) -> Result<(), String> {
@@ -2463,6 +3228,7 @@ impl DownloadManager {
         task_id: &str,
         proxy: &str,
         file_download_concurrency: u32,
+        speed_limit_kbps: u32,
     ) -> Result<(), String> {
         if self.active_file_tasks.lock().await.contains(task_id) {
             return Err("The previous download worker is still stopping".to_string());
@@ -2515,6 +3281,7 @@ impl DownloadManager {
                     proxy: proxy.to_string(),
                     validator: task.direct_file_validator.clone(),
                     max_connections: file_download_concurrency,
+                    speed_limit_kbps,
                 }
             };
             persist_tasks_to_path(&self.history_path, &tasks)?;
@@ -2549,6 +3316,7 @@ impl DownloadManager {
             job,
             cancel_receiver,
         ));
+        notify_and_refresh_tray(app, &self.tasks, None).await;
         Ok(())
     }
 
@@ -2643,9 +3411,14 @@ impl DownloadManager {
             return Ok(filepath);
         }
 
-        let source =
-            resolve_download_source(&self.runtime, &task.url, &task.format_id, &config.proxy)
-                .await?;
+        let source = resolve_download_source(
+            &self.runtime,
+            &task.url,
+            &task.format_id,
+            &task.options,
+            &config.proxy,
+        )
+        .await?;
 
         let filename_template = if task.group_id.is_some() {
             grouped_video_filename_template(
@@ -2684,15 +3457,15 @@ impl DownloadManager {
             args.push(config.proxy);
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
-        if let Some(cookie_path) = crate::douyin_cookies::existing_cookie_file(&task.url) {
-            args.push("--cookies".to_string());
-            args.push(cookie_path.to_string_lossy().to_string());
-        } else if let Some(cookie_path) = task
+        if let Some(cookie_path) = task
             .browser_cookie_file
             .as_deref()
             .map(PathBuf::from)
             .filter(|path| path.is_file())
         {
+            args.push("--cookies".to_string());
+            args.push(cookie_path.to_string_lossy().to_string());
+        } else if let Some(cookie_path) = crate::douyin_cookies::existing_cookie_file(&task.url) {
             args.push("--cookies".to_string());
             args.push(cookie_path.to_string_lossy().to_string());
         } else if let Some(browser) = task.browser.as_deref() {
@@ -2918,6 +3691,680 @@ impl DownloadManager {
 
         Ok(removed.into_iter().map(|(id, _)| id).collect())
     }
+
+    pub async fn pause_all_file_downloads(&self, app: &AppHandle) -> Result<usize, String> {
+        let active: Vec<(String, TaskType)> = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| {
+                    matches!(task.task_type, TaskType::File | TaskType::Torrent)
+                        && matches!(task.status, TaskStatus::Pending | TaskStatus::Downloading)
+                })
+                .map(|task| (task.id.clone(), task.task_type.clone()))
+                .collect()
+        };
+        let mut paused = 0;
+        for (task_id, task_type) in active {
+            let res = if task_type == TaskType::Torrent {
+                self.pause_torrent_download(app, &task_id).await
+            } else {
+                self.pause_file_download(app, &task_id).await
+            };
+            if res.is_ok() {
+                paused += 1;
+            }
+        }
+        Ok(paused)
+    }
+
+    pub async fn resume_all_file_downloads(
+        &self,
+        app: &AppHandle,
+        config: &AppConfig,
+    ) -> Result<usize, String> {
+        let paused_tasks: Vec<(String, TaskType)> = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| {
+                    matches!(task.task_type, TaskType::File | TaskType::Torrent)
+                        && task.status == TaskStatus::Paused
+                })
+                .map(|task| (task.id.clone(), task.task_type.clone()))
+                .collect()
+        };
+        let mut resumed = 0;
+        for (task_id, task_type) in paused_tasks {
+            let res = if task_type == TaskType::Torrent {
+                self.resume_torrent_download(app, &task_id, &config.download_path, &config.proxy)
+                    .await
+            } else {
+                self.resume_file_download(
+                    app,
+                    &task_id,
+                    &config.proxy,
+                    config.file_download_concurrency,
+                    config.speed_limit_kbps,
+                )
+                .await
+            };
+            if res.is_ok() {
+                resumed += 1;
+            }
+        }
+        Ok(resumed)
+    }
+
+    pub async fn cancel_all_active_media_tasks(&self, app: &AppHandle) -> Result<usize, String> {
+        let active_ids: Vec<String> = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| {
+                    matches!(task.task_type, TaskType::Video | TaskType::Image)
+                        && matches!(task.status, TaskStatus::Pending | TaskStatus::Downloading)
+                })
+                .map(|task| task.id.clone())
+                .collect()
+        };
+        let mut cancelled = 0;
+        for task_id in active_ids {
+            if self.cancel_download(app, &task_id).await.is_ok() {
+                cancelled += 1;
+            }
+        }
+        Ok(cancelled)
+    }
+
+    pub async fn retry_all_failed_tasks(
+        &self,
+        app: &AppHandle,
+        scope: &str,
+        config: &AppConfig,
+    ) -> Result<usize, String> {
+        let failed_tasks: Vec<DownloadTask> = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .values()
+                .filter(|task| {
+                    let in_scope = match scope {
+                        "media" => matches!(task.task_type, TaskType::Video | TaskType::Image),
+                        "file" => matches!(task.task_type, TaskType::File | TaskType::Torrent),
+                        _ => true,
+                    };
+                    in_scope && matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
+                })
+                .cloned()
+                .collect()
+        };
+
+        let mut retried = 0;
+        for original in failed_tasks {
+            let old_id = original.id.clone();
+            if is_direct_transfer_task(&original) {
+                if self
+                    .retry_file_download(
+                        app,
+                        &old_id,
+                        &config.proxy,
+                        config.file_download_concurrency,
+                        config.speed_limit_kbps,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    retried += 1;
+                }
+            } else if original.task_type == TaskType::Torrent {
+                if self
+                    .resume_torrent_download(app, &old_id, &config.download_path, &config.proxy)
+                    .await
+                    .is_ok()
+                {
+                    retried += 1;
+                }
+            } else if self.retry_media_task(app, original, config).await.is_ok() {
+                let _ = self.remove_task(&old_id).await;
+                retried += 1;
+            }
+        }
+        Ok(retried)
+    }
+
+    pub async fn start_multi_url_download(
+        &self,
+        app: &AppHandle,
+        urls: Vec<String>,
+        format_id: Option<String>,
+        options: MediaDownloadOptions,
+        mode: &str,
+        config: &AppConfig,
+    ) -> Result<MultiUrlDownloadResult, String> {
+        let mut seen = HashSet::new();
+        let mut cleaned = Vec::new();
+        for raw in urls {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if seen.insert(trimmed.to_string()) {
+                cleaned.push(trimmed.to_string());
+            }
+            if cleaned.len() >= 50 {
+                break;
+            }
+        }
+        if cleaned.is_empty() {
+            return Err("未找到有效的下载链接".to_string());
+        }
+
+        let effective_format = format_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| {
+                effective_quick_format(&config.default_format, self.runtime.ffmpeg_path.is_some())
+            });
+        let options = options.normalized()?;
+
+        let mut started = 0usize;
+        let mut failed = Vec::new();
+
+        for url in cleaned {
+            let lower = url.to_ascii_lowercase();
+            let result = if lower.starts_with("magnet:") {
+                let target_dir = resolve_organized_download_path(
+                    &config.download_path,
+                    &config.organize_mode,
+                    &url,
+                    None,
+                )
+                .unwrap_or_else(|_| config.download_path.clone());
+                self.start_torrent_download(app, &url, &target_dir, &config.proxy)
+                    .await
+                    .map(|_| ())
+            } else if mode == "file" {
+                let target_dir = resolve_organized_download_path(
+                    &config.download_path,
+                    &config.organize_mode,
+                    &url,
+                    None,
+                )
+                .unwrap_or_else(|_| config.download_path.clone());
+                self.start_file_download(
+                    app,
+                    &url,
+                    None,
+                    &target_dir,
+                    &config.proxy,
+                    config.max_concurrent,
+                    config.file_download_concurrency,
+                    config.speed_limit_kbps,
+                )
+                .await
+                .map(|_| ())
+            } else {
+                self.start_download(
+                    app,
+                    &url,
+                    None,
+                    None,
+                    None,
+                    (!config.preferred_browser.is_empty())
+                        .then(|| config.preferred_browser.clone()),
+                    None,
+                    &effective_format,
+                    false,
+                    options.clone(),
+                    config,
+                )
+                .await
+                .map(|_| ())
+            };
+
+            match result {
+                Ok(()) => started += 1,
+                Err(error) => failed.push(format!("{url}: {error}")),
+            }
+        }
+
+        if started == 0 {
+            return Err(failed
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "批量任务创建失败".to_string()));
+        }
+
+        Ok(MultiUrlDownloadResult { started, failed })
+    }
+
+    pub async fn get_task_diagnostics(
+        &self,
+        task_id: &str,
+        config: &AppConfig,
+    ) -> Result<String, String> {
+        let task = {
+            let tasks = self.tasks.lock().await;
+            tasks
+                .get(task_id)
+                .cloned()
+                .ok_or_else(|| "找不到该下载记录".to_string())?
+        };
+
+        let proxy_summary = if config.proxy.trim().is_empty() {
+            "none".to_string()
+        } else {
+            sanitize_diagnostic_text(config.proxy.trim())
+        };
+        let sanitized_url = sanitize_diagnostic_text(&task.url);
+        let sanitized_error = task
+            .error
+            .as_deref()
+            .map(sanitize_diagnostic_text)
+            .unwrap_or_else(|| "(无错误信息)".to_string());
+
+        let report = format!(
+            "SuperDownloader Diagnostics\n\
+             App Version: {}\n\
+             Platform: {} ({})\n\
+             Task ID: {}\n\
+             Task Type: {:?}\n\
+             Status: {:?}\n\
+             Format: {}\n\
+             Options: mp4={}, audio={:?}, subs={:?}, clip={}-{}, sponsorblock={}\n\
+             Proxy: {}\n\
+             Tools: ffmpeg={}, deno={}\n\
+             URL: {}\n\
+             \n--- Raw Error Log (Sanitized) ---\n{}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            task.id,
+            task.task_type,
+            task.status,
+            task.format_id,
+            task.options.prefer_compatible_mp4,
+            task.options.audio_format,
+            task.options.subtitle_mode,
+            task.options.clip_start,
+            task.options.clip_end,
+            task.options.sponsorblock_remove,
+            proxy_summary,
+            self.runtime.ffmpeg_path.is_some(),
+            self.runtime.deno_path.is_some(),
+            sanitized_url,
+            sanitized_error,
+        );
+        Ok(report)
+    }
+
+    pub async fn list_subscriptions(&self) -> Vec<Subscription> {
+        let mut subs = self.subscriptions.lock().await.clone();
+        subs.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+        subs
+    }
+
+    pub async fn add_subscription(
+        &self,
+        app: &AppHandle,
+        url: &str,
+        check_interval_minutes: u32,
+        download_latest_count: u32,
+        options: MediaDownloadOptions,
+        config: &AppConfig,
+    ) -> Result<Subscription, String> {
+        let normalized_url = normalize_media_url(url.trim());
+        validate_media_url(&normalized_url)?;
+        let options = options.normalized()?;
+
+        let selected_browser =
+            (!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str());
+        let flat = self
+            .fetch_flat_playlist(
+                &normalized_url,
+                &config.proxy,
+                selected_browser,
+                None,
+                None,
+                None,
+            )
+            .await?;
+
+        if flat.entries.is_empty() {
+            return Err("未在该频道或播放列表中发现可追踪的条目".to_string());
+        }
+
+        let canonical_url = flat.url.clone();
+        {
+            let subs = self.subscriptions.lock().await;
+            let norm_target = normalize_url_for_comparison(&canonical_url);
+            if subs
+                .iter()
+                .any(|sub| normalize_url_for_comparison(&sub.url) == norm_target)
+            {
+                return Err("该频道或播放列表已在订阅列表中".to_string());
+            }
+        }
+
+        let mut seen_ids: Vec<String> = flat
+            .entries
+            .iter()
+            .map(subscription_entry_key)
+            .collect();
+        trim_seen_ids(&mut seen_ids);
+
+        let now = unix_timestamp_millis();
+        let initial_download_count = (download_latest_count as usize).min(10).min(flat.entries.len());
+        let mut downloaded_now = 0u32;
+        if initial_download_count > 0 {
+            let format_id =
+                effective_quick_format(&config.default_format, self.runtime.ffmpeg_path.is_some());
+            for entry in flat.entries.iter().take(initial_download_count) {
+                if self
+                    .start_download(
+                        app,
+                        &entry.url,
+                        Some(entry.title.clone()),
+                        Some(flat.title.clone()),
+                        entry.thumbnail.clone(),
+                        selected_browser.map(ToString::to_string),
+                        None,
+                        &format_id,
+                        false,
+                        options.clone(),
+                        config,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    downloaded_now += 1;
+                }
+            }
+        }
+
+        let sub = Subscription {
+            id: uuid::Uuid::new_v4().to_string(),
+            url: canonical_url,
+            title: flat.title,
+            thumbnail: flat
+                .entries
+                .first()
+                .and_then(|entry| entry.thumbnail.clone()),
+            enabled: true,
+            check_interval_minutes,
+            format_id: effective_quick_format(
+                &config.default_format,
+                self.runtime.ffmpeg_path.is_some(),
+            ),
+            options,
+            seen_ids,
+            last_checked_at: Some(now),
+            last_error: None,
+            total_downloaded: downloaded_now,
+            created_at: now,
+        };
+
+        {
+            let mut subs = self.subscriptions.lock().await;
+            subs.push(sub.clone());
+            persist_subscriptions_to_path(&self.subscriptions_path, &subs)?;
+        }
+
+        Ok(sub)
+    }
+
+    pub async fn remove_subscription(&self, id: &str) -> Result<(), String> {
+        let mut subs = self.subscriptions.lock().await;
+        let before = subs.len();
+        subs.retain(|sub| sub.id != id);
+        if subs.len() == before {
+            return Err("未找到对应的订阅项".to_string());
+        }
+        persist_subscriptions_to_path(&self.subscriptions_path, &subs)
+    }
+
+    pub async fn toggle_subscription(&self, id: &str, enabled: bool) -> Result<Subscription, String> {
+        let mut subs = self.subscriptions.lock().await;
+        let sub = subs
+            .iter_mut()
+            .find(|sub| sub.id == id)
+            .ok_or_else(|| "未找到对应的订阅项".to_string())?;
+        sub.enabled = enabled;
+        let updated = sub.clone();
+        persist_subscriptions_to_path(&self.subscriptions_path, &subs)?;
+        Ok(updated)
+    }
+
+    pub async fn check_subscription(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        config: &AppConfig,
+    ) -> Result<SubscriptionCheckResult, String> {
+        let sub = {
+            let subs = self.subscriptions.lock().await;
+            subs.iter()
+                .find(|sub| sub.id == id)
+                .cloned()
+                .ok_or_else(|| "未找到对应的订阅项".to_string())?
+        };
+
+        let selected_browser =
+            (!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str());
+        let flat_res = self
+            .fetch_flat_playlist(
+                &sub.url,
+                &config.proxy,
+                selected_browser,
+                None,
+                Some(&sub.title),
+                sub.thumbnail.as_deref(),
+            )
+            .await;
+
+        let now = unix_timestamp_millis();
+        match flat_res {
+            Ok(flat) => {
+                let seen_set: HashSet<String> = sub.seen_ids.iter().cloned().collect();
+                let new_entries: Vec<PlaylistEntry> = flat
+                    .entries
+                    .iter()
+                    .filter(|entry| !seen_set.contains(&subscription_entry_key(entry)))
+                    .take(10)
+                    .cloned()
+                    .collect();
+
+                let mut queued = 0usize;
+                for entry in &new_entries {
+                    if self
+                        .start_download(
+                            app,
+                            &entry.url,
+                            Some(entry.title.clone()),
+                            Some(sub.title.clone()),
+                            entry.thumbnail.clone().or_else(|| sub.thumbnail.clone()),
+                            selected_browser.map(ToString::to_string),
+                            None,
+                            &sub.format_id,
+                            false,
+                            sub.options.clone(),
+                            config,
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        queued += 1;
+                    }
+                }
+
+                {
+                    let mut subs = self.subscriptions.lock().await;
+                    if let Some(target) = subs.iter_mut().find(|item| item.id == id) {
+                        target.last_checked_at = Some(now);
+                        target.last_error = None;
+                        target.total_downloaded =
+                            target.total_downloaded.saturating_add(queued as u32);
+                        if !flat.title.trim().is_empty() {
+                            target.title = flat.title;
+                        }
+                        if target.thumbnail.is_none() {
+                            target.thumbnail = flat
+                                .entries
+                                .first()
+                                .and_then(|entry| entry.thumbnail.clone());
+                        }
+                        for entry in &flat.entries {
+                            let key = subscription_entry_key(entry);
+                            if !target.seen_ids.contains(&key) {
+                                target.seen_ids.push(key);
+                            }
+                        }
+                        trim_seen_ids(&mut target.seen_ids);
+                    }
+                    let _ = persist_subscriptions_to_path(&self.subscriptions_path, &subs);
+                }
+
+                if queued > 0 {
+                    crate::notifications::send_notification_if_enabled(
+                        "订阅发现新更新",
+                        &format!("{} 已自动入队 {} 个新内容", sub.title, queued),
+                    );
+                }
+
+                Ok(SubscriptionCheckResult {
+                    subscription_id: sub.id,
+                    title: sub.title,
+                    new_items_queued: queued,
+                    error: None,
+                })
+            }
+            Err(error) => {
+                {
+                    let mut subs = self.subscriptions.lock().await;
+                    if let Some(target) = subs.iter_mut().find(|item| item.id == id) {
+                        target.last_checked_at = Some(now);
+                        target.last_error = Some(error.clone());
+                    }
+                    let _ = persist_subscriptions_to_path(&self.subscriptions_path, &subs);
+                }
+                Ok(SubscriptionCheckResult {
+                    subscription_id: sub.id,
+                    title: sub.title,
+                    new_items_queued: 0,
+                    error: Some(error),
+                })
+            }
+        }
+    }
+
+    pub async fn check_all_subscriptions(
+        &self,
+        app: &AppHandle,
+        config: &AppConfig,
+    ) -> Vec<SubscriptionCheckResult> {
+        let ids: Vec<String> = {
+            let subs = self.subscriptions.lock().await;
+            subs.iter()
+                .filter(|sub| sub.enabled)
+                .map(|sub| sub.id.clone())
+                .collect()
+        };
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Ok(result) = self.check_subscription(app, &id, config).await {
+                results.push(result);
+            }
+        }
+        results
+    }
+
+    pub async fn check_due_subscriptions(&self, app: &AppHandle) {
+        let config = AppConfig::load();
+        if config.validate().is_err() {
+            return;
+        }
+        let now = unix_timestamp_millis();
+        let due_ids: Vec<String> = {
+            let subs = self.subscriptions.lock().await;
+            subs.iter()
+                .filter(|sub| {
+                    if !sub.enabled || sub.check_interval_minutes == 0 {
+                        return false;
+                    }
+                    let interval_ms = u64::from(sub.check_interval_minutes) * 60_000;
+                    sub.last_checked_at
+                        .is_none_or(|last| now.saturating_sub(last) >= interval_ms)
+                })
+                .map(|sub| sub.id.clone())
+                .collect()
+        };
+        for id in due_ids {
+            let _ = self.check_subscription(app, &id, &config).await;
+        }
+    }
+}
+
+fn subscription_entry_key(entry: &PlaylistEntry) -> String {
+    if entry.use_playlist_item {
+        format!("{}#{}", entry.url, entry.index)
+    } else {
+        normalize_url_for_comparison(&entry.url)
+    }
+}
+
+pub fn sanitize_diagnostic_text(raw: &str) -> String {
+    let mut text = raw.to_string();
+
+    // Redact home directory paths on macOS/Linux/Windows
+    if let Some(home) = dirs::home_dir() {
+        let home_str = home.to_string_lossy();
+        if !home_str.is_empty() {
+            text = text.replace(home_str.as_ref(), "~");
+        }
+    }
+
+    // Redact credentials embedded in proxy/HTTP URLs: scheme://user:pass@host -> scheme://***:***@host
+    let mut redacted_tokens = Vec::new();
+    for line in text.lines() {
+        let mut line_out = String::with_capacity(line.len());
+        for (idx, token) in line.split(' ').enumerate() {
+            if idx > 0 {
+                line_out.push(' ');
+            }
+            if let Ok(mut parsed) = url::Url::parse(token) {
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    let _ = parsed.set_username("***");
+                    let _ = parsed.set_password(Some("***"));
+                }
+                if parsed.query().is_some() {
+                    let pairs: Vec<(String, String)> = parsed
+                        .query_pairs()
+                        .map(|(k, v)| {
+                            let lower = k.to_ascii_lowercase();
+                            let sensitive = matches!(
+                                lower.as_str(),
+                                "xsec_token" | "cookie" | "token" | "auth" | "key" | "signature" | "sig"
+                            );
+                            if sensitive {
+                                (k.into_owned(), "***".to_string())
+                            } else {
+                                (k.into_owned(), v.into_owned())
+                            }
+                        })
+                        .collect();
+                    parsed.query_pairs_mut().clear().extend_pairs(pairs);
+                }
+                line_out.push_str(parsed.as_str());
+            } else {
+                line_out.push_str(token);
+            }
+        }
+        redacted_tokens.push(line_out);
+    }
+
+    redacted_tokens.join("\n")
 }
 
 #[derive(Serialize)]
@@ -3130,6 +4577,7 @@ async fn run_torrent_monitor(
             snapshot.status,
             TaskStatus::Paused | TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
         ) {
+            notify_and_refresh_tray(&app, &tasks, Some(&task_id)).await;
             return;
         }
         tokio::time::sleep(Duration::from_millis(750)).await;
@@ -3228,6 +4676,7 @@ async fn run_qbittorrent_monitor(
             snapshot.status,
             TaskStatus::Paused | TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
         ) {
+            notify_and_refresh_tray(&app, &tasks, Some(&task_id)).await;
             return;
         }
         tokio::time::sleep(Duration::from_millis(750)).await;
@@ -3511,6 +4960,7 @@ async fn download_direct_file(
         &job.temp_filepath,
         job.validator.clone(),
         u64::from(job.max_connections),
+        u64::from(job.speed_limit_kbps).saturating_mul(1024),
         cancelled,
         |progress: direct_file::Progress| async move {
             let bytes_per_second = progress.bytes_per_second;
@@ -3662,6 +5112,7 @@ async fn finalize_direct_file_task(
         status,
         filepath,
     );
+    notify_and_refresh_tray(app, tasks, Some(&job.task_id)).await;
 }
 
 async fn cleanup_direct_file_runtime(
@@ -3942,7 +5393,76 @@ async fn run_download(
         final_filepath,
     );
 
+    notify_and_refresh_tray(&app, &tasks, Some(&job.task_id)).await;
     cleanup_task_runtime(&active_processes, &cancel_senders, &job.task_id).await;
+}
+
+async fn notify_and_refresh_tray(
+    app: &AppHandle,
+    tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
+    finished_task_id: Option<&str>,
+) {
+    let (active_count, notification) = {
+        let tasks = tasks.lock().await;
+        let active_count = tasks
+            .values()
+            .filter(|task| matches!(task.status, TaskStatus::Pending | TaskStatus::Downloading))
+            .count();
+
+        let notification = finished_task_id.and_then(|task_id| {
+            let task = tasks.get(task_id)?;
+            if !matches!(task.status, TaskStatus::Completed | TaskStatus::Failed) {
+                return None;
+            }
+            if let Some(group_id) = task.group_id.as_deref() {
+                let siblings: Vec<&DownloadTask> = tasks
+                    .values()
+                    .filter(|item| item.group_id.as_deref() == Some(group_id))
+                    .collect();
+                let still_running = siblings.iter().any(|item| {
+                    matches!(item.status, TaskStatus::Pending | TaskStatus::Downloading)
+                });
+                if still_running {
+                    return None;
+                }
+                let completed = siblings
+                    .iter()
+                    .filter(|item| item.status == TaskStatus::Completed)
+                    .count();
+                let failed = siblings
+                    .iter()
+                    .filter(|item| item.status == TaskStatus::Failed)
+                    .count();
+                let group_title = task
+                    .group_title
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or(&task.title);
+                if failed == 0 {
+                    Some((
+                        "合集下载完成".to_string(),
+                        format!("{group_title}（共 {completed} 项）"),
+                    ))
+                } else {
+                    Some((
+                        "合集下载结束".to_string(),
+                        format!("{group_title}（成功 {completed} 项，失败 {failed} 项）"),
+                    ))
+                }
+            } else if task.status == TaskStatus::Completed {
+                Some(("下载完成".to_string(), task.title.clone()))
+            } else {
+                Some(("下载失败".to_string(), task.title.clone()))
+            }
+        });
+
+        (active_count, notification)
+    };
+
+    crate::tray::update_tray_status(app, active_count);
+    if let Some((title, body)) = notification {
+        crate::notifications::send_notification_if_enabled(&title, &body);
+    }
 }
 
 fn is_retryable_zhihu_download_error(url: &str, error: &str) -> bool {
@@ -3983,30 +5503,43 @@ async fn execute_download(
         .to_string_lossy()
         .to_string();
 
-    let douyin_cookie_path = if crate::douyin_cookies::is_douyin_url(&job.url) {
-        match crate::douyin_cookies::ensure_cookie_file(
-            &job.url,
-            &job.proxy,
-            runtime.deno_path.as_deref(),
-            &runtime.douyin_cookie_gate,
-            false,
-        )
-        .await
-        {
-            Ok(path) => Some(path),
-            Err(error) => {
-                return DownloadOutcome {
-                    success: false,
-                    cancelled: *cancelled.borrow(),
-                    error: Some(error),
-                };
+    let browser_cookie_path = job
+        .browser_cookie_file
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    let douyin_cookie_path =
+        if browser_cookie_path.is_none() && crate::douyin_cookies::is_douyin_url(&job.url) {
+            match crate::douyin_cookies::ensure_cookie_file(
+                &job.url,
+                &job.proxy,
+                runtime.deno_path.as_deref(),
+                &runtime.douyin_cookie_gate,
+                false,
+            )
+            .await
+            {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    return DownloadOutcome {
+                        success: false,
+                        cancelled: *cancelled.borrow(),
+                        error: Some(error),
+                    };
+                }
             }
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
-    let source = match resolve_download_source(runtime, &job.url, &job.format_id, &job.proxy).await
+    let source = match resolve_download_source(
+        runtime,
+        &job.url,
+        &job.format_id,
+        &job.options,
+        &job.proxy,
+    )
+    .await
     {
         Ok(source) => source,
         Err(error) => {
@@ -4017,6 +5550,7 @@ async fn execute_download(
             };
         }
     };
+    let ffmpeg_available = runtime.ffmpeg_path.is_some();
     let mut args = vec![
         "-f".to_string(),
         source.format_selector.clone(),
@@ -4032,7 +5566,6 @@ async fn execute_download(
         "--progress".to_string(),
         "--newline".to_string(),
         "--no-write-info-json".to_string(),
-        "--no-write-subs".to_string(),
         "--no-write-thumbnail".to_string(),
         if job.is_playlist || job.playlist_index.is_some() {
             "--yes-playlist".to_string()
@@ -4050,6 +5583,11 @@ async fn execute_download(
         args.push("--embed-metadata".to_string());
         args.push("--embed-thumbnail".to_string());
     }
+    append_media_option_args(&mut args, &job.options, &job.task_type, ffmpeg_available);
+    if job.speed_limit_kbps > 0 {
+        args.push("--limit-rate".to_string());
+        args.push(format!("{}K", job.speed_limit_kbps));
+    }
 
     if let Some(path) = runtime
         .ffmpeg_path
@@ -4064,15 +5602,10 @@ async fn execute_download(
         args.push("--proxy".to_string());
         args.push(job.proxy.clone());
     }
-    if let Some(cookie_path) = douyin_cookie_path.as_deref() {
+    if let Some(cookie_path) = browser_cookie_path.as_deref() {
         args.push("--cookies".to_string());
         args.push(cookie_path.to_string_lossy().to_string());
-    } else if let Some(cookie_path) = job
-        .browser_cookie_file
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-    {
+    } else if let Some(cookie_path) = douyin_cookie_path.as_deref() {
         args.push("--cookies".to_string());
         args.push(cookie_path.to_string_lossy().to_string());
     } else if let Some(browser) = job.browser.as_deref() {
@@ -4431,6 +5964,7 @@ async fn resolve_download_source(
     runtime: &DownloadRuntime,
     url: &str,
     format_id: &str,
+    options: &MediaDownloadOptions,
     proxy: &str,
 ) -> Result<ResolvedDownloadSource, String> {
     if crate::zhihu::is_answer_url(url) {
@@ -4448,10 +5982,136 @@ async fn resolve_download_source(
 
     Ok(ResolvedDownloadSource {
         url: url.to_string(),
-        format_selector: resolve_format_selector(format_id, runtime.ffmpeg_path.is_some()),
+        format_selector: resolve_media_format_selector(
+            format_id,
+            options,
+            runtime.ffmpeg_path.is_some(),
+        ),
         metadata_title: None,
         metadata_id: None,
     })
+}
+
+fn append_media_option_args(
+    args: &mut Vec<String>,
+    options: &MediaDownloadOptions,
+    task_type: &TaskType,
+    ffmpeg_available: bool,
+) {
+    if let Some(referer) = options
+        .referer
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        args.push("--referer".to_string());
+        args.push(referer.to_string());
+    }
+
+    if *task_type != TaskType::Video {
+        args.push("--no-write-subs".to_string());
+        return;
+    }
+
+    if let Some(section) = options.download_section_arg() {
+        args.push("--download-sections".to_string());
+        args.push(section);
+    }
+    if options.sponsorblock_remove {
+        args.push("--sponsorblock-remove".to_string());
+        args.push(SPONSORBLOCK_CATEGORIES.to_string());
+    }
+
+    if let Some(audio_format) = options.audio_format.as_ytdlp_format() {
+        args.push("--no-write-subs".to_string());
+        args.push("--extract-audio".to_string());
+        args.push("--audio-format".to_string());
+        args.push(audio_format.to_string());
+        args.push("--audio-quality".to_string());
+        args.push("0".to_string());
+        return;
+    }
+
+    if options.prefer_compatible_mp4 {
+        args.push("-S".to_string());
+        args.push(COMPATIBLE_MP4_SORT.to_string());
+        if ffmpeg_available {
+            args.push("--merge-output-format".to_string());
+            args.push("mp4".to_string());
+            args.push("--remux-video".to_string());
+            args.push("mp4".to_string());
+        }
+    }
+
+    match options.subtitle_mode {
+        SubtitleMode::None => {
+            args.push("--no-write-subs".to_string());
+        }
+        SubtitleMode::Sidecar => {
+            args.push("--write-subs".to_string());
+            if options.include_auto_subtitles {
+                args.push("--write-auto-subs".to_string());
+            }
+            args.push("--sub-langs".to_string());
+            args.push(options.effective_subtitle_langs_arg());
+            if ffmpeg_available {
+                args.push("--convert-subs".to_string());
+                args.push("srt".to_string());
+            }
+        }
+        SubtitleMode::Embed => {
+            args.push("--write-subs".to_string());
+            if options.include_auto_subtitles {
+                args.push("--write-auto-subs".to_string());
+            }
+            args.push("--sub-langs".to_string());
+            args.push(options.effective_subtitle_langs_arg());
+            args.push("--embed-subs".to_string());
+        }
+    }
+}
+
+fn resolve_media_format_selector(
+    format_id: &str,
+    options: &MediaDownloadOptions,
+    ffmpeg_available: bool,
+) -> String {
+    if options.audio_format != AudioExtractFormat::None {
+        return match format_id {
+            "best" | "bestvideo+bestaudio" | "worst" | "bestaudio" | "" => "ba/b".to_string(),
+            _ => format_id.to_string(),
+        };
+    }
+    resolve_format_selector(format_id, ffmpeg_available)
+}
+
+fn options_require_ffmpeg(format_id: &str, options: &MediaDownloadOptions) -> bool {
+    format_requires_ffmpeg(format_id)
+        || options.audio_format != AudioExtractFormat::None
+        || options.subtitle_mode == SubtitleMode::Embed
+        || options.has_clip_range()
+        || options.sponsorblock_remove
+}
+
+fn filter_entries_by_indices(
+    entries: Vec<PlaylistEntry>,
+    selected_indices: Option<&[u32]>,
+) -> Result<Vec<PlaylistEntry>, String> {
+    let Some(indices) = selected_indices else {
+        return Ok(entries);
+    };
+    let selected: HashSet<u32> = indices.iter().copied().filter(|index| *index > 0).collect();
+    if selected.is_empty() {
+        return Err("请至少选择一个要下载的条目".to_string());
+    }
+    let filtered: Vec<PlaylistEntry> = entries
+        .into_iter()
+        .filter(|entry| selected.contains(&entry.index))
+        .collect();
+    if filtered.is_empty() {
+        return Err("未找到所选的列表条目".to_string());
+    }
+    Ok(filtered)
 }
 
 fn append_metadata_override_args(args: &mut Vec<String>, source: &ResolvedDownloadSource) {
@@ -4553,6 +6213,149 @@ fn sanitize_folder_name(name: &str) -> String {
     }
 }
 
+pub fn resolve_organized_download_path(
+    base_path: &str,
+    organize_mode: &str,
+    url: &str,
+    uploader: Option<&str>,
+) -> Result<String, String> {
+    let mut path = PathBuf::from(base_path);
+    match organize_mode {
+        "site" => {
+            path = path.join(detect_site_folder_name(url));
+        }
+        "site_uploader" => {
+            path = path.join(detect_site_folder_name(url));
+            if let Some(author) = uploader
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                path = path.join(sanitize_folder_name(author));
+            }
+        }
+        "date" => {
+            path = path.join(current_year_month_folder());
+        }
+        _ => {}
+    }
+    std::fs::create_dir_all(&path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+fn detect_site_folder_name(raw_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    if trimmed.to_ascii_lowercase().starts_with("magnet:") {
+        return "BitTorrent".to_string();
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return "Other".to_string();
+    };
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+
+    if host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com") {
+        "YouTube".to_string()
+    } else if host == "b23.tv" || host == "bilibili.com" || host.ends_with(".bilibili.com") {
+        "Bilibili".to_string()
+    } else if host == "instagram.com" || host.ends_with(".instagram.com") {
+        "Instagram".to_string()
+    } else if host == "x.com"
+        || host.ends_with(".x.com")
+        || host == "twitter.com"
+        || host.ends_with(".twitter.com")
+    {
+        "X".to_string()
+    } else if host == "tiktok.com" || host.ends_with(".tiktok.com") {
+        "TikTok".to_string()
+    } else if host == "douyin.com" || host.ends_with(".douyin.com") {
+        "抖音".to_string()
+    } else if host == "xiaohongshu.com"
+        || host.ends_with(".xiaohongshu.com")
+        || host == "xhslink.com"
+        || host == "xhslink.cn"
+    {
+        "小红书".to_string()
+    } else if host == "reddit.com" || host.ends_with(".reddit.com") || host == "redd.it" {
+        "Reddit".to_string()
+    } else if host == "zhihu.com" || host.ends_with(".zhihu.com") {
+        "知乎".to_string()
+    } else if host == "weibo.com" || host.ends_with(".weibo.com") {
+        "微博".to_string()
+    } else if host.is_empty() {
+        "Other".to_string()
+    } else {
+        sanitize_folder_name(host)
+    }
+}
+
+fn current_year_month_folder() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}")
+}
+
+pub fn extract_urls_from_text(text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut urls = Vec::new();
+    for token in text.split_whitespace() {
+        let candidate = token
+            .trim_matches(|ch: char| {
+                matches!(
+                    ch,
+                    '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '，' | '。' | '；'
+                )
+            })
+            .trim();
+        let lower = candidate.to_ascii_lowercase();
+        let valid = if lower.starts_with("magnet:") {
+            validate_magnet_url(candidate).is_ok()
+        } else if lower.starts_with("http://") || lower.starts_with("https://") {
+            validate_media_url(candidate).is_ok()
+        } else {
+            false
+        };
+        if valid && seen.insert(candidate.to_string()) {
+            urls.push(candidate.to_string());
+        }
+    }
+    urls
+}
+
+pub fn read_text_file_urls(path: &str) -> Result<Vec<String>, String> {
+    let file_path = PathBuf::from(path.trim());
+    if !file_path.is_file() {
+        return Err("找不到指定的文本文件".to_string());
+    }
+    let metadata = std::fs::metadata(&file_path)
+        .map_err(|error| format!("无法读取文本文件信息: {error}"))?;
+    if metadata.len() > 512 * 1024 {
+        return Err("链接清单文件过大（最大支持 512 KB）".to_string());
+    }
+    let content = std::fs::read_to_string(&file_path)
+        .map_err(|error| format!("无法读取文本文件内容: {error}"))?;
+    let urls = extract_urls_from_text(&content);
+    if urls.is_empty() {
+        return Err("文件中未找到有效的下载链接".to_string());
+    }
+    Ok(urls)
+}
+
 fn allocate_group_directory(download_path: &str, group_title: &str) -> Result<PathBuf, String> {
     let base_dir = PathBuf::from(download_path);
     std::fs::create_dir_all(&base_dir)
@@ -4606,7 +6409,21 @@ fn extract_entry_thumbnail(entry: &serde_json::Value) -> Option<String> {
                 .rev()
                 .find_map(|item| string_field(item, "url").filter(|value| !value.trim().is_empty()))
         });
-    normalize_thumbnail_url(from_array)
+    if from_array.is_some() {
+        return normalize_thumbnail_url(from_array);
+    }
+    if detect_entry_media_type(entry) == MediaType::Image {
+        let from_image_format = entry
+            .get("formats")
+            .and_then(|value| value.as_array())
+            .and_then(|items| {
+                items.iter().find_map(|item| {
+                    string_field(item, "url").filter(|value| !value.trim().is_empty())
+                })
+            });
+        return normalize_thumbnail_url(from_image_format);
+    }
+    None
 }
 
 fn detect_entry_media_type(entry: &serde_json::Value) -> MediaType {
@@ -4682,6 +6499,7 @@ fn parse_flat_playlist_entries(
                 .unwrap_or_else(|| group_title.clone());
             let (url, use_playlist_item) = resolve_entry_download_target(entry, &group_url);
             let thumbnail = extract_entry_thumbnail(entry).or_else(|| default_thumb.clone());
+            let duration = entry.get("duration").and_then(|value| value.as_f64());
             let media_type = detect_entry_media_type(entry);
             entries.push(PlaylistEntry {
                 index,
@@ -4689,6 +6507,7 @@ fn parse_flat_playlist_entries(
                 url,
                 use_playlist_item,
                 thumbnail,
+                duration,
                 media_type,
             });
         }
@@ -4924,6 +6743,7 @@ fn video_info_from_zhihu(
         playlist_url: None,
         playlist_title: None,
         formats,
+        subtitles: Vec::new(),
         media_type: MediaType::Video,
         is_playlist: false,
         playlist_count: None,
@@ -4966,6 +6786,7 @@ fn parse_video_info(
         .then(|| string_field(json, "title").unwrap_or_else(|| "Unknown playlist".to_string()));
 
     let formats = parse_formats(media);
+    let subtitles = parse_subtitles(media);
     let media_type = if string_field(media, "media_type").as_deref() == Some("image")
         || formats
             .iter()
@@ -5011,6 +6832,7 @@ fn parse_video_info(
         playlist_url,
         playlist_title,
         formats,
+        subtitles,
         media_type,
         is_playlist,
         playlist_count,
@@ -5082,6 +6904,107 @@ fn parse_formats(json: &serde_json::Value) -> Vec<VideoFormat> {
     formats
 }
 
+fn subtitle_lang_priority(lang: &str) -> (u8, String) {
+    let lower = lang.to_ascii_lowercase();
+    let bucket = if matches!(
+        lower.as_str(),
+        "zh-hans" | "zh-cn" | "zh-sg" | "zh" | "zh-hant" | "zh-tw" | "zh-hk"
+    ) || lower.starts_with("zh-")
+        || lower.starts_with("zh_")
+    {
+        0
+    } else if matches!(lower.as_str(), "en" | "en-orig" | "en-us" | "en-gb")
+        || lower.starts_with("en-")
+        || lower.starts_with("en_")
+    {
+        1
+    } else if lower == "ja" || lower.starts_with("ja-") {
+        2
+    } else if lower == "ko" || lower.starts_with("ko-") {
+        3
+    } else {
+        4
+    };
+    (bucket, lower)
+}
+
+fn friendly_subtitle_name(lang: &str, raw_name: Option<String>) -> String {
+    if let Some(name) = raw_name.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) {
+        return name;
+    }
+    match lang.to_ascii_lowercase().as_str() {
+        "zh-hans" | "zh-cn" => "简体中文".to_string(),
+        "zh-hant" | "zh-tw" | "zh-hk" => "繁体中文".to_string(),
+        "zh" => "中文".to_string(),
+        "en" | "en-us" | "en-gb" | "en-orig" => "English".to_string(),
+        "ja" | "ja-jp" => "日本語".to_string(),
+        "ko" | "ko-kr" => "한국어".to_string(),
+        _ => lang.to_string(),
+    }
+}
+
+fn collect_subtitle_map(
+    map: Option<&serde_json::Map<String, serde_json::Value>>,
+    is_auto: bool,
+    seen: &mut HashSet<String>,
+    tracks: &mut Vec<SubtitleTrack>,
+) {
+    let Some(map) = map else {
+        return;
+    };
+    for (lang, value) in map {
+        let trimmed_lang = lang.trim();
+        if trimmed_lang.is_empty() || trimmed_lang.eq_ignore_ascii_case("live_chat") {
+            continue;
+        }
+        let Some(entries) = value.as_array() else {
+            continue;
+        };
+        let has_usable_track = entries.iter().any(|item| {
+            let ext = string_field(item, "ext").unwrap_or_default().to_ascii_lowercase();
+            !matches!(ext.as_str(), "live_chat" | "json")
+        });
+        if !has_usable_track {
+            continue;
+        }
+        if !seen.insert(trimmed_lang.to_string()) {
+            continue;
+        }
+        let raw_name = entries
+            .iter()
+            .find_map(|item| string_field(item, "name").filter(|value| !value.trim().is_empty()));
+        tracks.push(SubtitleTrack {
+            lang: trimmed_lang.to_string(),
+            name: friendly_subtitle_name(trimmed_lang, raw_name),
+            is_auto,
+        });
+    }
+}
+
+fn parse_subtitles(json: &serde_json::Value) -> Vec<SubtitleTrack> {
+    let mut seen = HashSet::new();
+    let mut tracks = Vec::new();
+    collect_subtitle_map(
+        json.get("subtitles").and_then(|value| value.as_object()),
+        false,
+        &mut seen,
+        &mut tracks,
+    );
+    collect_subtitle_map(
+        json.get("automatic_captions")
+            .and_then(|value| value.as_object()),
+        true,
+        &mut seen,
+        &mut tracks,
+    );
+    tracks.sort_by(|left, right| {
+        left.is_auto
+            .cmp(&right.is_auto)
+            .then_with(|| subtitle_lang_priority(&left.lang).cmp(&subtitle_lang_priority(&right.lang)))
+    });
+    tracks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5122,6 +7045,7 @@ mod tests {
             direct_file_validator: None,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
+            options: MediaDownloadOptions::default(),
         }
     }
 
@@ -6311,5 +8235,301 @@ mod tests {
         direct_image_task.task_type = TaskType::Image;
         direct_image_task.format_id = "direct".to_string();
         assert!(is_direct_transfer_task(&direct_image_task));
+    }
+
+    #[test]
+    fn parses_and_sorts_subtitles_excluding_live_chat_and_deduplicating_auto() {
+        let payload = json!({
+            "subtitles": {
+                "en": [{"ext": "vtt", "name": "English"}],
+                "zh-Hans": [{"ext": "vtt", "name": "中文（简体）"}],
+                "live_chat": [{"ext": "json", "name": "Live Chat"}]
+            },
+            "automatic_captions": {
+                "en": [{"ext": "vtt", "name": "English (auto)"}],
+                "ja": [{"ext": "vtt"}],
+                "fr": [{"ext": "vtt", "name": "Français"}],
+                "zh-Hant": [{"ext": "vtt"}]
+            }
+        });
+
+        let tracks = parse_subtitles(&payload);
+        assert_eq!(
+            tracks,
+            vec![
+                SubtitleTrack {
+                    lang: "zh-Hans".to_string(),
+                    name: "中文（简体）".to_string(),
+                    is_auto: false,
+                },
+                SubtitleTrack {
+                    lang: "en".to_string(),
+                    name: "English".to_string(),
+                    is_auto: false,
+                },
+                SubtitleTrack {
+                    lang: "zh-Hant".to_string(),
+                    name: "繁体中文".to_string(),
+                    is_auto: true,
+                },
+                SubtitleTrack {
+                    lang: "ja".to_string(),
+                    name: "日本語".to_string(),
+                    is_auto: true,
+                },
+                SubtitleTrack {
+                    lang: "fr".to_string(),
+                    name: "Français".to_string(),
+                    is_auto: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn validates_and_builds_ytdlp_args_for_mp4_audio_and_subtitles() {
+        let bad = MediaDownloadOptions {
+            subtitle_langs: vec!["zh;rm -rf /".to_string()],
+            ..MediaDownloadOptions::default()
+        };
+        assert!(bad.normalized().is_err());
+
+        // 1. Compatible MP4 + Sidecar SRT subtitles
+        let mp4_sub = MediaDownloadOptions {
+            prefer_compatible_mp4: true,
+            audio_format: AudioExtractFormat::None,
+            subtitle_mode: SubtitleMode::Sidecar,
+            subtitle_langs: vec!["zh-Hans".to_string(), "en".to_string(), "en".to_string()],
+            include_auto_subtitles: true,
+            ..MediaDownloadOptions::default()
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(mp4_sub.subtitle_langs, vec!["zh-Hans", "en"]);
+        assert!(!options_require_ffmpeg("best", &mp4_sub));
+
+        let mut args = Vec::new();
+        append_media_option_args(&mut args, &mp4_sub, &TaskType::Video, true);
+        assert!(args.windows(2).any(|w| w == ["-S", COMPATIBLE_MP4_SORT]));
+        assert!(args.windows(2).any(|w| w == ["--merge-output-format", "mp4"]));
+        assert!(args.windows(2).any(|w| w == ["--remux-video", "mp4"]));
+        assert!(args.contains(&"--write-subs".to_string()));
+        assert!(args.contains(&"--write-auto-subs".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--sub-langs", "zh-Hans,en"]));
+        assert!(args.windows(2).any(|w| w == ["--convert-subs", "srt"]));
+        assert!(!args.contains(&"--embed-subs".to_string()));
+
+        // 2. Embedded subtitles
+        let embed_sub = MediaDownloadOptions {
+            subtitle_mode: SubtitleMode::Embed,
+            ..MediaDownloadOptions::default()
+        };
+        assert!(options_require_ffmpeg("best", &embed_sub));
+        let mut embed_args = Vec::new();
+        append_media_option_args(&mut embed_args, &embed_sub, &TaskType::Video, true);
+        assert!(embed_args.contains(&"--write-subs".to_string()));
+        assert!(embed_args.contains(&"--embed-subs".to_string()));
+        assert!(embed_args.windows(2).any(|w| w == ["--sub-langs", DEFAULT_SUBTITLE_LANGS]));
+
+        // 3. Audio extraction overrides video/subtitle flags
+        let audio = MediaDownloadOptions {
+            prefer_compatible_mp4: true,
+            audio_format: AudioExtractFormat::Mp3,
+            subtitle_mode: SubtitleMode::Embed,
+            subtitle_langs: vec!["en".to_string()],
+            include_auto_subtitles: true,
+            ..MediaDownloadOptions::default()
+        };
+        assert!(options_require_ffmpeg("best", &audio));
+        assert_eq!(resolve_media_format_selector("best", &audio, true), "ba/b");
+        assert_eq!(resolve_media_format_selector("140", &audio, true), "140");
+        let mut audio_args = Vec::new();
+        append_media_option_args(&mut audio_args, &audio, &TaskType::Video, true);
+        assert!(audio_args.contains(&"--extract-audio".to_string()));
+        assert!(audio_args.windows(2).any(|w| w == ["--audio-format", "mp3"]));
+        assert!(audio_args.contains(&"--no-write-subs".to_string()));
+        assert!(!audio_args.contains(&"--remux-video".to_string()));
+
+        // 4. Image task ignores video options
+        let mut image_args = Vec::new();
+        append_media_option_args(&mut image_args, &audio, &TaskType::Image, true);
+        assert_eq!(image_args, vec!["--no-write-subs".to_string()]);
+
+        // 5. Clip range & SponsorBlock validation and flags
+        let clip_and_sb = MediaDownloadOptions {
+            clip_start: "00:30".to_string(),
+            clip_end: "02:15".to_string(),
+            sponsorblock_remove: true,
+            ..MediaDownloadOptions::default()
+        }
+        .normalized()
+        .unwrap();
+        assert!(options_require_ffmpeg("best", &clip_and_sb));
+        let mut clip_args = Vec::new();
+        append_media_option_args(&mut clip_args, &clip_and_sb, &TaskType::Video, true);
+        assert!(clip_args.windows(2).any(|w| w == ["--download-sections", "*00:30-02:15"]));
+        assert!(clip_args
+            .windows(2)
+            .any(|w| w == ["--sponsorblock-remove", SPONSORBLOCK_CATEGORIES]));
+
+        let invalid_clip = MediaDownloadOptions {
+            clip_start: "03:00".to_string(),
+            clip_end: "01:00".to_string(),
+            ..MediaDownloadOptions::default()
+        };
+        assert!(invalid_clip.normalized().is_err());
+
+        let open_end_clip = MediaDownloadOptions {
+            clip_start: "01:00".to_string(),
+            ..MediaDownloadOptions::default()
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(open_end_clip.download_section_arg().as_deref(), Some("*01:00-inf"));
+    }
+
+    #[test]
+    fn filters_playlist_entries_by_selected_indices_and_extracts_image_format_thumbnail() {
+        let payload = json!({
+            "title": "Album",
+            "webpage_url": "https://example.com/album",
+            "entries": [
+                {
+                    "playlist_index": 1,
+                    "title": "Photo 1",
+                    "media_type": "image",
+                    "formats": [{"format_id": "image", "url": "https://cdn.example.com/1.jpg", "format_note": "image"}]
+                },
+                {
+                    "playlist_index": 2,
+                    "title": "Clip 2",
+                    "duration": 42.5,
+                    "thumbnail": "https://cdn.example.com/2.jpg",
+                    "webpage_url": "https://example.com/video/2"
+                },
+                {
+                    "playlist_index": 3,
+                    "title": "Photo 3",
+                    "media_type": "image",
+                    "thumbnail": "https://cdn.example.com/3.jpg"
+                }
+            ]
+        });
+
+        let flat = parse_flat_playlist_entries(&payload, "https://example.com/album", None, None);
+        assert_eq!(flat.entries.len(), 3);
+        assert_eq!(
+            flat.entries[0].thumbnail.as_deref(),
+            Some("https://cdn.example.com/1.jpg")
+        );
+        assert_eq!(flat.entries[1].duration, Some(42.5));
+
+        let picked = filter_entries_by_indices(flat.entries.clone(), Some(&[3, 1, 3])).unwrap();
+        assert_eq!(
+            picked.iter().map(|entry| entry.index).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert!(filter_entries_by_indices(flat.entries.clone(), Some(&[])).is_err());
+        assert!(filter_entries_by_indices(flat.entries, Some(&[99])).is_err());
+    }
+
+    #[test]
+    fn resolves_organized_download_paths_and_extracts_urls_from_text() {
+        let root = std::env::temp_dir().join(format!("super-dl-org-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root_str = root.to_string_lossy().to_string();
+
+        let flat = resolve_organized_download_path(
+            &root_str,
+            "none",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            Some("Rick"),
+        )
+        .unwrap();
+        assert_eq!(PathBuf::from(&flat), root);
+
+        let by_site = resolve_organized_download_path(
+            &root_str,
+            "site",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            Some("Rick"),
+        )
+        .unwrap();
+        assert_eq!(PathBuf::from(&by_site), root.join("YouTube"));
+        assert!(PathBuf::from(&by_site).is_dir());
+
+        let by_author = resolve_organized_download_path(
+            &root_str,
+            "site_uploader",
+            "https://www.bilibili.com/video/BV1xx411c7mD",
+            Some("UP主 / 测试"),
+        )
+        .unwrap();
+        assert!(PathBuf::from(&by_author).starts_with(root.join("Bilibili")));
+        assert!(PathBuf::from(&by_author).is_dir());
+
+        let by_date = resolve_organized_download_path(
+            &root_str,
+            "date",
+            "https://x.com/user/status/123",
+            None,
+        )
+        .unwrap();
+        let folder_name = PathBuf::from(&by_date)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        assert_eq!(folder_name.len(), 7);
+        assert_eq!(&folder_name[4..5], "-");
+
+        let extracted = extract_urls_from_text(
+            "Check https://youtu.be/abc123, and (https://www.bilibili.com/video/BV1xx411c7mD)\nhttps://youtu.be/abc123\ninvalid-text",
+        );
+        assert_eq!(
+            extracted,
+            vec![
+                "https://youtu.be/abc123".to_string(),
+                "https://www.bilibili.com/video/BV1xx411c7mD".to_string(),
+            ]
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sanitizes_proxy_credentials_and_sensitive_tokens_in_diagnostics() {
+        let raw = "Proxy http://alice:secret123@127.0.0.1:7890 failed on https://example.com/item?id=42&xsec_token=TOPSECRET&sig=xyz";
+        let sanitized = sanitize_diagnostic_text(raw);
+        assert!(!sanitized.contains("secret123"));
+        assert!(!sanitized.contains("TOPSECRET"));
+        assert!(!sanitized.contains("sig=xyz"));
+        assert!(sanitized.contains("id=42"));
+    }
+
+    #[test]
+    fn validates_and_appends_referer_media_option() {
+        let valid = MediaDownloadOptions {
+            referer: Some("  https://player.example.com/watch/1  ".to_string()),
+            ..MediaDownloadOptions::default()
+        }
+        .normalized()
+        .unwrap();
+        assert!(!valid.is_default());
+        assert_eq!(
+            valid.referer.as_deref(),
+            Some("https://player.example.com/watch/1")
+        );
+
+        let mut args = Vec::new();
+        append_media_option_args(&mut args, &valid, &TaskType::Video, true);
+        let idx = args.iter().position(|arg| arg == "--referer").unwrap();
+        assert_eq!(args[idx + 1], "https://player.example.com/watch/1");
+
+        let invalid = MediaDownloadOptions {
+            referer: Some("javascript:alert(1)".to_string()),
+            ..MediaDownloadOptions::default()
+        };
+        assert!(invalid.normalized().is_err());
     }
 }

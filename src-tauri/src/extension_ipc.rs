@@ -1,8 +1,8 @@
 use crate::config::AppConfig;
 pub use crate::downloader::DirectMediaItem;
 use crate::downloader::{
-    is_direct_transfer_task, sort_tasks_newest_first, validate_direct_media_items, DownloadManager,
-    TaskRecord, TaskStatus, TaskType,
+    is_direct_transfer_task, resolve_organized_download_path, sort_tasks_newest_first,
+    validate_direct_media_items, DownloadManager, TaskRecord, TaskStatus, TaskType,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -40,6 +40,8 @@ pub struct BrowserUrlRequest {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_media: Option<Vec<DirectMediaItem>>,
     pub created_at: u64,
@@ -97,7 +99,15 @@ enum IpcCommand {
         #[serde(default)]
         source: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        referer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         direct_media: Option<Vec<DirectMediaItem>>,
+    },
+    DownloadFile {
+        token: String,
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filename: Option<String>,
     },
     GetTasks {
         token: String,
@@ -162,6 +172,12 @@ pub enum QuickDownloadDelivery {
         count: usize,
     },
     LaunchedApp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileDownloadDelivery {
+    QueuedInRunningApp { task_id: Option<String> },
+    AppNotRunning,
 }
 
 #[derive(Debug, Clone)]
@@ -238,11 +254,18 @@ fn normalize_optional_text(value: Option<String>, max_len: usize) -> Option<Stri
     })
 }
 
+fn normalize_optional_referer(value: Option<String>) -> Option<String> {
+    value
+        .as_deref()
+        .and_then(|raw| validate_browser_url(raw).ok())
+}
+
 fn new_request(
     url: String,
     mode: &str,
     title: Option<String>,
     source: Option<String>,
+    referer: Option<String>,
     direct_media: Option<Vec<DirectMediaItem>>,
 ) -> BrowserUrlRequest {
     BrowserUrlRequest {
@@ -251,6 +274,7 @@ fn new_request(
         mode: mode.to_string(),
         title: normalize_optional_text(title, 200),
         source: normalize_optional_text(source, 64),
+        referer: normalize_optional_referer(referer),
         direct_media: direct_media.filter(|items| !items.is_empty()),
         created_at: unix_timestamp_secs(),
     }
@@ -317,6 +341,7 @@ fn spawn_quick_download(
     app: &tauri::AppHandle,
     url: String,
     title: Option<String>,
+    referer: Option<String>,
     direct_media: Option<Vec<DirectMediaItem>>,
 ) -> Result<(String, bool, usize), String> {
     let config = AppConfig::load();
@@ -345,14 +370,55 @@ fn spawn_quick_download(
     let app_for_finish = app.clone();
     let finish_id = placeholder_id.clone();
     let finish_config = AppConfig::load();
+    let finish_referer = normalize_optional_referer(referer);
     tauri::async_runtime::spawn(async move {
         let manager = app_for_finish.state::<DownloadManager>();
         manager
-            .finish_quick_download(&app_for_finish, &finish_id, &normalized_url, &finish_config)
+            .finish_quick_download(
+                &app_for_finish,
+                &finish_id,
+                &normalized_url,
+                finish_referer,
+                &finish_config,
+            )
             .await;
     });
 
     Ok((placeholder_id, false, 1))
+}
+
+fn spawn_file_download(
+    app: &tauri::AppHandle,
+    url: String,
+    filename: Option<String>,
+) -> Result<String, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    let download_dir = resolve_organized_download_path(
+        &config.download_path,
+        &config.organize_mode,
+        &url,
+        None,
+    )?;
+    std::fs::create_dir_all(&download_dir)
+        .map_err(|error| format!("无法创建下载目录: {error}"))?;
+    let clean_filename = normalize_optional_text(filename, 200);
+    let app_for_file = app.clone();
+    tauri::async_runtime::block_on(async move {
+        let manager = app_for_file.state::<DownloadManager>();
+        manager
+            .start_file_download(
+                &app_for_file,
+                &url,
+                clean_filename,
+                &download_dir,
+                &config.proxy,
+                config.max_concurrent,
+                config.file_download_concurrency,
+                config.speed_limit_kbps,
+            )
+            .await
+    })
 }
 
 fn collect_task_summaries(app: &tauri::AppHandle, limit: usize) -> (usize, Vec<ExtensionTaskSummary>) {
@@ -467,6 +533,7 @@ fn perform_task_action(
                             &task_id,
                             &config.proxy,
                             config.file_download_concurrency,
+                            config.speed_limit_kbps,
                         )
                         .await
                 } else if original.task_type == TaskType::Torrent {
@@ -498,6 +565,7 @@ pub fn start_server(app: tauri::AppHandle) -> Result<ExtensionIpcState, String> 
         if request.mode == "quickDownload" {
             let url = request.url.clone();
             let title = request.title.clone();
+            let referer = request.referer.clone();
             let direct_media = request.direct_media.clone();
             let startup_app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -514,7 +582,13 @@ pub fn start_server(app: tauri::AppHandle) -> Result<ExtensionIpcState, String> 
                     .await
                 {
                     manager
-                        .finish_quick_download(&startup_app, &placeholder_id, &normalized, &config)
+                        .finish_quick_download(
+                            &startup_app,
+                            &placeholder_id,
+                            &normalized,
+                            referer,
+                            &config,
+                        )
                         .await;
                 }
             });
@@ -574,7 +648,8 @@ pub fn start_server(app: tauri::AppHandle) -> Result<ExtensionIpcState, String> 
                     }
                     IpcCommand::OpenUrl { url, source, .. } => match validate_browser_url(&url) {
                         Ok(validated) => {
-                            let request = new_request(validated, "openUrl", None, source, None);
+                            let request =
+                                new_request(validated, "openUrl", None, source, None, None);
                             if let Ok(mut guard) = thread_pending.lock() {
                                 *guard = Some(request.clone());
                             }
@@ -587,12 +662,19 @@ pub fn start_server(app: tauri::AppHandle) -> Result<ExtensionIpcState, String> 
                     IpcCommand::QuickDownload {
                         url,
                         title,
+                        referer,
                         direct_media,
                         ..
                     } => match validate_browser_url(&url) {
                         Ok(validated) => {
                             let clean_title = normalize_optional_text(title, 200);
-                            match spawn_quick_download(&app, validated, clean_title, direct_media) {
+                            match spawn_quick_download(
+                                &app,
+                                validated,
+                                clean_title,
+                                referer,
+                                direct_media,
+                            ) {
                                 Ok((task_id, direct, count)) => IpcReply {
                                     ok: true,
                                     message: Some(if direct {
@@ -613,6 +695,21 @@ pub fn start_server(app: tauri::AppHandle) -> Result<ExtensionIpcState, String> 
                         }
                         Err(message) => IpcReply::err(message),
                     },
+                    IpcCommand::DownloadFile { url, filename, .. } => {
+                        match validate_browser_url(&url) {
+                            Ok(validated) => match spawn_file_download(&app, validated, filename) {
+                                Ok(task_id) => IpcReply {
+                                    ok: true,
+                                    message: Some("已由 SuperDownloader 接管多线程下载".to_string()),
+                                    task_id: Some(task_id),
+                                    active_count: Some(1),
+                                    tasks: None,
+                                },
+                                Err(error) => IpcReply::err(error),
+                            },
+                            Err(message) => IpcReply::err(message),
+                        }
+                    }
                     IpcCommand::GetTasks { limit, .. } => {
                         let (active_count, tasks) =
                             collect_task_summaries(&app, limit.unwrap_or(15));
@@ -657,6 +754,7 @@ fn command_token(command: &IpcCommand) -> &str {
         IpcCommand::Ping { token }
         | IpcCommand::OpenUrl { token, .. }
         | IpcCommand::QuickDownload { token, .. }
+        | IpcCommand::DownloadFile { token, .. }
         | IpcCommand::GetTasks { token, .. }
         | IpcCommand::TaskAction { token, .. } => token,
     }
@@ -799,7 +897,7 @@ pub fn dispatch_open_url(
             .unwrap_or_else(|| "桌面端拒绝了该链接".to_string()));
     }
 
-    let request = new_request(validated, "openUrl", None, source, None);
+    let request = new_request(validated, "openUrl", None, source, None, None);
     write_pending_file(&pending_url_path(), &request)?;
     launch_desktop_app(host_executable, false)?;
     Ok(OpenUrlDelivery::LaunchedApp)
@@ -809,10 +907,12 @@ pub fn dispatch_quick_download(
     url: &str,
     title: Option<String>,
     source: Option<String>,
+    referer: Option<String>,
     direct_media: Option<Vec<DirectMediaItem>>,
     host_executable: &Path,
 ) -> Result<QuickDownloadDelivery, String> {
     let validated = validate_browser_url(url)?;
+    let validated_referer = normalize_optional_referer(referer);
     let validated_direct = match direct_media.filter(|items| !items.is_empty()) {
         Some(items) => Some(validate_direct_media_items(&items)?),
         None => None,
@@ -822,12 +922,14 @@ pub fn dispatch_quick_download(
     let endpoint_path = bridge_ipc_path();
     let title_for_ipc = normalize_optional_text(title.clone(), 200);
     let source_for_ipc = normalize_optional_text(source.clone(), 64);
+    let referer_for_ipc = validated_referer.clone();
     let direct_for_ipc = validated_direct.clone();
     if let Ok(reply) = send_ipc_command(&endpoint_path, |token| IpcCommand::QuickDownload {
         token,
         url: validated.clone(),
         title: title_for_ipc,
         source: source_for_ipc,
+        referer: referer_for_ipc,
         direct_media: direct_for_ipc,
     }) {
         if reply.ok {
@@ -842,10 +944,39 @@ pub fn dispatch_quick_download(
             .unwrap_or_else(|| "桌面端未能加入下载队列".to_string()));
     }
 
-    let request = new_request(validated, "quickDownload", title, source, validated_direct);
+    let request = new_request(
+        validated,
+        "quickDownload",
+        title,
+        source,
+        validated_referer,
+        validated_direct,
+    );
     write_pending_file(&pending_url_path(), &request)?;
     launch_desktop_app(host_executable, true)?;
     Ok(QuickDownloadDelivery::LaunchedApp)
+}
+
+pub fn dispatch_file_download(
+    url: &str,
+    filename: Option<String>,
+) -> Result<FileDownloadDelivery, String> {
+    let validated = validate_browser_url(url)?;
+    let clean_filename = normalize_optional_text(filename, 200);
+    let endpoint_path = bridge_ipc_path();
+    match send_ipc_command(&endpoint_path, |token| IpcCommand::DownloadFile {
+        token,
+        url: validated.clone(),
+        filename: clean_filename,
+    }) {
+        Ok(reply) if reply.ok => Ok(FileDownloadDelivery::QueuedInRunningApp {
+            task_id: reply.task_id,
+        }),
+        Ok(reply) => Err(reply
+            .message
+            .unwrap_or_else(|| "桌面端未能接管此文件下载".to_string())),
+        Err(_) => Ok(FileDownloadDelivery::AppNotRunning),
+    }
 }
 
 fn launch_desktop_app(host_executable: &Path, background: bool) -> Result<(), String> {
@@ -962,7 +1093,7 @@ mod tests {
         let received = Arc::new(Mutex::new(Vec::<String>::new()));
         let received_clone = Arc::clone(&received);
         let server = std::thread::spawn(move || {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let (stream, _) = listener.accept().unwrap();
                 let rec = Arc::clone(&received_clone);
                 handle_connection(stream, &token, move |command| match command {
@@ -973,13 +1104,27 @@ mod tests {
                         active_count: Some(2),
                         tasks: None,
                     },
-                    IpcCommand::QuickDownload { url, .. } => {
-                        rec.lock().unwrap().push(format!("quick:{url}"));
+                    IpcCommand::QuickDownload { url, referer, .. } => {
+                        rec.lock()
+                            .unwrap()
+                            .push(format!("quick:{url}:{}", referer.unwrap_or_default()));
                         IpcReply {
                             ok: true,
                             message: None,
                             task_id: Some("task-42".to_string()),
                             active_count: None,
+                            tasks: None,
+                        }
+                    }
+                    IpcCommand::DownloadFile { url, filename, .. } => {
+                        rec.lock()
+                            .unwrap()
+                            .push(format!("file:{url}:{}", filename.unwrap_or_default()));
+                        IpcReply {
+                            ok: true,
+                            message: None,
+                            task_id: Some("file-7".to_string()),
+                            active_count: Some(1),
                             tasks: None,
                         }
                     }
@@ -999,6 +1144,7 @@ mod tests {
             url: "https://x.com/user/status/12345".to_string(),
             title: Some("Demo tweet".to_string()),
             source: Some("twitter".to_string()),
+            referer: Some("https://x.com/home".to_string()),
             direct_media: Some(vec![DirectMediaItem {
                 url: "https://pbs.twimg.com/media/Abc123?format=jpg&name=orig".to_string(),
                 filename: Some("user-12345-img1.jpg".to_string()),
@@ -1009,6 +1155,15 @@ mod tests {
         .unwrap();
         assert!(quick_reply.ok);
         assert_eq!(quick_reply.task_id.as_deref(), Some("task-42"));
+
+        let file_reply = send_ipc_command(&endpoint_path, |tok| IpcCommand::DownloadFile {
+            token: tok,
+            url: "https://cdn.example.com/archive.zip".to_string(),
+            filename: Some("archive.zip".to_string()),
+        })
+        .unwrap();
+        assert!(file_reply.ok);
+        assert_eq!(file_reply.task_id.as_deref(), Some("file-7"));
 
         let open_reply = send_ipc_command(&endpoint_path, |tok| IpcCommand::OpenUrl {
             token: tok,
@@ -1031,7 +1186,8 @@ mod tests {
         assert_eq!(
             items.as_slice(),
             &[
-                "quick:https://x.com/user/status/12345".to_string(),
+                "quick:https://x.com/user/status/12345:https://x.com/home".to_string(),
+                "file:https://cdn.example.com/archive.zip:archive.zip".to_string(),
                 "open:https://www.youtube.com/watch?v=abc".to_string(),
             ]
         );
@@ -1049,12 +1205,14 @@ mod tests {
             "quickDownload",
             Some("Bilibili video".to_string()),
             Some("bilibili".to_string()),
+            Some("https://www.bilibili.com/".to_string()),
             None,
         );
         write_pending_file(&path, &fresh).unwrap();
         let loaded = take_pending_file(&path).unwrap();
         assert_eq!(loaded.url, fresh.url);
         assert_eq!(loaded.mode, "quickDownload");
+        assert_eq!(loaded.referer.as_deref(), Some("https://www.bilibili.com/"));
         assert!(!path.exists());
 
         let stale = BrowserUrlRequest {
@@ -1063,6 +1221,7 @@ mod tests {
             mode: "openUrl".to_string(),
             title: None,
             source: None,
+            referer: None,
             direct_media: None,
             created_at: unix_timestamp_secs().saturating_sub(PENDING_URL_MAX_AGE_SECS + 10),
         };

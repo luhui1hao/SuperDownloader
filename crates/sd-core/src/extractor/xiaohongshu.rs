@@ -7,10 +7,18 @@ use std::collections::{HashMap, HashSet};
 use url::Url;
 
 const XHS_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const XHS_MOBILE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const XHS_REFERER: &str = "https://www.xiaohongshu.com/";
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
 pub struct XiaohongshuExtractor;
+
+fn is_xhs_short_host(host: &str) -> bool {
+    host == "xhslink.com"
+        || host.ends_with(".xhslink.com")
+        || host == "xhslink.cn"
+        || host.ends_with(".xhslink.cn")
+}
 
 pub fn is_xiaohongshu_url(raw: &str) -> bool {
     let Ok(parsed) = Url::parse(raw) else {
@@ -19,7 +27,7 @@ pub fn is_xiaohongshu_url(raw: &str) -> bool {
     let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
         return false;
     };
-    if host == "xhslink.com" || host.ends_with(".xhslink.com") {
+    if is_xhs_short_host(&host) {
         return true;
     }
     extract_note_id(&parsed).is_some()
@@ -59,38 +67,53 @@ impl SiteExtractor for XiaohongshuExtractor {
 
     fn extract<'a>(&'a self, url: &'a str, ctx: &'a ExtractContext) -> ExtractFuture<'a> {
         Box::pin(async move {
-            let client = build_http_client(&ctx.proxy, XHS_USER_AGENT)?;
-            let cookies = ctx.resolve_cookies(url).await;
+            let resolved_url = resolve_short_link_if_needed(url, &ctx.proxy).await;
+            let target_url = resolved_url.as_str();
+            let cookies = ctx
+                .resolve_cookies(target_url)
+                .await
+                .or(ctx.resolve_cookies(XHS_REFERER).await);
 
-            // Fetch HTML (reqwest follows xhslink.com redirects automatically).
-            let mut request = client
-                .get(url)
-                .header("Referer", XHS_REFERER)
-                .header(
-                    "Accept",
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                )
-                .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
-            if let Some(cookie_header) = cookies.as_deref() {
-                request = request.header("Cookie", cookie_header);
-            }
+            // Xiaohongshu's `/discovery/item/...` share pages serve complete SSR
+            // `window.__INITIAL_STATE__.noteData.data.noteData` to mobile Safari UA without
+            // forcing a `/login` redirect, whereas desktop UA often redirects to `/login`.
+            // Try mobile UA first for discovery links (and as fallback for explore links).
+            let ua_order: [&str; 2] = if target_url.contains("/discovery/item/") {
+                [XHS_MOBILE_USER_AGENT, XHS_USER_AGENT]
+            } else {
+                [XHS_USER_AGENT, XHS_MOBILE_USER_AGENT]
+            };
 
-            let http_result = request.send().await;
-            if let Ok(response) = http_result {
-                let final_url = response.url().to_string();
-                let note_id = Url::parse(&final_url)
-                    .ok()
-                    .and_then(|u| extract_note_id(&u))
-                    .unwrap_or_default();
-                if response.status().is_success() {
-                    if let Ok(html) = response.text().await {
-                        if let Some(state) = extract_initial_state_from_html(&html) {
-                            match parse_initial_state(&state, &note_id, &final_url) {
-                                Ok(collection) => return Ok(collection),
-                                Err(CoreError::AuthRequired(_)) => {
-                                    // Try WebView fallback before returning AuthRequired.
+            let mut last_parse_err: Option<CoreError> = None;
+            for ua in ua_order {
+                let client = build_http_client(&ctx.proxy, ua)?;
+                let mut request = client
+                    .get(target_url)
+                    .header("Referer", XHS_REFERER)
+                    .header(
+                        "Accept",
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    )
+                    .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+                if let Some(cookie_header) = cookies.as_deref() {
+                    request = request.header("Cookie", cookie_header);
+                }
+
+                if let Ok(response) = request.send().await {
+                    let final_url = response.url().to_string();
+                    let note_id = Url::parse(&final_url)
+                        .ok()
+                        .and_then(|u| extract_note_id(&u))
+                        .or_else(|| Url::parse(target_url).ok().and_then(|u| extract_note_id(&u)))
+                        .unwrap_or_default();
+                    if response.status().is_success() {
+                        if let Ok(html) = response.text().await {
+                            if let Some(state) = extract_initial_state_from_html(&html) {
+                                match parse_initial_state(&state, &note_id, &final_url) {
+                                    Ok(collection) => return Ok(collection),
+                                    Err(CoreError::AuthRequired(_)) => {}
+                                    Err(err) => last_parse_err = Some(err),
                                 }
-                                Err(err) => return Err(err),
                             }
                         }
                     }
@@ -98,19 +121,23 @@ impl SiteExtractor for XiaohongshuExtractor {
             }
 
             // Fallback: use native headless WebView to bypass JS verification / read live state.
-            let script = "JSON.stringify(window.__INITIAL_STATE__ || null)";
+            let script = "(() => { const s = window.__INITIAL_STATE__; if (!s) return '__SD_PENDING__'; return JSON.stringify(s); })()";
             if let Ok(raw_state) = ctx
                 .bridge
-                .fetch_via_webview(url.to_string(), script.to_string())
+                .fetch_via_webview(target_url.to_string(), script.to_string())
                 .await
             {
                 if let Ok(state) = serde_json::from_str::<Value>(&raw_state) {
-                    let note_id = Url::parse(url)
+                    let note_id = Url::parse(target_url)
                         .ok()
                         .and_then(|u| extract_note_id(&u))
                         .unwrap_or_default();
-                    return parse_initial_state(&state, &note_id, url);
+                    return parse_initial_state(&state, &note_id, target_url);
                 }
+            }
+
+            if let Some(err) = last_parse_err {
+                return Err(err);
             }
 
             Err(CoreError::AuthRequired(
@@ -118,6 +145,52 @@ impl SiteExtractor for XiaohongshuExtractor {
             ))
         })
     }
+}
+
+/// Expands `xhslink.com` / `xhslink.cn` short links via a single-hop redirect client without
+/// following into `/login`, so the real `xiaohongshu.com` note URL can be requested with cookies.
+async fn resolve_short_link_if_needed(raw_url: &str, proxy: &str) -> String {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return raw_url.to_string();
+    };
+    let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return raw_url.to_string();
+    };
+    if !is_xhs_short_host(&host) {
+        return raw_url.to_string();
+    }
+
+    let Ok(client) = crate::transfer::build_no_redirect_http_client(proxy, XHS_USER_AGENT) else {
+        return raw_url.to_string();
+    };
+
+    let mut current = raw_url.to_string();
+    for _ in 0..5 {
+        let Ok(resp) = client.get(&current).send().await else {
+            break;
+        };
+        if !resp.status().is_redirection() {
+            break;
+        }
+        let Some(loc) = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+        else {
+            break;
+        };
+        let next = match Url::parse(&current).and_then(|base| base.join(loc)) {
+            Ok(joined) => joined.to_string(),
+            Err(_) => loc.to_string(),
+        };
+        current = next;
+        if let Ok(u) = Url::parse(&current) {
+            if extract_note_id(&u).is_some() {
+                break;
+            }
+        }
+    }
+    current
 }
 
 /// Extracts `window.__INITIAL_STATE__ = {...}` from XiaoHongShu HTML, normalizing JS `undefined`
@@ -587,6 +660,7 @@ mod tests {
             "https://www.xiaohongshu.com/user/profile/5d983816000000000101abd4/{NOTE_ID}"
         )));
         assert!(is_xiaohongshu_url("http://xhslink.com/a/test123"));
+        assert!(is_xiaohongshu_url("https://xhslink.cn/o/4iOtLnCBSLK"));
         assert!(!is_xiaohongshu_url("https://example.com/explore/abc"));
     }
 

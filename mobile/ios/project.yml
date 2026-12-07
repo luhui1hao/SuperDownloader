@@ -9,12 +9,17 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: false
 
 targets:
   SuperDownloader:
     type: application
     platform: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.luhui.superdownloader.dev
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     sources:
       - path: App
       - path: Shared
@@ -22,28 +27,30 @@ targets:
     dependencies:
       - framework: Frameworks/SuperDownloaderCore.xcframework
         embed: false
-      - target: ShareExtension
-        embed: true
+      # Temporarily disabled while verifying free Personal Team provisioning on device
+      # - target: ShareExtension
+      #   embed: true
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: SuperDownloader
         CFBundleShortVersionString: "0.2.5"
         CFBundleVersion: "1"
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         NSPhotoLibraryAddUsageDescription: "SuperDownloader needs permission to save downloaded videos and photos to your Photos library."
         CFBundleURLTypes:
           - CFBundleURLSchemes:
               - superdownloader
-    entitlements:
-      path: App/SuperDownloader.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.luhui.superdownloader
+    # Note: App Groups requires a paid Apple Developer Program account.
+    # Re-enable entitlements below when signing with a paid team to share login cookies with ShareExtension.
 
   ShareExtension:
     type: app-extension
     platform: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.luhui.superdownloader.dev.ShareExtension
     sources:
       - path: ShareExtension
       - path: Shared
@@ -65,8 +72,11 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
-    entitlements:
-      path: ShareExtension/ShareExtension.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.luhui.superdownloader
+
+schemes:
+  SuperDownloader:
+    build:
+      targets:
+        SuperDownloader: all
+    run:
+      config: Debug

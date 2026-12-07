@@ -3,7 +3,8 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use tauri_app_lib::browser_cookies::CookieSite;
 use tauri_app_lib::extension_ipc::{
-    self, DirectMediaItem, ExtensionTaskSummary, OpenUrlDelivery, QuickDownloadDelivery,
+    self, DirectMediaItem, ExtensionTaskSummary, FileDownloadDelivery, OpenUrlDelivery,
+    QuickDownloadDelivery,
 };
 
 const EXTENSION_ID: &str = "ddbacnjabnldknjepmocklfbheeogbim";
@@ -21,6 +22,10 @@ struct BridgeRequest {
     title: Option<String>,
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    referer: Option<String>,
+    #[serde(default)]
+    filename: Option<String>,
     #[serde(default)]
     direct_media: Option<Vec<DirectMediaItem>>,
     #[serde(default)]
@@ -148,6 +153,7 @@ fn handle_payload(payload: &[u8], host_executable: &std::path::Path) -> BridgeRe
                 url,
                 request.title,
                 request.source,
+                request.referer,
                 request.direct_media,
                 host_executable,
             ) {
@@ -177,6 +183,34 @@ fn handle_payload(payload: &[u8], host_executable: &std::path::Path) -> BridgeRe
                     ok: true,
                     message: Some("已在后台启动 SuperDownloader 并开始下载".to_string()),
                     status: Some("launched".to_string()),
+                    app_running: Some(false),
+                    version: None,
+                    task_id: None,
+                    active_count: None,
+                    tasks: None,
+                },
+                Err(error) => BridgeResponse::err(error),
+            }
+        }
+        "downloadFile" => {
+            let Some(url) = request.url.as_deref() else {
+                return BridgeResponse::err("缺少要下载的文件链接");
+            };
+            match extension_ipc::dispatch_file_download(url, request.filename) {
+                Ok(FileDownloadDelivery::QueuedInRunningApp { task_id }) => BridgeResponse {
+                    ok: true,
+                    message: Some("已由 SuperDownloader 接管下载".to_string()),
+                    status: Some("queued".to_string()),
+                    app_running: Some(true),
+                    version: None,
+                    task_id,
+                    active_count: Some(1),
+                    tasks: None,
+                },
+                Ok(FileDownloadDelivery::AppNotRunning) => BridgeResponse {
+                    ok: false,
+                    message: Some("SuperDownloader 未运行，保留浏览器原下载".to_string()),
+                    status: Some("offline".to_string()),
                     app_running: Some(false),
                     version: None,
                     task_id: None,

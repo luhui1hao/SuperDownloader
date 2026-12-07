@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { groupTasks } from "@/lib/taskGroups";
 import { useDownloadStore } from "@/stores/downloadStore";
+import { useT } from "@/lib/i18n";
 import { TaskItem } from "./TaskItem";
 import { TaskGroupItem } from "./TaskGroupItem";
 import { ClearInvalidRecordsButton } from "./ClearInvalidRecordsButton";
@@ -42,6 +43,7 @@ const STATUS_FILTERS: ReadonlyArray<{
 ];
 
 export function History() {
+  const { t } = useT();
   const { tasks, clearHistory } = useDownloadStore();
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] =
@@ -96,8 +98,8 @@ export function History() {
         <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-secondary text-muted-foreground">
           <HistoryIcon size={24} strokeWidth={1.6} />
         </div>
-        <p className="font-editorial text-base font-medium text-foreground">暂无下载记录</p>
-        <p className="mt-1.5 text-xs text-muted-foreground">完成、失败或取消的任务会显示在这里</p>
+        <p className="font-editorial text-base font-medium text-foreground">{t("history.emptyTitle")}</p>
+        <p className="mt-1.5 text-xs text-muted-foreground">{t("history.emptySubtitle")}</p>
       </div>
     );
   }
@@ -116,7 +118,7 @@ export function History() {
               <HistoryIcon size={16} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold">下载历史</h2>
+              <h2 className="text-sm font-semibold">{t("history.title")}</h2>
               <p className="text-xs text-muted-foreground">
                 共 {counts.total} 条 · 当前显示 {historyTasks.length} 条
               </p>
@@ -156,7 +158,7 @@ export function History() {
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索标题、来源链接或保存路径"
+              placeholder={t("history.searchPlaceholder")}
               aria-label="搜索下载历史"
               className="h-9 w-full rounded-md border bg-background pl-9 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20"
             />

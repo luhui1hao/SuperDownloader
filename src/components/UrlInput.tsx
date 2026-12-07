@@ -1,13 +1,15 @@
 import { useRef, useState } from "react";
-import { ArrowRight, ClipboardPaste, FileKey, Link, Loader2, LogIn, X } from "lucide-react";
+import { ArrowRight, ClipboardPaste, FileKey, Link, ListPlus, Loader2, LogIn, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { detectPlatform, isValidUrl, supportsChromeSessionBridge } from "@/lib/platform";
-import { extractFirstUrl, readClipboardUrl, writeClipboardText } from "@/lib/clipboard";
+import { extractAllUrls, extractFirstUrl, readClipboardUrl, writeClipboardText } from "@/lib/clipboard";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function UrlInput() {
+  const { t } = useT();
   const inputRef = useRef<HTMLInputElement>(null);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [bridgeDirectory, setBridgeDirectory] = useState<string | null>(null);
@@ -20,6 +22,7 @@ export function UrlInput() {
     parseError,
     authRequiredUrl,
     clearVideoInfo,
+    openBatchImport,
   } = useDownloadStore();
 
   const trimmedInput = url.trim();
@@ -55,7 +58,15 @@ export function UrlInput() {
 
   const handleInputPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
     const pasted = event.clipboardData.getData("text");
-    if (!pasted || isValidUrl(pasted.trim())) return;
+    if (!pasted) return;
+    const allUrls = extractAllUrls(pasted);
+    if (allUrls.length > 1) {
+      event.preventDefault();
+      setClipboardError(null);
+      openBatchImport(allUrls, "media");
+      return;
+    }
+    if (isValidUrl(pasted.trim())) return;
     const candidate = extractFirstUrl(pasted);
     if (!candidate || !isValidUrl(candidate)) return;
     event.preventDefault();
@@ -121,7 +132,7 @@ export function UrlInput() {
               clearVideoInfo();
               setUrl(event.target.value);
             }}
-            placeholder="粘贴视频/图片链接，支持 YouTube、B站、Instagram、X 等 1800+ 网站..."
+            placeholder={t("url.placeholder")}
             className="w-full min-w-0 bg-transparent py-2.5 pl-2.5 pr-2 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
           />
           {platform && valid && !isParsing && (
@@ -147,10 +158,20 @@ export function UrlInput() {
 
         <button
           type="button"
+          onClick={() => openBatchImport(resolvedUrl && valid ? [resolvedUrl] : [], "media")}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          title={t("url.batchImport")}
+          aria-label={t("url.batchImport")}
+        >
+          <ListPlus size={17} />
+        </button>
+
+        <button
+          type="button"
           onClick={handlePaste}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          title="从剪贴板粘贴"
-          aria-label="从剪贴板粘贴"
+          title={t("url.paste")}
+          aria-label={t("url.paste")}
         >
           <ClipboardPaste size={17} />
         </button>
@@ -159,8 +180,8 @@ export function UrlInput() {
           type="submit"
           disabled={!valid || isParsing}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground/50"
-          title="解析链接"
-          aria-label="解析链接"
+          title={t("url.parse")}
+          aria-label={t("url.parse")}
         >
           {isParsing ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={17} />}
         </button>

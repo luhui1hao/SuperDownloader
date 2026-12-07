@@ -27,13 +27,14 @@ struct MobileDownloadTask: Identifiable {
 
 @MainActor
 final class DownloadCoordinator: ObservableObject {
+    @Published var inputUrl = ""
     @Published var parsedCollection: FfiMediaCollection?
     @Published var isParsing = false
     @Published var parseError: String?
     @Published var tasks: [MobileDownloadTask] = []
     @Published var proxy: String {
         didSet {
-            UserDefaults(suiteName: IosPlatformBridge.appGroupId)?.set(proxy, forKey: "sd_proxy")
+            IosPlatformBridge.sharedDefaults.set(proxy, forKey: "sd_proxy")
             Task { await client.setProxy(proxy: proxy) }
         }
     }
@@ -42,7 +43,7 @@ final class DownloadCoordinator: ObservableObject {
     private let client: SdClient
 
     init() {
-        let savedProxy = UserDefaults(suiteName: IosPlatformBridge.appGroupId)?.string(forKey: "sd_proxy") ?? ""
+        let savedProxy = IosPlatformBridge.sharedDefaults.string(forKey: "sd_proxy") ?? ""
         self.proxy = savedProxy
         self.client = SdClient(bridge: bridge)
         if !savedProxy.isEmpty {
@@ -63,7 +64,7 @@ final class DownloadCoordinator: ObservableObject {
             let collection = try await client.parseUrl(url: trimmed)
             parsedCollection = collection
         } catch {
-            parseError = error.localizedDescription
+            parseError = Self.readableError(error)
         }
     }
 
@@ -155,7 +156,7 @@ final class DownloadCoordinator: ObservableObject {
                 updateTask(taskId) { $0.state = .cancelled }
             } catch {
                 try? FileManager.default.removeItem(at: primaryPath)
-                updateTask(taskId) { $0.state = .failed(error.localizedDescription) }
+                updateTask(taskId) { $0.state = .failed(Self.readableError(error)) }
             }
         }
     }
@@ -175,6 +176,21 @@ final class DownloadCoordinator: ObservableObject {
     private func updateTask(_ id: String, mutate: (inout MobileDownloadTask) -> Void) {
         guard let idx = tasks.firstIndex(where: { $0.id == id }) else { return }
         mutate(&tasks[idx])
+    }
+
+    private static func readableError(_ error: Error) -> String {
+        if let ffiError = error as? FfiError {
+            switch ffiError {
+            case .InvalidUrl(let reason): return reason
+            case .Unsupported(let reason): return reason
+            case .Network(let reason): return reason
+            case .AuthRequired(let reason): return reason
+            case .Parse(let reason): return reason
+            case .Io(let reason): return reason
+            case .Cancelled: return "已取消"
+            }
+        }
+        return error.localizedDescription
     }
 }
 

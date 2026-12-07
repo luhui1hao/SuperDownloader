@@ -8,6 +8,7 @@ struct SuperDownloaderApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(coordinator)
+                .tint(SdColors.primary)
                 .onOpenURL { url in
                     handleDeepLink(url)
                 }
@@ -20,6 +21,7 @@ struct SuperDownloaderApp: App {
               let target = components.queryItems?.first(where: { $0.name == "url" })?.value else {
             return
         }
+        coordinator.inputUrl = target
         Task {
             await coordinator.parse(url: target)
         }

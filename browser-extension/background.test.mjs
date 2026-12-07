@@ -279,7 +279,8 @@ test('handles quickDownload silently and updates toolbar badge from getTasks', a
   });
   assert.equal(quickRes.ok, true);
   assert.equal(quickRes.status, 'queued');
-  assert.equal(messages[0].kind, 'quickDownload');
+  assert.equal(messages[0].kind, 'bilibiliCookies');
+  assert.equal(messages[1].kind, 'quickDownload');
   assert.equal(badgeTexts.at(-1), '1');
 
   const tasksRes = await new Promise((resolve) => {
@@ -380,4 +381,222 @@ test('forwards validated X directMedia without blocking cookie sync and records 
   });
   assert.equal(downloaded.ok, true);
   assert.deepEqual(Array.from(downloaded.postIds), ['1890123456']);
+});
+
+test('syncs Bilibili, Douyin, and Xiaohongshu session cookies with strict allowlists', async () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.host_permissions.includes('https://*.bilibili.com/*'));
+  assert.ok(manifest.host_permissions.includes('https://*.douyin.com/*'));
+  assert.ok(manifest.host_permissions.includes('https://*.xiaohongshu.com/*'));
+
+  const instance = bridge((domain) => {
+    if (domain === 'bilibili.com') {
+      return [
+        cookie('.bilibili.com', 'SESSDATA'),
+        cookie('.bilibili.com', 'buvid3'),
+        cookie('.bilibili.com', 'ignored_tracker'),
+        cookie('.bilibili.com.evil.example', 'SESSDATA'),
+      ];
+    }
+    if (domain === 'douyin.com') {
+      return [
+        cookie('.douyin.com', 'sessionid'),
+        cookie('.douyin.com', 'ttwid'),
+        cookie('.douyin.com', 'noise_cookie'),
+      ];
+    }
+    if (domain === 'xiaohongshu.com') {
+      return [
+        cookie('.xiaohongshu.com', 'web_session'),
+        cookie('.xiaohongshu.com', 'a1'),
+        cookie('.xiaohongshu.com', 'unrelated'),
+      ];
+    }
+    return [];
+  });
+
+  await instance.sync();
+  const bili = instance.messages.find((m) => m.kind === 'bilibiliCookies');
+  const douyin = instance.messages.find((m) => m.kind === 'douyinCookies');
+  const xhs = instance.messages.find((m) => m.kind === 'xiaohongshuCookies');
+  assert.deepEqual(Array.from(bili.cookies, (c) => c.name).sort(), ['SESSDATA', 'buvid3']);
+  assert.deepEqual(Array.from(douyin.cookies, (c) => c.name).sort(), ['sessionid', 'ttwid']);
+  assert.deepEqual(Array.from(xhs.cookies, (c) => c.name).sort(), ['a1', 'web_session']);
+});
+
+test('takes over large browser downloads only when threshold met and desktop app accepts', async () => {
+  const messages = [];
+  const cancelledIds = [];
+  const erasedIds = [];
+  const events = {};
+  const storageData = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  let desktopRunning = true;
+
+  const chrome = {
+    cookies: { getAll: async () => [], onChanged: listener('cookieChanged') },
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: storageData[key] }),
+        set: async (obj) => { Object.assign(storageData, obj); },
+      },
+    },
+    downloads: {
+      onCreated: listener('downloadCreated'),
+      cancel: async (id) => { cancelledIds.push(id); },
+      erase: async ({ id }) => { erasedIds.push(id); },
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        messages.push(message);
+        if (message.kind === 'downloadFile') {
+          return desktopRunning
+            ? { ok: true, status: 'queued', taskId: 'file-100' }
+            : { ok: false, status: 'offline', appRunning: false };
+        }
+        return { ok: true };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  // Small file (< 50 MB default) is ignored
+  const smallResult = await vm.runInContext(
+    `handleDownloadCreated({ id: 1, url: 'https://cdn.example.com/small.zip', fileSize: 5 * 1024 * 1024 })`,
+    context
+  );
+  assert.equal(smallResult.takenOver, false);
+  assert.equal(messages.length, 0);
+
+  // Large file (>= 50 MB) is handed off and cancelled in Chrome
+  const largeResult = await vm.runInContext(
+    `handleDownloadCreated({ id: 2, finalUrl: 'https://cdn.example.com/ubuntu.iso', filename: '/tmp/ubuntu.iso', fileSize: 120 * 1024 * 1024 })`,
+    context
+  );
+  assert.equal(largeResult.takenOver, true);
+  assert.equal(largeResult.taskId, 'file-100');
+  assert.equal(messages.at(-1).kind, 'downloadFile');
+  assert.equal(messages.at(-1).filename, 'ubuntu.iso');
+  assert.deepEqual(cancelledIds, [2]);
+  assert.deepEqual(erasedIds, [2]);
+
+  // When desktop app is offline, browser download is left intact
+  desktopRunning = false;
+  const offlineResult = await vm.runInContext(
+    `handleDownloadCreated({ id: 3, url: 'https://cdn.example.com/archive.tar.gz', fileSize: 80 * 1024 * 1024 })`,
+    context
+  );
+  assert.equal(offlineResult.takenOver, false);
+  assert.deepEqual(cancelledIds, [2]);
+});
+
+test('sniffs HLS/MP4 media streams per tab, filters segments, and forwards Referer', async () => {
+  const messages = [];
+  const events = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const chrome = {
+    cookies: { getAll: async () => [], onChanged: listener('cookieChanged') },
+    webRequest: {
+      onBeforeSendHeaders: listener('beforeSendHeaders'),
+      onHeadersReceived: listener('headersReceived'),
+    },
+    tabs: {
+      onActivated: listener('tabActivated'),
+      onRemoved: listener('tabRemoved'),
+      onUpdated: listener('tabUpdated'),
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        messages.push(message);
+        return { ok: true, status: 'queued', taskId: 'stream-1' };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  // Sniff an m3u8 manifest with Referer
+  events.beforeSendHeaders({
+    tabId: 42,
+    requestId: 'req-1',
+    url: 'https://video.example.com/live/master.m3u8?token=abc',
+    requestHeaders: [{ name: 'Referer', value: 'https://site.example.com/watch/1' }],
+  });
+  // Segment (.ts) and YouTube internal videoplayback must be ignored
+  events.beforeSendHeaders({
+    tabId: 42,
+    requestId: 'req-2',
+    url: 'https://video.example.com/live/seg-001.ts',
+    requestHeaders: [],
+  });
+  events.beforeSendHeaders({
+    tabId: 42,
+    requestId: 'req-3',
+    url: 'https://rr1---sn.googlevideo.com/videoplayback?id=123',
+    requestHeaders: [],
+  });
+  // Small MP4 preview (< 512 KB) via headers must be ignored, large MP4 accepted
+  events.headersReceived({
+    tabId: 42,
+    requestId: 'req-4',
+    url: 'https://cdn.example.com/thumb.mp4',
+    responseHeaders: [
+      { name: 'Content-Type', value: 'video/mp4' },
+      { name: 'Content-Length', value: '102400' },
+    ],
+  });
+  events.headersReceived({
+    tabId: 42,
+    requestId: 'req-5',
+    url: 'https://cdn.example.com/full-movie.mp4',
+    initiator: 'https://site.example.com',
+    responseHeaders: [
+      { name: 'Content-Type', value: 'video/mp4' },
+      { name: 'Content-Length', value: String(15 * 1024 * 1024) },
+    ],
+  });
+
+  const sniffed = await new Promise((resolve) => {
+    events.message({ type: 'getSniffedStreams', tabId: 42 }, {}, resolve);
+  });
+  assert.equal(sniffed.ok, true);
+  assert.equal(sniffed.streams.length, 2);
+  const hls = sniffed.streams.find((s) => s.streamType === 'HLS');
+  assert.equal(hls.name, 'master.m3u8');
+  assert.equal(hls.referer, 'https://site.example.com/watch/1');
+
+  // Downloading the sniffed stream forwards referer to native host
+  const dlRes = await new Promise((resolve) => {
+    events.message(
+      {
+        type: 'quickDownload',
+        url: hls.url,
+        title: 'Lesson 1',
+        source: 'stream-sniffer',
+        referer: hls.referer,
+      },
+      {},
+      resolve
+    );
+  });
+  assert.equal(dlRes.ok, true);
+  assert.equal(messages.at(-1).kind, 'quickDownload');
+  assert.equal(messages.at(-1).referer, 'https://site.example.com/watch/1');
+
+  // Closing the tab cleans up sniffed streams
+  events.tabRemoved(42);
+  const afterClose = await new Promise((resolve) => {
+    events.message({ type: 'getSniffedStreams', tabId: 42 }, {}, resolve);
+  });
+  assert.equal(afterClose.streams.length, 0);
 });

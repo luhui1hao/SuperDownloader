@@ -5,6 +5,39 @@ import { listen } from "@tauri-apps/api/event";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { isTerminalTask } from "@/lib/taskFilters";
 import { supportsChromeSessionBridge } from "@/lib/platform";
+import { DEFAULT_MEDIA_DOWNLOAD_OPTIONS } from "@/lib/mediaOptions";
+import { applyTheme, normalizeThemeMode, type ThemeMode } from "@/lib/theme";
+import { cacheLocale, normalizeLocale, type Locale } from "@/lib/i18n";
+
+export interface SubtitleTrack {
+  lang: string;
+  name: string;
+  is_auto: boolean;
+}
+
+export type SubtitleMode = "none" | "sidecar" | "embed";
+
+export type AudioExtractFormat = "none" | "mp3" | "m4a" | "flac";
+
+export interface MediaDownloadOptions {
+  prefer_compatible_mp4: boolean;
+  audio_format: AudioExtractFormat;
+  subtitle_mode: SubtitleMode;
+  subtitle_langs: string[];
+  include_auto_subtitles: boolean;
+  clip_start?: string;
+  clip_end?: string;
+  sponsorblock_remove?: boolean;
+}
+
+export interface PlaylistItemPreview {
+  index: number;
+  title: string;
+  url: string;
+  thumbnail: string | null;
+  duration: number | null;
+  media_type: "Video" | "Image";
+}
 
 export interface VideoFormat {
   format_id: string;
@@ -28,6 +61,7 @@ export interface VideoInfo {
   playlist_url: string | null;
   playlist_title: string | null;
   formats: VideoFormat[];
+  subtitles?: SubtitleTrack[];
   media_type: "Video" | "Image";
   is_playlist: boolean;
   playlist_count: number | null;
@@ -85,6 +119,7 @@ export interface DownloadTask {
   fragments?: FragmentProgress;
   temp_filepath: string | null;
   aria2_gid: string | null;
+  options?: MediaDownloadOptions;
 }
 
 export interface DownloadProgress {
@@ -110,6 +145,47 @@ export interface AppConfig {
   proxy: string;
   preferred_browser: string;
   auto_update_ytdlp: boolean;
+  speed_limit_kbps?: number;
+  organize_mode?: string;
+  theme?: ThemeMode;
+  close_to_tray?: boolean;
+  notify_on_complete?: boolean;
+  language?: Locale;
+  clipboard_watch?: boolean;
+  torrent_engine_preference?: "auto" | "aria2" | "qbittorrent";
+}
+
+export interface Subscription {
+  id: string;
+  url: string;
+  title: string;
+  thumbnail: string | null;
+  enabled: boolean;
+  check_interval_minutes: number;
+  format_id: string;
+  options: MediaDownloadOptions;
+  seen_ids: string[];
+  last_checked_at: number | null;
+  last_error: string | null;
+  total_downloaded: number;
+  created_at: number;
+}
+
+export interface SubscriptionCheckResult {
+  subscription_id: string;
+  title: string;
+  new_items_queued: number;
+  error: string | null;
+}
+
+export interface MultiUrlDownloadResult {
+  started: number;
+  failed: string[];
+}
+
+export interface PendingBatchImport {
+  urls: string[];
+  mode: "media" | "file";
 }
 
 export type AppUpdateResult =
@@ -144,6 +220,7 @@ interface DownloadState {
 
   // Download tasks
   tasks: DownloadTask[];
+  subscriptions: Subscription[];
 
   // Config
   config: AppConfig | null;
@@ -151,9 +228,13 @@ interface DownloadState {
 
   // UI state
   selectedFormat: string;
+  downloadOptions: MediaDownloadOptions;
+  pendingBatchImport: PendingBatchImport | null;
 
   // Actions
   setInputUrl: (url: string) => void;
+  openBatchImport: (urls: string[], mode?: "media" | "file") => void;
+  closeBatchImport: () => void;
   handleBrowserOpenUrl: (request: BrowserUrlRequest) => Promise<void>;
   initBrowserExtensionListener: () => Promise<() => void>;
   parseUrl: (
@@ -162,11 +243,32 @@ interface DownloadState {
     cookieFile?: string
   ) => Promise<void>;
   cancelParse: () => Promise<void>;
-  startDownload: (url: string, formatId: string) => Promise<void>;
-  startBatchDownload: (url: string, formatId: string) => Promise<void>;
-  startImageDownload: (all: boolean) => Promise<void>;
+  fetchPlaylistItems: () => Promise<PlaylistItemPreview[]>;
+  startDownload: (
+    url: string,
+    formatId: string,
+    options?: MediaDownloadOptions
+  ) => Promise<void>;
+  startBatchDownload: (
+    url: string,
+    formatId: string,
+    selectedIndices?: number[],
+    options?: MediaDownloadOptions
+  ) => Promise<void>;
+  startImageDownload: (all: boolean, selectedIndices?: number[]) => Promise<void>;
   startFileDownload: (url: string, filename?: string) => Promise<void>;
   startTorrentDownload: (magnet: string) => Promise<void>;
+  startTorrentFileDownload: (torrentPath: string) => Promise<void>;
+  startMultiUrlDownload: (
+    urls: string[],
+    mode?: "media" | "file",
+    options?: MediaDownloadOptions
+  ) => Promise<MultiUrlDownloadResult>;
+  readTextFileUrls: (path: string) => Promise<string[]>;
+  pauseAllFileDownloads: () => Promise<number>;
+  resumeAllFileDownloads: () => Promise<number>;
+  cancelAllActiveMediaTasks: () => Promise<number>;
+  retryAllFailedTasks: (scope: "media" | "file") => Promise<number>;
   pauseFileDownload: (taskId: string) => Promise<void>;
   resumeFileDownload: (taskId: string) => Promise<void>;
   cancelFileDownload: (taskId: string) => Promise<void>;
@@ -189,9 +291,25 @@ interface DownloadState {
   loadConfig: () => Promise<void>;
   loadAppVersion: () => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
+  setThemeMode: (theme: ThemeMode) => Promise<void>;
+  setLanguageMode: (language: Locale) => Promise<void>;
+  getTaskDiagnostics: (taskId: string) => Promise<string>;
+  loadSubscriptions: () => Promise<void>;
+  addSubscription: (
+    url: string,
+    checkIntervalMinutes: number,
+    downloadLatestCount: number,
+    options?: MediaDownloadOptions
+  ) => Promise<Subscription>;
+  removeSubscription: (id: string) => Promise<void>;
+  toggleSubscription: (id: string, enabled: boolean) => Promise<void>;
+  checkSubscription: (id: string) => Promise<SubscriptionCheckResult>;
+  checkAllSubscriptions: () => Promise<SubscriptionCheckResult[]>;
   updateYtdlp: () => Promise<string>;
   installAppUpdate: (onProgress?: (message: string) => void) => Promise<AppUpdateResult>;
   setSelectedFormat: (format: string) => void;
+  setDownloadOptions: (patch: Partial<MediaDownloadOptions>) => void;
+  resetDownloadOptions: () => void;
   clearVideoInfo: () => void;
   initProgressListener: () => Promise<() => void>;
 }
@@ -260,11 +378,17 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   parseError: null,
   authRequiredUrl: null,
   tasks: [],
+  subscriptions: [],
   config: null,
   appVersion: null,
   selectedFormat: "best",
+  downloadOptions: { ...DEFAULT_MEDIA_DOWNLOAD_OPTIONS },
+  pendingBatchImport: null,
 
   setInputUrl: (url: string) => set({ inputUrl: url }),
+  openBatchImport: (urls: string[], mode: "media" | "file" = "media") =>
+    set({ pendingBatchImport: { urls, mode } }),
+  closeBatchImport: () => set({ pendingBatchImport: null }),
 
   handleBrowserOpenUrl: async (request: BrowserUrlRequest) => {
     const trimmedUrl = request?.url?.trim();
@@ -348,6 +472,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
         videoInfo: info,
         isParsing: false,
         selectedFormat,
+        downloadOptions: { ...DEFAULT_MEDIA_DOWNLOAD_OPTIONS },
         config:
           browser && get().config
             ? { ...get().config!, preferred_browser: browser }
@@ -422,16 +547,36 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     }
   },
 
-  startDownload: async (url: string, formatId: string) => {
+  fetchPlaylistItems: async () => {
+    const { videoInfo } = get();
+    if (!videoInfo) {
+      throw new Error("当前没有已解析的媒体链接");
+    }
+    const targetUrl = videoInfo.playlist_url || videoInfo.webpage_url;
+    return invoke<PlaylistItemPreview[]>("fetch_playlist_items", {
+      url: targetUrl,
+      browser: videoInfo.browser_used || null,
+      browserCookieFile: videoInfo.browser_cookie_file || null,
+      fallbackTitle: videoInfo.playlist_title || videoInfo.title || null,
+      fallbackThumbnail: videoInfo.thumbnail || null,
+      playlistCount: videoInfo.playlist_count ?? null,
+      mediaType: videoInfo.media_type,
+    });
+  },
+
+  startDownload: async (url: string, formatId: string, options?: MediaDownloadOptions) => {
     try {
-      const { videoInfo } = get();
+      const { videoInfo, downloadOptions } = get();
+      const resolvedOptions = options ?? downloadOptions;
       await invoke<string>("start_download", {
         url,
         formatId,
         title: videoInfo?.title || null,
+        uploader: videoInfo?.uploader || null,
         thumbnail: videoInfo?.thumbnail || null,
         browser: videoInfo?.browser_used || null,
         browserCookieFile: videoInfo?.browser_cookie_file || null,
+        options: resolvedOptions,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -447,19 +592,29 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     await invoke("cancel_parse", { requestId });
   },
 
-  startBatchDownload: async (url: string, formatId: string) => {
+  startBatchDownload: async (
+    url: string,
+    formatId: string,
+    selectedIndices?: number[],
+    options?: MediaDownloadOptions
+  ) => {
     try {
-      const { videoInfo } = get();
+      const { videoInfo, downloadOptions } = get();
+      const resolvedOptions = options ?? downloadOptions;
       await invoke<string[]>("start_batch_download", {
         url,
         formatId,
         title: videoInfo
           ? videoInfo.playlist_title || videoInfo.title
           : null,
+        uploader: videoInfo?.uploader || null,
         thumbnail: videoInfo?.thumbnail || null,
         browser: videoInfo?.browser_used || null,
         browserCookieFile: videoInfo?.browser_cookie_file || null,
         playlistCount: videoInfo?.playlist_count ?? null,
+        selectedIndices:
+          selectedIndices && selectedIndices.length > 0 ? selectedIndices : null,
+        options: resolvedOptions,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -469,7 +624,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     }
   },
 
-  startImageDownload: async (all: boolean) => {
+  startImageDownload: async (all: boolean, selectedIndices?: number[]) => {
     try {
       const { videoInfo } = get();
       if (!videoInfo || videoInfo.media_type !== "Image") {
@@ -478,12 +633,15 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       await invoke<string[]>("start_image_download", {
         url: videoInfo.playlist_url || videoInfo.webpage_url,
         title: videoInfo.title || null,
+        uploader: videoInfo.uploader || null,
         thumbnail: videoInfo.thumbnail || null,
         browser: videoInfo.browser_used || null,
         browserCookieFile: videoInfo.browser_cookie_file || null,
         currentIndex: videoInfo.current_index || 1,
         playlistCount: videoInfo.playlist_count || 1,
         all,
+        selectedIndices:
+          selectedIndices && selectedIndices.length > 0 ? selectedIndices : null,
       });
       await get().refreshTasks();
     } catch (e) {
@@ -514,6 +672,58 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       const error = e instanceof Error ? e.message : String(e);
       throw new Error(error);
     }
+  },
+
+  startTorrentFileDownload: async (torrentPath: string) => {
+    try {
+      await invoke<string>("start_torrent_file_download", { torrentPath });
+      await get().refreshTasks();
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      throw new Error(error);
+    }
+  },
+
+  startMultiUrlDownload: async (urls, mode = "media", options) => {
+    try {
+      const result = await invoke<MultiUrlDownloadResult>("start_multi_url_download", {
+        urls,
+        formatId: get().config?.default_format || "best",
+        options: options ?? DEFAULT_MEDIA_DOWNLOAD_OPTIONS,
+        mode,
+      });
+      await get().refreshTasks();
+      return result;
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      throw new Error(error);
+    }
+  },
+
+  readTextFileUrls: async (path: string) => invoke<string[]>("read_text_file_urls", { path }),
+
+  pauseAllFileDownloads: async () => {
+    const count = await invoke<number>("pause_all_file_downloads");
+    await get().refreshTasks();
+    return count;
+  },
+
+  resumeAllFileDownloads: async () => {
+    const count = await invoke<number>("resume_all_file_downloads");
+    await get().refreshTasks();
+    return count;
+  },
+
+  cancelAllActiveMediaTasks: async () => {
+    const count = await invoke<number>("cancel_all_active_media_tasks");
+    await get().refreshTasks();
+    return count;
+  },
+
+  retryAllFailedTasks: async (scope) => {
+    const count = await invoke<number>("retry_all_failed_tasks", { scope });
+    await get().refreshTasks();
+    return count;
   },
 
   pauseFileDownload: async (taskId: string) => {
@@ -638,6 +848,8 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   loadConfig: async () => {
     try {
       const config = await invoke<AppConfig>("get_config");
+      applyTheme(normalizeThemeMode(config.theme));
+      cacheLocale(normalizeLocale(config.language));
       set({ config });
     } catch (e) {
       console.error("Failed to load config:", e);
@@ -647,11 +859,109 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   saveConfig: async (config: AppConfig) => {
     try {
       await invoke("set_config", { config });
+      applyTheme(normalizeThemeMode(config.theme));
+      cacheLocale(normalizeLocale(config.language));
       set({ config });
     } catch (e) {
       console.error("Failed to save config:", e);
       throw e;
     }
+  },
+
+  setThemeMode: async (theme: ThemeMode) => {
+    applyTheme(theme);
+    const current = get().config;
+    if (!current) return;
+    const nextConfig: AppConfig = { ...current, theme };
+    set({ config: nextConfig });
+    try {
+      await invoke("set_config", { config: nextConfig });
+    } catch (e) {
+      console.error("Failed to persist theme:", e);
+    }
+  },
+
+  setLanguageMode: async (language: Locale) => {
+    cacheLocale(language);
+    const current = get().config;
+    if (!current) return;
+    const nextConfig: AppConfig = { ...current, language };
+    set({ config: nextConfig });
+    try {
+      await invoke("set_config", { config: nextConfig });
+    } catch (e) {
+      console.error("Failed to persist language:", e);
+    }
+  },
+
+  getTaskDiagnostics: async (taskId: string) =>
+    invoke<string>("get_task_diagnostics", { taskId }),
+
+  loadSubscriptions: async () => {
+    try {
+      const subscriptions = await invoke<Subscription[]>("list_subscriptions");
+      set({ subscriptions });
+    } catch (e) {
+      console.error("Failed to load subscriptions:", e);
+    }
+  },
+
+  addSubscription: async (
+    url: string,
+    checkIntervalMinutes: number,
+    downloadLatestCount: number,
+    options?: MediaDownloadOptions
+  ) => {
+    const created = await invoke<Subscription>("add_subscription", {
+      url,
+      checkIntervalMinutes,
+      downloadLatestCount,
+      options: options ?? DEFAULT_MEDIA_DOWNLOAD_OPTIONS,
+    });
+    await get().loadSubscriptions();
+    if (downloadLatestCount > 0) {
+      await get().refreshTasks();
+    }
+    return created;
+  },
+
+  removeSubscription: async (id: string) => {
+    await invoke("remove_subscription", { id });
+    set((state) => ({
+      subscriptions: state.subscriptions.filter((item) => item.id !== id),
+    }));
+  },
+
+  toggleSubscription: async (id: string, enabled: boolean) => {
+    const updated = await invoke<Subscription>("toggle_subscription", {
+      id,
+      enabled,
+    });
+    set((state) => ({
+      subscriptions: state.subscriptions.map((item) =>
+        item.id === id ? updated : item
+      ),
+    }));
+  },
+
+  checkSubscription: async (id: string) => {
+    const result = await invoke<SubscriptionCheckResult>("check_subscription", {
+      id,
+    });
+    await get().loadSubscriptions();
+    if (result.new_items_queued > 0) {
+      await get().refreshTasks();
+    }
+    return result;
+  },
+
+  checkAllSubscriptions: async () => {
+    const results = await invoke<SubscriptionCheckResult[]>("check_all_subscriptions");
+    await get().loadSubscriptions();
+    if (results.some((item) => item.new_items_queued > 0)) {
+      await get().refreshTasks();
+    }
+    return results;
   },
 
   loadAppVersion: async () => {
@@ -748,6 +1058,14 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
 
   setSelectedFormat: (format: string) => set({ selectedFormat: format }),
 
+  setDownloadOptions: (patch: Partial<MediaDownloadOptions>) =>
+    set((state) => ({
+      downloadOptions: { ...state.downloadOptions, ...patch },
+    })),
+
+  resetDownloadOptions: () =>
+    set({ downloadOptions: { ...DEFAULT_MEDIA_DOWNLOAD_OPTIONS } }),
+
   clearVideoInfo: () => {
     void get().cancelParse().catch((error) => {
       console.error("Failed to cancel URL parsing:", error);
@@ -757,6 +1075,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       isParsing: false,
       parseError: null,
       authRequiredUrl: null,
+      downloadOptions: { ...DEFAULT_MEDIA_DOWNLOAD_OPTIONS },
     });
   },
 

@@ -1,5 +1,6 @@
 pub mod direct_media;
 pub mod douyin;
+pub mod instagram;
 pub mod reddit;
 pub mod twitter;
 pub mod xiaohongshu;
@@ -79,6 +80,7 @@ impl ExtractorRegistry {
         Self {
             extractors: vec![
                 Box::new(twitter::TwitterExtractor),
+                Box::new(instagram::InstagramExtractor),
                 Box::new(xiaohongshu::XiaohongshuExtractor),
                 Box::new(douyin::DouyinExtractor),
                 Box::new(reddit::RedditExtractor),

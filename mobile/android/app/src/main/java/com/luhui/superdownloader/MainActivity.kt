@@ -4,10 +4,17 @@ import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.os.Message
+import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -44,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONObject
 import com.luhui.superdownloader.ui.BrandLogoMark
 import com.luhui.superdownloader.ui.MediaCollectionCard
 import com.luhui.superdownloader.ui.PlatformPill
@@ -329,7 +338,7 @@ private fun DownloadsWorkspace(
 @Composable
 private fun EmptyGuideCard() {
     val c = SdTheme.colors
-    val supportedPlatforms = listOf("douyin", "xiaohongshu", "twitter", "reddit", "zhihu", "direct")
+    val supportedPlatforms = listOf("douyin", "xiaohongshu", "twitter", "instagram", "reddit", "zhihu", "direct")
 
     Surface(
         color = c.card,
@@ -377,7 +386,7 @@ private fun SettingsWorkspace(
     val proxy by repository.proxy.collectAsState()
     val sites = listOf(
         Triple("抖音", "https://www.douyin.com/", "douyin"),
-        Triple("小红书", "https://www.xiaohongshu.com/", "xiaohongshu"),
+        Triple("小红书", "https://www.xiaohongshu.com/login", "xiaohongshu"),
         Triple("X (Twitter)", "https://x.com/i/flow/login", "twitter"),
         Triple("Instagram", "https://www.instagram.com/accounts/login/", "instagram"),
         Triple("Reddit", "https://www.reddit.com/login/", "reddit"),
@@ -404,8 +413,8 @@ private fun SettingsWorkspace(
                 ) {
                     Column {
                         sites.forEachIndexed { index, (name, url, key) ->
-                            val hasSession = remember(refreshTick, url) {
-                                !CookieManager.getInstance().getCookie(url).isNullOrBlank()
+                            val hasSession = remember(refreshTick, key) {
+                                hasAuthenticatedSession(key)
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -525,12 +534,66 @@ private fun SettingsWorkspace(
     }
 }
 
+private fun hasAuthenticatedSession(platformKey: String): Boolean {
+    val origins = when (platformKey) {
+        "douyin" -> listOf("https://www.douyin.com/", "https://www.iesdouyin.com/")
+        "xiaohongshu" -> listOf("https://www.xiaohongshu.com/")
+        "twitter" -> listOf("https://x.com/", "https://twitter.com/")
+        "instagram" -> listOf("https://www.instagram.com/")
+        "reddit" -> listOf("https://www.reddit.com/")
+        else -> return false
+    }
+    val cookieManager = CookieManager.getInstance()
+    return origins.any { origin ->
+        val raw = cookieManager.getCookie(origin) ?: return@any false
+        raw.split(';').any { entry ->
+            val eqIndex = entry.indexOf('=')
+            if (eqIndex <= 0) return@any false
+            val name = entry.substring(0, eqIndex).trim()
+            val value = entry.substring(eqIndex + 1).trim()
+            isAuthenticatedCookie(platformKey, name, value)
+        }
+    }
+}
+
+private fun isAuthenticatedCookie(platformKey: String, name: String, value: String): Boolean {
+    if (value.isEmpty()) return false
+    return when (platformKey) {
+        "douyin" -> name == "sessionid" || name == "sessionid_ss"
+        // Xiaohongshu sets a guest `web_session` prefixed with `0300` before login;
+        // authenticated sessions use non-guest tokens (e.g. `0400...`).
+        "xiaohongshu" -> name == "web_session" && !value.startsWith("0300")
+        "twitter" -> name == "auth_token"
+        "instagram" -> name == "sessionid"
+        "reddit" -> name == "reddit_session" || (name == "token_v2" && isAuthenticatedRedditToken(value))
+        else -> false
+    }
+}
+
+private fun isAuthenticatedRedditToken(token: String): Boolean {
+    val parts = token.split('.')
+    if (parts.size != 3) return false
+    return runCatching {
+        val payloadBytes = Base64.decode(
+            parts[1],
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
+        val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
+        val exp = json.optLong("exp", 0L)
+        if (exp > 0L && exp <= System.currentTimeMillis() / 1000L) {
+            return false
+        }
+        val sub = json.optString("sub", "").trim().lowercase()
+        sub.isNotEmpty() && sub != "loid" && sub != "loggedout"
+    }.getOrDefault(false)
+}
+
 private fun detectLoginSite(input: String, error: String): Pair<String, String>? {
     val combined = "$input $error".lowercase()
     return when {
         combined.contains("douyin") || combined.contains("抖音") -> "抖音" to "https://www.douyin.com/"
         combined.contains("xiaohongshu") || combined.contains("xhslink") || combined.contains("小红书") ->
-            "小红书" to "https://www.xiaohongshu.com/"
+            "小红书" to "https://www.xiaohongshu.com/login"
         combined.contains("x.com") || combined.contains("twitter.com") || combined.contains("登录 x") ->
             "X" to "https://x.com/i/flow/login"
         combined.contains("reddit") -> "Reddit" to "https://www.reddit.com/login/"
@@ -543,6 +606,56 @@ private fun detectLoginSite(input: String, error: String): Pair<String, String>?
 @Composable
 private fun WebLoginScreen(title: String, url: String, onDone: () -> Unit) {
     val c = SdTheme.colors
+    val isDesktopWeb = url.contains("www.douyin.com") || url.contains("www.xiaohongshu.com")
+    val popupStack = remember { mutableListOf<WebView>() }
+    var containerRef by remember { mutableStateOf<FrameLayout?>(null) }
+    var primaryWebViewRef by remember { mutableStateOf<WebView?>(null) }
+    var hasPopup by remember { mutableStateOf(false) }
+
+    fun closePopup(popup: WebView) {
+        popupStack.remove(popup)
+        containerRef?.removeView(popup)
+        popup.stopLoading()
+        popup.destroy()
+        hasPopup = popupStack.isNotEmpty()
+        CookieManager.getInstance().flush()
+    }
+
+    fun closeTopPopup() {
+        val top = popupStack.lastOrNull() ?: return
+        closePopup(top)
+    }
+
+    fun handleBackAction() {
+        if (popupStack.isNotEmpty()) {
+            closeTopPopup()
+        } else {
+            CookieManager.getInstance().flush()
+            onDone()
+        }
+    }
+
+    BackHandler {
+        handleBackAction()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            popupStack.toList().forEach { popup ->
+                containerRef?.removeView(popup)
+                popup.stopLoading()
+                popup.destroy()
+            }
+            popupStack.clear()
+            primaryWebViewRef?.let { primary ->
+                primary.stopLoading()
+                primary.destroy()
+            }
+            primaryWebViewRef = null
+            containerRef = null
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -558,18 +671,15 @@ private fun WebLoginScreen(title: String, url: String, onDone: () -> Unit) {
                 .padding(horizontal = 8.dp, vertical = 10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = {
-                    CookieManager.getInstance().flush()
-                    onDone()
-                }) {
+                IconButton(onClick = { handleBackAction() }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = if (hasPopup) "关闭弹窗" else "返回",
                         tint = c.foreground,
                     )
                 }
                 Text(
-                    text = "$title · 登录与验证",
+                    text = if (hasPopup) "$title · 第三方授权登录" else "$title · 登录与验证",
                     style = MaterialTheme.typography.titleMedium,
                     color = c.foreground,
                 )
@@ -598,21 +708,85 @@ private fun WebLoginScreen(title: String, url: String, onDone: () -> Unit) {
                 .fillMaxWidth()
                 .weight(1f),
             factory = { context ->
-                WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    if (url.contains("www.douyin.com")) {
-                        settings.userAgentString =
+                val allowedSchemes = setOf("http", "https", "about", "blob", "data", "javascript")
+                val container = FrameLayout(context)
+                containerRef = container
+
+                val loginWebViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val scheme = request?.url?.scheme?.lowercase() ?: return false
+                        return scheme !in allowedSchemes
+                    }
+                }
+
+                lateinit var attachLoginConfig: (WebView) -> Unit
+                val loginWebChromeClient = object : WebChromeClient() {
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: Message?,
+                    ): Boolean {
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        val popup = WebView(context).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                        }
+                        attachLoginConfig(popup)
+                        container.addView(popup)
+                        popupStack.add(popup)
+                        hasPopup = true
+                        transport.webView = popup
+                        resultMsg.sendToTarget()
+                        return true
+                    }
+
+                    override fun onCloseWindow(window: WebView?) {
+                        if (window != null && popupStack.contains(window)) {
+                            closePopup(window)
+                        }
+                    }
+                }
+
+                attachLoginConfig = { webView ->
+                    webView.settings.javaScriptEnabled = true
+                    webView.settings.domStorageEnabled = true
+                    webView.settings.useWideViewPort = true
+                    webView.settings.loadWithOverviewMode = true
+                    webView.settings.javaScriptCanOpenWindowsAutomatically = true
+                    webView.settings.setSupportMultipleWindows(true)
+                    if (isDesktopWeb) {
+                        webView.settings.userAgentString =
                             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                     } else {
-                        settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
+                        // Strip both `; wv` and `Version/4.0 ` WebView markers so OAuth popups
+                        // (e.g. Google Sign-In on X) do not reject with 403 disallowed_useragent.
+                        webView.settings.userAgentString = webView.settings.userAgentString
+                            .replace(Regex(";\\s*wv\\b"), "")
+                            .replace(Regex("\\bVersion/\\d+\\.\\d+\\s*"), "")
                     }
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    webViewClient = WebViewClient()
-                    loadUrl(url)
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+                    webView.webViewClient = loginWebViewClient
+                    webView.webChromeClient = loginWebChromeClient
                 }
+
+                val primary = WebView(context).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+                attachLoginConfig(primary)
+                container.addView(primary)
+                primaryWebViewRef = primary
+                primary.loadUrl(url)
+                container
             },
         )
     }

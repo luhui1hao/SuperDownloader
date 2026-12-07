@@ -8,10 +8,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 use tokio::task::JoinSet;
 
 const RANGE_SIZE: u64 = 2 * 1024 * 1024;
@@ -85,12 +86,57 @@ impl PartialFile {
     }
 }
 
+struct RateLimiter {
+    bytes_per_second: u64,
+    next_allowed: Mutex<Instant>,
+}
+
+impl RateLimiter {
+    fn new(bytes_per_second: u64) -> Option<Arc<Self>> {
+        (bytes_per_second > 0).then(|| {
+            Arc::new(Self {
+                bytes_per_second,
+                next_allowed: Mutex::new(Instant::now()),
+            })
+        })
+    }
+
+    async fn throttle(
+        &self,
+        bytes: usize,
+        cancelled: &mut watch::Receiver<bool>,
+    ) -> Result<(), TransferError> {
+        if bytes == 0 || self.bytes_per_second == 0 {
+            return Ok(());
+        }
+        let delay = {
+            let mut next = self.next_allowed.lock().await;
+            let now = Instant::now();
+            let base = if *next > now { *next } else { now };
+            let slice = Duration::from_secs_f64(bytes as f64 / self.bytes_per_second as f64);
+            let target = base + slice;
+            *next = target;
+            target.saturating_duration_since(now)
+        };
+        if delay.is_zero() {
+            return Ok(());
+        }
+        tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|value| *value) => Err(TransferError::Interrupted),
+            _ = tokio::time::sleep(delay) => Ok(()),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn download<Report: Future<Output = Result<(), String>> + Send>(
     url: &str,
     proxy: &str,
     path: &Path,
     validator: Option<String>,
     max_connections: u64,
+    speed_limit_bytes_per_sec: u64,
     cancelled: &mut watch::Receiver<bool>,
     report: impl FnMut(Progress) -> Report,
 ) -> Result<(), TransferError> {
@@ -101,6 +147,7 @@ pub async fn download<Report: Future<Output = Result<(), String>> + Send>(
         path,
         validator,
         max_connections,
+        speed_limit_bytes_per_sec,
         cancelled,
         report,
     )
@@ -115,11 +162,13 @@ pub async fn download_with_headers<Report: Future<Output = Result<(), String>> +
     path: &Path,
     mut validator: Option<String>,
     max_connections: u64,
+    speed_limit_bytes_per_sec: u64,
     cancelled: &mut watch::Receiver<bool>,
     mut report: impl FnMut(Progress) -> Report,
 ) -> Result<(), TransferError> {
     let client = download_client(proxy, headers)?;
     let max_connections = max_connections.max(1);
+    let rate_limiter = RateLimiter::new(speed_limit_bytes_per_sec);
     let mut allow_parallel = max_connections > 1;
     loop {
         let existing = match tokio::fs::metadata(path).await {
@@ -192,15 +241,22 @@ pub async fn download_with_headers<Report: Future<Output = Result<(), String>> +
                 &client,
                 source,
                 effective_connections,
+                rate_limiter.clone(),
                 &mut partial,
                 cancelled,
                 &mut report,
             )
             .await
         } else {
-            stream_response(&mut response, &mut partial, cancelled, &mut report)
-                .await
-                .map(|()| true)
+            stream_response(
+                &mut response,
+                rate_limiter.as_deref(),
+                &mut partial,
+                cancelled,
+                &mut report,
+            )
+            .await
+            .map(|()| true)
         };
         let flushed = partial.file.flush().await;
         let completed = result?;
@@ -277,6 +333,7 @@ async fn send_request(
 
 async fn stream_response<Report: Future<Output = Result<(), String>> + Send>(
     response: &mut Response,
+    rate_limiter: Option<&RateLimiter>,
     partial: &mut PartialFile,
     cancelled: &mut watch::Receiver<bool>,
     report: &mut impl FnMut(Progress) -> Report,
@@ -292,6 +349,9 @@ async fn stream_response<Report: Future<Output = Result<(), String>> + Send>(
         else {
             break;
         };
+        if let Some(limiter) = rate_limiter {
+            limiter.throttle(chunk.len(), cancelled).await?;
+        }
         partial.append(&chunk).await?;
         partial.report(false, report).await?;
     }
@@ -317,6 +377,7 @@ async fn download_ranges<Report: Future<Output = Result<(), String>> + Send>(
     client: &Client,
     source: RangeSource,
     max_connections: u64,
+    rate_limiter: Option<Arc<RateLimiter>>,
     partial: &mut PartialFile,
     cancelled: &mut watch::Receiver<bool>,
     report: &mut impl FnMut(Progress) -> Report,
@@ -340,8 +401,11 @@ async fn download_ranges<Report: Future<Output = Result<(), String>> + Send>(
                 .header(IF_RANGE, source.etag.clone())
                 .header(RANGE, format!("bytes={start}-{end}"));
             let source = source.clone();
+            let limiter = rate_limiter.clone();
+            let mut worker_cancelled = cancelled.clone();
             workers.spawn(async move {
-                let bytes = fetch_range(request, &source, start, end).await;
+                let bytes =
+                    fetch_range(request, &source, start, end, limiter, &mut worker_cancelled).await;
                 (start, bytes)
             });
             next = end + 1;
@@ -374,6 +438,8 @@ async fn fetch_range(
     source: &RangeSource,
     start: u64,
     end: u64,
+    rate_limiter: Option<Arc<RateLimiter>>,
+    cancelled: &mut watch::Receiver<bool>,
 ) -> Option<Vec<u8>> {
     let mut response = request.send().await.ok()?;
     if response.url() != &source.url
@@ -388,6 +454,9 @@ async fn fetch_range(
     while let Some(chunk) = response.chunk().await.ok()? {
         if chunk.len() > length - bytes.len() {
             return None;
+        }
+        if let Some(limiter) = rate_limiter.as_deref() {
+            limiter.throttle(chunk.len(), cancelled).await.ok()?;
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -604,7 +673,7 @@ mod tests {
 
         let interrupted = tokio::time::timeout(
             Duration::from_secs(5),
-            download(&server.url, "", &part.0, None, 4, &mut cancelled, |progress| {
+            download(&server.url, "", &part.0, None, 4, 0, &mut cancelled, |progress| {
                 validator = progress.validator;
                 if initial_lanes.is_none() {
                     initial_lanes = progress.transfer_lanes;
@@ -640,7 +709,7 @@ mod tests {
         let (_pause, mut cancelled) = watch::channel(false);
         tokio::time::timeout(
             Duration::from_secs(5),
-            download(&server.url, "", &part.0, validator, 4, &mut cancelled, |_| {
+            download(&server.url, "", &part.0, validator, 4, 0, &mut cancelled, |_| {
                 ready(Ok(()))
             }),
         )
@@ -665,6 +734,7 @@ mod tests {
             &part.0,
             Some("old validator".into()),
             4,
+            0,
             &mut cancelled,
             |progress| {
                 if reported_lanes.last() != Some(&progress.transfer_lanes) {
@@ -690,7 +760,7 @@ mod tests {
         let (_pause, mut cancelled) = watch::channel(false);
         let mut reported_lanes = Vec::new();
 
-        download(&server.url, "", &part.0, None, 1, &mut cancelled, |progress| {
+        download(&server.url, "", &part.0, None, 1, 0, &mut cancelled, |progress| {
             if reported_lanes.last() != Some(&progress.transfer_lanes) {
                 reported_lanes.push(progress.transfer_lanes);
             }

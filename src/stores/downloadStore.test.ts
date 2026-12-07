@@ -17,6 +17,7 @@ import {
   type VideoInfo,
   useDownloadStore,
 } from "./downloadStore";
+import { DEFAULT_MEDIA_DOWNLOAD_OPTIONS } from "@/lib/mediaOptions";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -90,6 +91,7 @@ describe("downloadStore", () => {
       tasks: [],
       config: null,
       selectedFormat: "best",
+      downloadOptions: { ...DEFAULT_MEDIA_DOWNLOAD_OPTIONS },
     });
   });
 
@@ -315,12 +317,14 @@ describe("downloadStore", () => {
     expect(invokeMock).toHaveBeenCalledWith("start_image_download", {
       url: image.playlist_url,
       title: image.title,
+      uploader: image.uploader,
       thumbnail: null,
       browser: null,
       browserCookieFile: null,
       currentIndex: 2,
       playlistCount: 3,
       all: true,
+      selectedIndices: null,
     });
     expect(invokeMock).toHaveBeenCalledWith("get_tasks");
   });
@@ -345,10 +349,13 @@ describe("downloadStore", () => {
       url: "https://example.com/playlist",
       formatId: "best",
       title: "My Playlist",
+      uploader: "Uploader",
       thumbnail: null,
       browser: null,
       browserCookieFile: null,
       playlistCount: 5,
+      selectedIndices: null,
+      options: DEFAULT_MEDIA_DOWNLOAD_OPTIONS,
     });
     expect(invokeMock).toHaveBeenCalledWith("get_tasks");
   });
@@ -726,5 +733,187 @@ describe("downloadStore", () => {
     );
     unlisten();
     expect(unlistenBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards media download options and selected playlist or image indices to Tauri commands", async () => {
+    const playlistInfo: VideoInfo = {
+      ...videoInfo("Playlist"),
+      webpage_url: "https://example.com/watch?v=1&list=PL1",
+      playlist_url: "https://example.com/playlist?list=PL1",
+      playlist_title: "My Playlist",
+      is_playlist: true,
+      playlist_count: 5,
+    };
+    useDownloadStore.setState({ videoInfo: playlistInfo });
+    useDownloadStore.getState().setDownloadOptions({
+      prefer_compatible_mp4: true,
+      subtitle_mode: "sidecar",
+      subtitle_langs: ["zh-Hans", "en"],
+      include_auto_subtitles: false,
+    });
+
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "fetch_playlist_items") {
+        return [
+          {
+            index: 1,
+            title: "Ep 1",
+            url: "https://example.com/watch?v=1",
+            thumbnail: null,
+            duration: 120,
+            media_type: "Video",
+          },
+        ];
+      }
+      if (command === "start_batch_download" || command === "start_image_download") {
+        return ["task-1"];
+      }
+      if (command === "get_tasks") {
+        return [];
+      }
+      return "task-1";
+    });
+
+    const items = await useDownloadStore.getState().fetchPlaylistItems();
+    expect(items).toHaveLength(1);
+    expect(invokeMock).toHaveBeenCalledWith("fetch_playlist_items", {
+      url: "https://example.com/playlist?list=PL1",
+      browser: null,
+      browserCookieFile: null,
+      fallbackTitle: "My Playlist",
+      fallbackThumbnail: null,
+      playlistCount: 5,
+      mediaType: "Video",
+    });
+
+    await useDownloadStore
+      .getState()
+      .startBatchDownload("https://example.com/playlist?list=PL1", "best", [1, 3]);
+    expect(invokeMock).toHaveBeenCalledWith("start_batch_download", {
+      url: "https://example.com/playlist?list=PL1",
+      formatId: "best",
+      title: "My Playlist",
+      uploader: "Uploader",
+      thumbnail: null,
+      browser: null,
+      browserCookieFile: null,
+      playlistCount: 5,
+      selectedIndices: [1, 3],
+      options: {
+        prefer_compatible_mp4: true,
+        audio_format: "none",
+        subtitle_mode: "sidecar",
+        subtitle_langs: ["zh-Hans", "en"],
+        include_auto_subtitles: false,
+        clip_start: "",
+        clip_end: "",
+        sponsorblock_remove: false,
+      },
+    });
+
+    useDownloadStore.setState({
+      videoInfo: {
+        ...videoInfo("Gallery"),
+        media_type: "Image",
+        playlist_count: 4,
+        current_index: 2,
+      },
+    });
+    await useDownloadStore.getState().startImageDownload(true, [2, 4]);
+    expect(invokeMock).toHaveBeenCalledWith("start_image_download", {
+      url: "https://example.com/Gallery",
+      title: "Gallery",
+      uploader: "Uploader",
+      thumbnail: null,
+      browser: null,
+      browserCookieFile: null,
+      currentIndex: 2,
+      playlistCount: 4,
+      all: true,
+      selectedIndices: [2, 4],
+    });
+  });
+
+  it("invokes bulk queue control, multi-URL import, and torrent file commands", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_tasks") return [];
+      if (command === "start_multi_url_download") return { started: 2, failed: [] };
+      if (command === "start_torrent_file_download") return "torrent-task";
+      return 2;
+    });
+
+    await useDownloadStore.getState().startTorrentFileDownload("/tmp/demo.torrent");
+    expect(invokeMock).toHaveBeenCalledWith("start_torrent_file_download", {
+      torrentPath: "/tmp/demo.torrent",
+    });
+
+    const multi = await useDownloadStore
+      .getState()
+      .startMultiUrlDownload(["https://a.com", "https://b.com"], "media");
+    expect(multi).toEqual({ started: 2, failed: [] });
+    expect(invokeMock).toHaveBeenCalledWith("start_multi_url_download", {
+      urls: ["https://a.com", "https://b.com"],
+      formatId: "best",
+      options: DEFAULT_MEDIA_DOWNLOAD_OPTIONS,
+      mode: "media",
+    });
+
+    await expect(useDownloadStore.getState().pauseAllFileDownloads()).resolves.toBe(2);
+    await expect(useDownloadStore.getState().resumeAllFileDownloads()).resolves.toBe(2);
+    await expect(useDownloadStore.getState().cancelAllActiveMediaTasks()).resolves.toBe(2);
+    await expect(useDownloadStore.getState().retryAllFailedTasks("media")).resolves.toBe(2);
+  });
+
+  it("invokes task diagnostics and subscription commands", async () => {
+    const sampleSub = {
+      id: "sub-1",
+      url: "https://www.youtube.com/@demo/videos",
+      title: "Demo Channel",
+      thumbnail: null,
+      enabled: true,
+      check_interval_minutes: 60,
+      format_id: "best",
+      options: DEFAULT_MEDIA_DOWNLOAD_OPTIONS,
+      seen_ids: ["https://www.youtube.com/watch?v=1"],
+      last_checked_at: 1000,
+      last_error: null,
+      total_downloaded: 0,
+      created_at: 1000,
+    };
+
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_task_diagnostics") return "SuperDownloader Diagnostics";
+      if (command === "add_subscription") return sampleSub;
+      if (command === "list_subscriptions") return [sampleSub];
+      if (command === "toggle_subscription") return { ...sampleSub, enabled: false };
+      if (command === "check_subscription") {
+        return {
+          subscription_id: "sub-1",
+          title: "Demo Channel",
+          new_items_queued: 1,
+          error: null,
+        };
+      }
+      if (command === "get_tasks") return [];
+      return undefined;
+    });
+
+    await expect(
+      useDownloadStore.getState().getTaskDiagnostics("t1")
+    ).resolves.toContain("Diagnostics");
+
+    await useDownloadStore
+      .getState()
+      .addSubscription("https://www.youtube.com/@demo/videos", 60, 0);
+    expect(useDownloadStore.getState().subscriptions).toHaveLength(1);
+
+    await useDownloadStore.getState().toggleSubscription("sub-1", false);
+    expect(useDownloadStore.getState().subscriptions[0].enabled).toBe(false);
+
+    const checked = await useDownloadStore.getState().checkSubscription("sub-1");
+    expect(checked.new_items_queued).toBe(1);
+
+    await useDownloadStore.getState().removeSubscription("sub-1");
+    expect(useDownloadStore.getState().subscriptions).toHaveLength(0);
   });
 });

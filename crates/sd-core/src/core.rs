@@ -183,6 +183,7 @@ impl SuperDownloaderCore {
             &part_path,
             None,
             max_connections,
+            0,
             cancelled,
             |p| {
                 let sink = progress.clone();

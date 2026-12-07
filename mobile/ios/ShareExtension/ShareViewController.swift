@@ -4,12 +4,13 @@ import UniformTypeIdentifiers
 
 /// Native iOS Share Extension running directly inside host apps (Xiaohongshu, X, Douyin, Safari).
 ///
-/// Because `sd-core` + SwiftUI carries no Flutter/JS runtime, memory stays well under iOS's
-/// ~120MB Share Extension ceiling, enabling true in-place parsing and saving to Photos.
+/// Styled in SuperDownloader's warm editorial palette to match Android's `ShareReceiverActivity`
+/// and the desktop app.
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = SdColors.uiBackground
 
         extractSharedUrl { [weak self] sharedUrl in
             DispatchQueue.main.async {
@@ -21,6 +22,7 @@ final class ShareViewController: UIViewController {
                     }
                 )
                 let host = UIHostingController(rootView: rootView)
+                host.view.backgroundColor = SdColors.uiBackground
                 self.addChild(host)
                 host.view.frame = self.view.bounds
                 host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -51,7 +53,7 @@ final class ShareViewController: UIViewController {
                 if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                     provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) { data, _ in
                         if let text = data as? String {
-                            completion(Self.firstHttpUrl(in: text))
+                            completion(Self.firstHttpUrl(in: text) ?? text.trimmingCharacters(in: .whitespacesAndNewlines))
                         } else {
                             completion(nil)
                         }
@@ -78,97 +80,97 @@ private struct ShareSheetView: View {
     let onClose: () -> Void
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if coordinator.isParsing {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text("正在解析媒体链接…")
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                BrandLogoMark(size: 24)
+                Text("SuperDownloader")
+                    .font(.callout.weight(.semibold))
+                    .tracking(-0.15)
+                    .foregroundStyle(SdColors.foreground)
+
+                Spacer()
+
+                Button {
+                    onClose()
+                } label: {
+                    Text("关闭")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SdColors.mutedForeground)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(SdColors.muted, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, SdMetrics.screenPadding)
+            .padding(.vertical, 12)
+            .background(SdColors.background)
+
+            Rectangle()
+                .fill(SdColors.border)
+                .frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if initialUrl == nil || initialUrl?.isEmpty == true {
+                        Text("分享内容中未找到有效链接")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                } else if let error = coordinator.parseError {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.orange)
-                        Text(error)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                    }
-                } else if let collection = coordinator.parsedCollection {
-                    ScrollView {
-                        VStack(spacing: 12) {
-                            Text(collection.title)
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if collection.items.count > 1 {
-                                Button {
-                                    coordinator.downloadAllItems(from: collection)
-                                } label: {
-                                    Label("一键下载全部 (\(collection.items.count) 项) 到相册", systemImage: "arrow.down.circle.fill")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderedProminent)
-                            }
-
-                            ForEach(collection.items, id: \.index) { item in
-                                if let best = item.streams.first {
-                                    Button {
-                                        coordinator.downloadItem(item, stream: best, collection: collection)
-                                    } label: {
-                                        HStack {
-                                            Text(item.kind == .video ? "下载视频 #\(item.index)" : "下载图片 #\(item.index)")
-                                            Spacer()
-                                            Text(best.label ?? best.ext.uppercased())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            }
-
-                            if !coordinator.tasks.isEmpty {
-                                Divider()
-                                ForEach(coordinator.tasks) { task in
-                                    HStack {
-                                        Text(task.title).lineLimit(1)
-                                        Spacer()
-                                        switch task.state {
-                                        case .downloading:
-                                            Text("\(Int(task.progressFraction * 100))%")
-                                        case .savingToPhotos:
-                                            Text("入相册…")
-                                        case .completed:
-                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                        case .failed(let msg):
-                                            Text(msg).foregroundStyle(.red).lineLimit(1)
-                                        case .cancelled:
-                                            Text("已取消")
-                                        }
-                                    }
-                                    .font(.caption)
-                                }
-                            }
+                            .foregroundStyle(SdColors.mutedForeground)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                    } else if coordinator.isParsing {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                                .tint(SdColors.primary)
+                            Text("正在解析媒体链接…")
+                                .font(.subheadline)
+                                .foregroundStyle(SdColors.mutedForeground)
                         }
-                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(
+                            SdColors.card,
+                            in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                                .strokeBorder(SdColors.border, lineWidth: 1)
+                        )
+                    } else if let error = coordinator.parseError {
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(SdColors.destructive)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(
+                                SdColors.destructiveSoft,
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(SdColors.destructive.opacity(0.25), lineWidth: 1)
+                            )
+                    } else if let collection = coordinator.parsedCollection {
+                        MediaCollectionCard(collection: collection)
+                            .environmentObject(coordinator)
                     }
-                } else {
-                    Text("未检测到有效链接")
-                        .foregroundStyle(.secondary)
+
+                    ForEach(coordinator.tasks) { task in
+                        TaskRowCard(task: task) {
+                            coordinator.cancel(taskId: task.id)
+                        }
+                    }
                 }
+                .padding(.horizontal, SdMetrics.screenPadding)
+                .padding(.vertical, 14)
             }
-            .navigationTitle("SuperDownloader")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", action: onClose)
-                }
-            }
+            .background(SdColors.background)
         }
+        .background(SdColors.background.ignoresSafeArea())
+        .tint(SdColors.primary)
         .task {
-            if let initialUrl {
+            if let initialUrl, !initialUrl.isEmpty {
                 await coordinator.parse(url: initialUrl)
             }
         }

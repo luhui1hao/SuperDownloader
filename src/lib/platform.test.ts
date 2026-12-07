@@ -20,6 +20,14 @@ describe("supportsChromeSessionBridge", () => {
     expect(supportsChromeSessionBridge("https://x.com/user/status/123")).toBe(true);
     expect(supportsChromeSessionBridge("https://twitter.com/user/status/123")).toBe(true);
     expect(supportsChromeSessionBridge("https://www.reddit.com/r/BeAmazed/s/hZqJzJnDfF")).toBe(true);
+    expect(supportsChromeSessionBridge("https://www.bilibili.com/video/BV1xx411c7mD")).toBe(true);
+    expect(supportsChromeSessionBridge("https://b23.tv/abc123")).toBe(true);
+    expect(supportsChromeSessionBridge("https://www.douyin.com/video/712345")).toBe(true);
+    expect(supportsChromeSessionBridge("https://www.xiaohongshu.com/explore/6612345")).toBe(true);
+    expect(supportsChromeSessionBridge("https://xhslink.com/abc")).toBe(true);
+    expect(supportsChromeSessionBridge("https://bilibili.com.evil.example/video/1")).toBe(false);
+    expect(supportsChromeSessionBridge("https://douyin.com.evil.example/video/1")).toBe(false);
+    expect(supportsChromeSessionBridge("https://xiaohongshu.com.evil.example/explore/1")).toBe(false);
     expect(supportsChromeSessionBridge("https://reddit.com.evil.example/r/BeAmazed")).toBe(false);
     expect(supportsChromeSessionBridge("https://x.com.evil.example/")).toBe(false);
     expect(supportsChromeSessionBridge("https://example.com/?url=x.com")).toBe(false);

@@ -1,5 +1,8 @@
 const COOKIE_SITE_ORDER = [
   { id: "youtube", label: "YouTube" },
+  { id: "bilibili", label: "哔哩哔哩" },
+  { id: "douyin", label: "抖音" },
+  { id: "xiaohongshu", label: "小红书" },
   { id: "instagram", label: "Instagram" },
   { id: "twitter", label: "X / Twitter" },
   { id: "reddit", label: "Reddit" },
@@ -14,8 +17,16 @@ const quickDownloadBtn = document.getElementById("quickDownloadBtn");
 const quickBtnLabel = document.getElementById("quickBtnLabel");
 const pickerBtn = document.getElementById("pickerBtn");
 const feedbackText = document.getElementById("feedbackText");
+const sniffedCard = document.getElementById("sniffedCard");
+const sniffedCountLabel = document.getElementById("sniffedCountLabel");
+const sniffedList = document.getElementById("sniffedList");
+const clearSniffedBtn = document.getElementById("clearSniffedBtn");
 const taskList = document.getElementById("taskList");
 const activeCountLabel = document.getElementById("activeCountLabel");
+const toggleDownloadTakeover = document.getElementById("toggleDownloadTakeover");
+const takeoverThresholdRow = document.getElementById("takeoverThresholdRow");
+const takeoverMinSizeSelect = document.getElementById("takeoverMinSizeSelect");
+const toggleStreamSniffing = document.getElementById("toggleStreamSniffing");
 const toggleQuickMode = document.getElementById("toggleQuickMode");
 const toggleEnabled = document.getElementById("toggleEnabled");
 const toggleFallback = document.getElementById("toggleFallback");
@@ -25,6 +36,7 @@ const toggleCurrentSite = document.getElementById("toggleCurrentSite");
 const cookieGrid = document.getElementById("cookieGrid");
 const syncNowBtn = document.getElementById("syncNowBtn");
 
+let activeTabId = null;
 let activeTabUrl = "";
 let activeTabTitle = "";
 let activeHost = "";
@@ -34,6 +46,9 @@ let currentSettings = {
   fallbackEnabled: true,
   clickMode: "quick",
   disabledHosts: [],
+  downloadTakeover: true,
+  takeoverMinSizeMb: 50,
+  streamSniffing: true,
 };
 
 function sendMessage(message) {
@@ -79,6 +94,15 @@ function renderBridgeStatus(bridge) {
 
 function renderSettings(settings) {
   currentSettings = settings;
+  toggleDownloadTakeover.checked = settings.downloadTakeover !== false;
+  takeoverThresholdRow.hidden = settings.downloadTakeover === false;
+  const thresholdValue = String(settings.takeoverMinSizeMb || 50);
+  if (
+    Array.from(takeoverMinSizeSelect.options).some((opt) => opt.value === thresholdValue)
+  ) {
+    takeoverMinSizeSelect.value = thresholdValue;
+  }
+  toggleStreamSniffing.checked = settings.streamSniffing !== false;
   toggleQuickMode.checked = settings.clickMode !== "picker";
   toggleEnabled.checked = settings.enabled;
   toggleFallback.checked = settings.fallbackEnabled;
@@ -87,6 +111,79 @@ function renderSettings(settings) {
     currentHostLabel.textContent = activeHost;
     toggleCurrentSite.checked = !settings.disabledHosts.includes(activeHost);
   }
+}
+
+function formatByteSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function renderSniffedStreams(streams) {
+  const list = Array.isArray(streams) ? streams : [];
+  if (list.length === 0) {
+    sniffedCard.hidden = true;
+    sniffedList.replaceChildren();
+    return;
+  }
+  sniffedCard.hidden = false;
+  sniffedCountLabel.textContent = `${list.length} 个流`;
+  const fragment = document.createDocumentFragment();
+  for (const stream of list.slice(0, 8)) {
+    const row = document.createElement("div");
+    row.className = "sniffed-item";
+
+    const info = document.createElement("div");
+    info.className = "sniffed-info";
+
+    const topLine = document.createElement("div");
+    topLine.className = "sniffed-top";
+
+    const typeBadge = document.createElement("span");
+    typeBadge.className = "stream-badge";
+    typeBadge.textContent = stream.label || stream.streamType || "MEDIA";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "sniffed-name";
+    nameSpan.textContent = stream.name || stream.url;
+    nameSpan.title = stream.url;
+
+    topLine.append(typeBadge, nameSpan);
+
+    const meta = document.createElement("div");
+    meta.className = "sniffed-meta";
+    const metaParts = [stream.host];
+    const sizeText = formatByteSize(stream.sizeBytes);
+    if (sizeText) metaParts.push(sizeText);
+    meta.textContent = metaParts.filter(Boolean).join(" · ");
+
+    info.append(topLine, meta);
+
+    const dlBtn = createMiniButton("下载", async () => {
+      dlBtn.disabled = true;
+      dlBtn.textContent = "发送中";
+      const result = await sendMessage({
+        type: "quickDownload",
+        url: stream.url,
+        title: activeTabTitle || stream.name,
+        source: "stream-sniffer",
+        referer: stream.referer || activeTabUrl || undefined,
+      });
+      dlBtn.disabled = false;
+      dlBtn.textContent = "下载";
+      if (result?.ok) {
+        showFeedback(result.message || "已加入媒体流下载队列", "success");
+        void refreshTasks();
+      } else {
+        showFeedback(result?.message || "发送失败，请检查桌面端连接", "error");
+      }
+    });
+
+    row.append(info, dlBtn);
+    fragment.append(row);
+  }
+  sniffedList.replaceChildren(fragment);
 }
 
 function renderCookieSync(cookieSync) {
@@ -295,6 +392,14 @@ async function refreshTasks() {
   }
 }
 
+async function refreshSniffedStreams() {
+  if (typeof activeTabId !== "number") return;
+  const res = await sendMessage({ type: "getSniffedStreams", tabId: activeTabId });
+  if (res?.ok) {
+    renderSniffedStreams(res.streams || []);
+  }
+}
+
 async function init() {
   const [tabs, status] = await Promise.all([
     chrome.tabs.query({ active: true, currentWindow: true }),
@@ -302,6 +407,9 @@ async function init() {
   ]);
 
   const tab = tabs?.[0];
+  if (typeof tab?.id === "number") {
+    activeTabId = tab.id;
+  }
   if (tab?.url && /^https?:\/\//i.test(tab.url)) {
     activeTabUrl = tab.url;
     activeTabTitle = tab.title || "";
@@ -332,8 +440,11 @@ async function init() {
     renderBridgeStatus(null);
   }
 
+  await refreshSniffedStreams();
+
   pollHandle = setInterval(() => {
     void refreshTasks();
+    void refreshSniffedStreams();
   }, 1200);
 }
 
@@ -380,6 +491,24 @@ pickerBtn.addEventListener("click", async () => {
   } else {
     showFeedback(result?.message || "打开失败，请检查桌面端连接", "error");
   }
+});
+
+toggleDownloadTakeover.addEventListener("change", () => {
+  void saveSettingsPatch({ downloadTakeover: toggleDownloadTakeover.checked });
+});
+
+takeoverMinSizeSelect.addEventListener("change", () => {
+  void saveSettingsPatch({ takeoverMinSizeMb: Number(takeoverMinSizeSelect.value) });
+});
+
+toggleStreamSniffing.addEventListener("change", () => {
+  void saveSettingsPatch({ streamSniffing: toggleStreamSniffing.checked });
+});
+
+clearSniffedBtn.addEventListener("click", async () => {
+  if (typeof activeTabId !== "number") return;
+  await sendMessage({ type: "clearSniffedStreams", tabId: activeTabId });
+  renderSniffedStreams([]);
 });
 
 toggleQuickMode.addEventListener("change", () => {

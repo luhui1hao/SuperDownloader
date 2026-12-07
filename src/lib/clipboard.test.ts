@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { readClipboardUrl, writeClipboardText } from "@/lib/clipboard";
+import { extractAllUrls, readClipboardUrl, writeClipboardText } from "@/lib/clipboard";
 
 describe("readClipboardUrl", () => {
   it("returns a valid trimmed URL", async () => {
@@ -84,5 +84,21 @@ describe("writeClipboardText", () => {
       "没有可复制的链接"
     );
     expect(writer).not.toHaveBeenCalled();
+  });
+});
+
+describe("extractAllUrls", () => {
+  it("extracts and deduplicates multiple HTTP and magnet URLs from mixed text", () => {
+    const text = `
+      视频1：https://www.youtube.com/watch?v=dQw4w9WgXcQ，
+      视频2：(https://www.bilibili.com/video/BV1xx411c7mD)
+      重复：https://www.youtube.com/watch?v=dQw4w9WgXcQ
+      磁力：magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567
+    `;
+    expect(extractAllUrls(text)).toEqual([
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "https://www.bilibili.com/video/BV1xx411c7mD",
+      "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+    ]);
   });
 });

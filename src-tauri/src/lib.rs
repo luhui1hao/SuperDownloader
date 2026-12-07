@@ -8,10 +8,13 @@ mod douyin_cookies;
 pub(crate) use sd_core::transfer::direct as direct_file;
 mod downloader;
 pub mod extension_ipc;
+mod notifications;
 pub(crate) use sd_core::proxy;
 mod qbittorrent;
 mod sidecar;
+mod subscriptions;
 mod task_store;
+mod tray;
 pub(crate) use sd_core::extractor::zhihu;
 
 use downloader::DownloadManager;
@@ -21,13 +24,20 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let force_quit = Arc::new(AtomicBool::new(false));
+    let tray_force_quit = force_quit.clone();
+    let close_force_quit = force_quit.clone();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DownloadManager::new())
-        .setup(|app| {
+        .setup(move |app| {
+            if let Err(error) = tray::setup_tray(app.handle(), tray_force_quit) {
+                eprintln!("Warning: {error}");
+            }
             browser_session_bridge::ensure_native_host_registered();
             browser_session_bridge::sync_staged_extension_if_installed(app.handle());
             match extension_ipc::start_server(app.handle().clone()) {
@@ -45,10 +55,32 @@ pub fn run() {
                     let _ = manager.update_ytdlp().await;
                 });
             }
+            let sub_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+                ticker.tick().await;
+                loop {
+                    ticker.tick().await;
+                    let manager = sub_handle.state::<DownloadManager>();
+                    manager.check_due_subscriptions(&sub_handle).await;
+                }
+            });
             Ok(())
+        })
+        .on_window_event(move |window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main"
+                    && !close_force_quit.load(Ordering::SeqCst)
+                    && crate::config::AppConfig::load().close_to_tray
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::parse_url,
+            commands::fetch_playlist_items,
             commands::setup_chrome_session_bridge,
             commands::reveal_browser_extension_dir,
             commands::consume_pending_browser_url,
@@ -59,6 +91,13 @@ pub fn run() {
             commands::start_image_download,
             commands::start_file_download,
             commands::start_torrent_download,
+            commands::start_torrent_file_download,
+            commands::start_multi_url_download,
+            commands::read_text_file_urls,
+            commands::pause_all_file_downloads,
+            commands::resume_all_file_downloads,
+            commands::cancel_all_active_media_tasks,
+            commands::retry_all_failed_tasks,
             commands::retry_download,
             commands::cancel_download,
             commands::pause_file_download,
@@ -82,16 +121,35 @@ pub fn run() {
             commands::get_config,
             commands::set_config,
             commands::get_updater_proxy,
+            commands::get_task_diagnostics,
+            commands::list_subscriptions,
+            commands::add_subscription,
+            commands::remove_subscription,
+            commands::toggle_subscription,
+            commands::check_subscription,
+            commands::check_all_subscriptions,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
 
     let shutdown_started = Arc::new(AtomicBool::new(false));
     app.run(move |app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = event
+        {
+            if !has_visible_windows {
+                tray::show_main_window(app_handle);
+            }
+            return;
+        }
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
             if shutdown_started.swap(true, Ordering::SeqCst) {
                 return;
             }
+            force_quit.store(true, Ordering::SeqCst);
 
             api.prevent_exit();
             let app_handle = app_handle.clone();

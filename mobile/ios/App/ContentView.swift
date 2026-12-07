@@ -1,28 +1,19 @@
 import SwiftUI
+import UIKit
+
+private enum WorkspaceTab: String, CaseIterable {
+    case downloads = "下载"
+    case settings = "设置"
+}
 
 struct ContentView: View {
     @EnvironmentObject private var coordinator: DownloadCoordinator
-    @State private var inputUrl = ""
+    @Namespace private var tabNamespace
 
-    var body: some View {
-        TabView {
-            ParseTabView(inputUrl: $inputUrl)
-                .tabItem {
-                    Label("解析", systemImage: "link.badge.plus")
-                }
-
-            DownloadsTabView()
-                .tabItem {
-                    Label("任务", systemImage: "arrow.down.circle")
-                }
-                .badge(activeDownloadCount)
-
-            SettingsTabView()
-                .tabItem {
-                    Label("账号与设置", systemImage: "person.crop.circle")
-                }
-        }
-    }
+    @State private var selectedTab: WorkspaceTab = .downloads
+    @State private var loginTarget: LoginSite?
+    @State private var pendingRetryUrl: String?
+    @State private var sessionRefreshTick = 0
 
     private var activeDownloadCount: Int {
         coordinator.tasks.filter {
@@ -31,279 +22,504 @@ struct ContentView: View {
             return false
         }.count
     }
-}
-
-private struct ParseTabView: View {
-    @EnvironmentObject private var coordinator: DownloadCoordinator
-    @Binding var inputUrl: String
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("粘贴视频或图文链接（X / 小红书 / 抖音 / Reddit / 知乎）", text: $inputUrl)
-                            .textFieldStyle(.roundedBorder)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
+        VStack(spacing: 0) {
+            editorialHeader
 
-                        HStack(spacing: 12) {
-                            // Native iOS 16+ PasteButton avoids system clipboard permission alerts.
-                            PasteButton(payloadType: String.self) { strings in
-                                if let first = strings.first {
-                                    inputUrl = first
-                                    Task { await coordinator.parse(url: first) }
-                                }
-                            }
-                            .buttonBorderShape(.roundedRectangle)
+            Rectangle()
+                .fill(SdColors.border)
+                .frame(height: 1)
 
-                            Button {
-                                Task { await coordinator.parse(url: inputUrl) }
-                            } label: {
-                                if coordinator.isParsing {
-                                    ProgressView()
-                                        .frame(maxWidth: .infinity)
-                                } else {
-                                    Text("解析链接")
-                                        .frame(maxWidth: .infinity)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(inputUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || coordinator.isParsing)
+            Group {
+                switch selectedTab {
+                case .downloads:
+                    DownloadsWorkspaceView(
+                        onOpenVerify: { site, retryUrl in
+                            pendingRetryUrl = retryUrl
+                            loginTarget = site
                         }
-                    }
-
-                    if let error = coordinator.parseError {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    }
-
-                    if let collection = coordinator.parsedCollection {
-                        MediaCollectionCard(collection: collection)
+                    )
+                case .settings:
+                    SettingsWorkspaceView(
+                        refreshTick: sessionRefreshTick,
+                        onOpenLogin: { site in
+                            pendingRetryUrl = nil
+                            loginTarget = site
+                        }
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(SdColors.background.ignoresSafeArea())
+        .sheet(item: $loginTarget, onDismiss: {
+            Task {
+                await IosPlatformBridge.syncCookiesToAppGroupAsync()
+                sessionRefreshTick += 1
+            }
+        }) { site in
+            WebLoginSheet(site: site) {
+                sessionRefreshTick += 1
+                if let retryUrl = pendingRetryUrl {
+                    pendingRetryUrl = nil
+                    Task {
+                        await coordinator.parse(url: retryUrl)
                     }
                 }
-                .padding()
             }
-            .navigationTitle("SuperDownloader")
         }
+    }
+
+    private var editorialHeader: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                BrandLogoMark(size: 30)
+                Text("SuperDownloader")
+                    .font(.title3.weight(.semibold))
+                    .tracking(-0.3)
+                    .foregroundStyle(SdColors.foreground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+
+            Spacer(minLength: 8)
+
+            headerSegmentSwitcher
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(SdColors.background)
+    }
+
+    private var headerSegmentSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    guard selectedTab != tab else { return }
+                    SdHaptics.selection()
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(tab.rawValue)
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? SdColors.foreground : SdColors.mutedForeground)
+
+                        if tab == .downloads && activeDownloadCount > 0 {
+                            Circle()
+                                .fill(SdColors.primary)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(SdColors.card)
+                                .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
+                                .matchedGeometryEffect(id: "ActiveSegment", in: tabNamespace)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            SdColors.secondary,
+            in: RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
+                .strokeBorder(SdColors.border, lineWidth: 1)
+        )
     }
 }
 
-struct MediaCollectionCard: View {
+// MARK: - Downloads Workspace
+
+private struct DownloadsWorkspaceView: View {
     @EnvironmentObject private var coordinator: DownloadCoordinator
-    let collection: FfiMediaCollection
+    let onOpenVerify: (LoginSite, String) -> Void
+
+    private var activeCount: Int {
+        coordinator.tasks.filter {
+            if case .downloading = $0.state { return true }
+            if case .savingToPhotos = $0.state { return true }
+            return false
+        }.count
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 16) {
+                UrlPillInputBar(
+                    text: $coordinator.inputUrl,
+                    isParsing: coordinator.isParsing,
+                    onPasteAndParse: {
+                        if let raw = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !raw.isEmpty {
+                            coordinator.inputUrl = raw
+                            Task { await coordinator.parse(url: raw) }
+                        }
+                    },
+                    onSubmit: {
+                        let current = coordinator.inputUrl
+                        Task { await coordinator.parse(url: current) }
+                    }
+                )
+
+                if let error = coordinator.parseError {
+                    parseErrorCard(error: error)
+                }
+
+                if let collection = coordinator.parsedCollection {
+                    MediaCollectionCard(collection: collection)
+                }
+
+                if !coordinator.tasks.isEmpty {
+                    HStack {
+                        Text("下载任务 (\(coordinator.tasks.count))")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(SdColors.foreground)
+                        Spacer()
+                        if activeCount > 0 {
+                            StatusPill(
+                                text: "\(activeCount) 个进行中",
+                                bg: SdColors.primarySoft,
+                                fg: SdColors.primary
+                            )
+                        }
+                    }
+                    .padding(.top, 4)
+
+                    ForEach(coordinator.tasks) { task in
+                        TaskRowCard(task: task) {
+                            coordinator.cancel(taskId: task.id)
+                        }
+                    }
+                } else if coordinator.parsedCollection == nil && coordinator.parseError == nil {
+                    EmptyGuideCard()
+                }
+            }
+            .padding(.horizontal, SdMetrics.screenPadding)
+            .padding(.vertical, 16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(SdColors.background)
+    }
+
+    private func parseErrorCard(error: String) -> some View {
+        let verifySite = LoginSite.detect(input: coordinator.inputUrl, error: error)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(error)
+                .font(.subheadline)
+                .foregroundStyle(SdColors.destructive)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let site = verifySite {
+                Button {
+                    SdHaptics.light()
+                    onOpenVerify(site, coordinator.inputUrl)
+                } label: {
+                    Text("打开内置浏览器完成 \(site.shortName) 验证并重试")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SdColors.primaryForeground)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .padding(.horizontal, 14)
+                        .background(
+                            SdColors.primary,
+                            in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                        )
+                }
+                .buttonStyle(SdPressScaleButtonStyle())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            SdColors.destructiveSoft,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(SdColors.destructive.opacity(0.25), lineWidth: 1)
+        )
+    }
+}
+
+private struct EmptyGuideCard: View {
+    private let supportedKeys = ["douyin", "xiaohongshu", "twitter", "instagram", "reddit", "zhihu"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                if let thumb = collection.thumbnail, let thumbUrl = URL(string: thumb) {
-                    AsyncImage(url: thumbUrl) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.15)
-                    }
-                    .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
+            Text("两种极速下载方式")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(SdColors.foreground)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(collection.title)
-                        .font(.headline)
-                        .lineLimit(2)
-                    HStack(spacing: 8) {
-                        Text(collection.platform.uppercased())
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.15), in: Capsule())
-                        if let author = collection.author {
-                            Text(author)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            Text("1. 在抖音、小红书、X 或浏览器中点「分享 → SuperDownloader」，不离开当前 App 即可半屏直下。\n2. 直接复制整段分享口令，点击上方「粘贴并解析」，自动提取链接并保存到系统相册。")
+                .font(.caption)
+                .foregroundStyle(SdColors.mutedForeground)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Rectangle()
+                .fill(SdColors.border)
+                .frame(height: 1)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(supportedKeys, id: \.self) { key in
+                        if let meta = PlatformMeta.detect(from: key) {
+                            PlatformPill(meta: meta)
                         }
-                        Text("\(collection.items.count) 项")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            SdColors.card,
+            in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                .strokeBorder(SdColors.border, lineWidth: 1)
+        )
+    }
+}
 
-            if collection.items.count > 1 {
-                Button {
-                    coordinator.downloadAllItems(from: collection)
-                } label: {
-                    Label("下载全部 (\(collection.items.count) 项) 并存入相册", systemImage: "square.and.arrow.down.on.square")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-            }
+// MARK: - Settings Workspace
 
-            ForEach(collection.items, id: \.index) { item in
+private struct SettingsWorkspaceView: View {
+    @EnvironmentObject private var coordinator: DownloadCoordinator
+    let refreshTick: Int
+    let onOpenLogin: (LoginSite) -> Void
+
+    @State private var sessionStates: [LoginSite: Bool] = [:]
+    @State private var sitePendingClear: LoginSite?
+    @State private var showClearAllConfirm = false
+
+    private var hasAnySession: Bool {
+        sessionStates.values.contains(true)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(itemTitle(item))
-                            .font(.subheadline.weight(.medium))
+                        Text("平台会话与登录")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SdColors.mutedForeground)
+
                         Spacer()
-                        if item.kind == .livePhoto {
-                            Label("实况图", systemImage: "livephoto")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
+
+                        if hasAnySession {
+                            Button {
+                                SdHaptics.light()
+                                showClearAllConfirm = true
+                            } label: {
+                                Text("清除全部")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(SdColors.destructive)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(.horizontal, 4)
 
-                    ForEach(item.streams, id: \.id) { stream in
-                        Button {
-                            coordinator.downloadItem(item, stream: stream, collection: collection)
-                        } label: {
-                            HStack {
-                                Image(systemName: item.kind == .video ? "film" : "photo")
-                                Text(streamDescription(stream))
-                                Spacer()
-                                Image(systemName: "arrow.down.to.line")
-                            }
-                            .font(.subheadline)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-                .padding(.top, 4)
-            }
-        }
-        .padding()
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-    }
+                    VStack(spacing: 0) {
+                        ForEach(Array(LoginSite.allCases.enumerated()), id: \.element.id) { index, site in
+                            let hasSession = sessionStates[site] ?? false
+                            HStack(spacing: 8) {
+                                Button {
+                                    SdHaptics.selection()
+                                    onOpenLogin(site)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        if let meta = PlatformMeta.detect(from: site.platformKey) {
+                                            PlatformPill(meta: meta)
+                                        }
 
-    private func itemTitle(_ item: FfiMediaItem) -> String {
-        switch item.kind {
-        case .video: return "视频 #\(item.index)"
-        case .image: return "图片 #\(item.index)"
-        case .livePhoto: return "实况图 #\(item.index)"
-        }
-    }
+                                        Text(site.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(SdColors.foreground)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
 
-    private func streamDescription(_ stream: FfiMediaStream) -> String {
-        var parts: [String] = []
-        if let label = stream.label { parts.append(label) }
-        if let w = stream.width, let h = stream.height { parts.append("\(w)×\(h)") }
-        parts.append(stream.ext.uppercased())
-        if stream.isHls { parts.append("HLS") }
-        return parts.joined(separator: " · ")
-    }
-}
+                                        Spacer(minLength: 4)
 
-private struct DownloadsTabView: View {
-    @EnvironmentObject private var coordinator: DownloadCoordinator
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if coordinator.tasks.isEmpty {
-                    ContentUnavailableView(
-                        "暂无下载任务",
-                        systemImage: "arrow.down.circle",
-                        description: Text("粘贴链接或从其他 App 分享即可直接下载到相册")
-                    )
-                } else {
-                    ForEach(coordinator.tasks) { task in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(task.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Spacer()
-                                statusBadge(for: task)
-                            }
-                            if case .downloading = task.state {
-                                ProgressView(value: task.progressFraction)
-                                HStack {
-                                    Text(formatBytes(task.downloadedBytes))
-                                    Spacer()
-                                    Button("取消", role: .destructive) {
-                                        coordinator.cancel(taskId: task.id)
+                                        if hasSession {
+                                            StatusPill(text: "已有会话", bg: SdColors.successSoft, fg: SdColors.success)
+                                        } else {
+                                            StatusPill(text: "登录 / 验证", bg: SdColors.muted, fg: SdColors.mutedForeground)
+                                        }
                                     }
-                                    .font(.caption)
+                                    .frame(minHeight: 52)
+                                    .contentShape(Rectangle())
                                 }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .buttonStyle(.plain)
+
+                                if hasSession {
+                                    Button {
+                                        SdHaptics.light()
+                                        sitePendingClear = site
+                                    } label: {
+                                        Text("清除")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(SdColors.destructive)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(SdColors.destructiveSoft, in: Capsule())
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("清除\(site.displayName)登录态")
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(SdColors.mutedForeground)
+                                }
                             }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
-            .navigationTitle("下载任务")
-        }
-    }
+                            .padding(.horizontal, 16)
 
-    @ViewBuilder
-    private func statusBadge(for task: MobileDownloadTask) -> some View {
-        switch task.state {
-        case .downloading:
-            Text("\(Int(task.progressFraction * 100))%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.blue)
-        case .savingToPhotos:
-            Text("写入相册…")
-                .font(.caption)
-                .foregroundStyle(.orange)
-        case .completed:
-            Label("已入相册", systemImage: "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(.green)
-        case .cancelled:
-            Text("已取消")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .failed(let message):
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(1)
-        }
-    }
-
-    private func formatBytes(_ bytes: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-    }
-}
-
-private struct SettingsTabView: View {
-    @EnvironmentObject private var coordinator: DownloadCoordinator
-    @State private var loginTarget: LoginSite?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("内置浏览器登录（同步 Cookie 给下载核心）") {
-                    ForEach(LoginSite.allCases) { site in
-                        Button {
-                            loginTarget = site
-                        } label: {
-                            HStack {
-                                Text(site.displayName)
-                                Spacer()
-                                Image(systemName: "safari")
-                                    .foregroundStyle(.secondary)
+                            if index < LoginSite.allCases.count - 1 {
+                                Rectangle()
+                                    .fill(SdColors.border)
+                                    .frame(height: 1)
+                                    .padding(.horizontal, 16)
                             }
                         }
                     }
+                    .background(
+                        SdColors.card,
+                        in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                            .strokeBorder(SdColors.border, lineWidth: 1)
+                    )
                 }
 
-                Section("网络代理") {
-                    TextField("例如 http://127.0.0.1:7890 或 socks5://...", text: $coordinator.proxy)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("网络代理")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SdColors.mutedForeground)
+                        .padding(.horizontal, 4)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "gearshape.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(SdColors.primary)
+                            Text("HTTP / SOCKS5 代理地址")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SdColors.foreground)
+                        }
+
+                        TextField(
+                            "",
+                            text: $coordinator.proxy,
+                            prompt: Text("留空则直连，例如 http://127.0.0.1:7890")
+                                .foregroundColor(SdColors.mutedForeground.opacity(0.8))
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(SdColors.foreground)
+                        .tint(SdColors.primary)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .background(
+                            SdColors.muted,
+                            in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                                .strokeBorder(SdColors.border, lineWidth: 1)
+                        )
+
+                        Text("核心引擎由 Rust sd-core 驱动 · 100% 本地解析 · 零外部依赖")
+                            .font(.caption2)
+                            .foregroundStyle(SdColors.mutedForeground)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        SdColors.card,
+                        in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                            .strokeBorder(SdColors.border, lineWidth: 1)
+                    )
                 }
             }
-            .navigationTitle("账号与设置")
-            .sheet(item: $loginTarget) { site in
-                WebLoginSheet(site: site)
-            }
+            .padding(.horizontal, SdMetrics.screenPadding)
+            .padding(.vertical, 16)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background(SdColors.background)
+        .task(id: refreshTick) {
+            await refreshSessions()
+        }
+        .confirmationDialog(
+            "清除 \(sitePendingClear?.displayName ?? "") 的登录态？",
+            isPresented: Binding(
+                get: { sitePendingClear != nil },
+                set: { if !$0 { sitePendingClear = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("清除登录态", role: .destructive) {
+                guard let site = sitePendingClear else { return }
+                sitePendingClear = nil
+                Task {
+                    await IosPlatformBridge.clearSession(forDomains: site.cookieDomains)
+                    await refreshSessions()
+                }
+            }
+            Button("取消", role: .cancel) {
+                sitePendingClear = nil
+            }
+        } message: {
+            Text("将清除该平台的 Cookie 与网页缓存，之后需要重新登录或验证。")
+        }
+        .confirmationDialog(
+            "清除全部平台的登录态？",
+            isPresented: $showClearAllConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("清除全部", role: .destructive) {
+                Task {
+                    await IosPlatformBridge.clearAllSessions()
+                    await refreshSessions()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空内置浏览器中的所有平台 Cookie 与本地存储数据。")
+        }
+    }
+
+    private func refreshSessions() async {
+        var updated: [LoginSite: Bool] = [:]
+        for site in LoginSite.allCases {
+            updated[site] = await IosPlatformBridge.hasAuthenticatedSession(
+                forDomains: site.authCookieDomains,
+                matching: site.isAuthenticatedCookie
+            )
+        }
+        sessionStates = updated
     }
 }

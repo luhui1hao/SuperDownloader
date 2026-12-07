@@ -1,8 +1,10 @@
 use crate::config::AppConfig;
 use crate::downloader::{
-    sort_tasks_newest_first, DownloadDetails, DownloadManager, GroupFolderTarget, TaskRecord,
-    TaskStatus, TaskType, VideoInfo,
+    resolve_organized_download_path, sort_tasks_newest_first, DownloadDetails, DownloadManager,
+    GroupFolderTarget, MediaDownloadOptions, MediaType, MultiUrlDownloadResult,
+    PlaylistItemPreview, TaskRecord, TaskStatus, TaskType, VideoInfo,
 };
+use crate::subscriptions::{Subscription, SubscriptionCheckResult};
 use std::path::Path;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
@@ -83,13 +85,45 @@ pub async fn update_ytdlp(manager: State<'_, DownloadManager>) -> Result<String,
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
+pub async fn fetch_playlist_items(
+    url: String,
+    browser: Option<String>,
+    browser_cookie_file: Option<String>,
+    fallback_title: Option<String>,
+    fallback_thumbnail: Option<String>,
+    playlist_count: Option<u32>,
+    media_type: Option<MediaType>,
+    manager: State<'_, DownloadManager>,
+) -> Result<Vec<PlaylistItemPreview>, String> {
+    let config = AppConfig::load();
+    let selected_browser = browser
+        .as_deref()
+        .or((!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str()));
+    manager
+        .fetch_playlist_items(
+            &url,
+            &config.proxy,
+            selected_browser,
+            browser_cookie_file.as_deref(),
+            fallback_title.as_deref(),
+            fallback_thumbnail.as_deref(),
+            playlist_count,
+            media_type.unwrap_or(MediaType::Video),
+        )
+        .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_download(
     url: String,
     format_id: String,
     title: Option<String>,
+    uploader: Option<String>,
     thumbnail: Option<String>,
     browser: Option<String>,
     browser_cookie_file: Option<String>,
+    options: Option<MediaDownloadOptions>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
@@ -103,11 +137,13 @@ pub async fn start_download(
             &app,
             &url,
             title,
+            uploader,
             thumbnail,
             browser,
             browser_cookie_file,
             &format_id,
             false,
+            options.unwrap_or_default(),
             &config,
         )
         .await
@@ -119,10 +155,13 @@ pub async fn start_batch_download(
     url: String,
     format_id: String,
     title: Option<String>,
+    uploader: Option<String>,
     thumbnail: Option<String>,
     browser: Option<String>,
     browser_cookie_file: Option<String>,
     playlist_count: Option<u32>,
+    selected_indices: Option<Vec<u32>>,
+    options: Option<MediaDownloadOptions>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<Vec<String>, String> {
@@ -136,11 +175,14 @@ pub async fn start_batch_download(
             &app,
             &url,
             title,
+            uploader,
             thumbnail,
             browser,
             browser_cookie_file,
             &format_id,
             playlist_count,
+            selected_indices,
+            options.unwrap_or_default(),
             &config,
         )
         .await
@@ -151,12 +193,14 @@ pub async fn start_batch_download(
 pub async fn start_image_download(
     url: String,
     title: Option<String>,
+    uploader: Option<String>,
     thumbnail: Option<String>,
     browser: Option<String>,
     browser_cookie_file: Option<String>,
     current_index: u32,
     playlist_count: u32,
     all: bool,
+    selected_indices: Option<Vec<u32>>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<Vec<String>, String> {
@@ -170,17 +214,15 @@ pub async fn start_image_download(
             &app,
             &url,
             title,
+            uploader,
             thumbnail,
             browser,
             browser_cookie_file,
             current_index,
             playlist_count,
             all,
-            &config.download_path,
-            &config.filename_template,
-            &config.proxy,
-            config.max_concurrent,
-            config.video_fragment_concurrency,
+            selected_indices,
+            &config,
         )
         .await
 }
@@ -194,18 +236,19 @@ pub async fn start_file_download(
 ) -> Result<String, String> {
     let config = AppConfig::load();
     config.validate()?;
-    std::fs::create_dir_all(&config.download_path)
-        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    let download_path =
+        resolve_organized_download_path(&config.download_path, &config.organize_mode, &url, None)?;
 
     manager
         .start_file_download(
             &app,
             &url,
             filename,
-            &config.download_path,
+            &download_path,
             &config.proxy,
             config.max_concurrent,
             config.file_download_concurrency,
+            config.speed_limit_kbps,
         )
         .await
 }
@@ -218,11 +261,105 @@ pub async fn start_torrent_download(
 ) -> Result<String, String> {
     let config = AppConfig::load();
     config.validate()?;
+    let download_path = resolve_organized_download_path(
+        &config.download_path,
+        &config.organize_mode,
+        &magnet,
+        None,
+    )?;
+    manager
+        .start_torrent_download(&app, &magnet, &download_path, &config.proxy)
+        .await
+}
+
+#[tauri::command]
+pub async fn start_torrent_file_download(
+    torrent_path: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    let download_path = resolve_organized_download_path(
+        &config.download_path,
+        &config.organize_mode,
+        "magnet:?xt=urn:btih:0000000000000000000000000000000000000000",
+        None,
+    )?;
+    manager
+        .start_torrent_file_download(&app, &torrent_path, &download_path, &config.proxy)
+        .await
+}
+
+#[tauri::command]
+pub async fn start_multi_url_download(
+    urls: Vec<String>,
+    format_id: Option<String>,
+    options: Option<MediaDownloadOptions>,
+    mode: Option<String>,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<MultiUrlDownloadResult, String> {
+    let config = AppConfig::load();
+    config.validate()?;
     std::fs::create_dir_all(&config.download_path)
         .map_err(|error| format!("Failed to create download directory: {error}"))?;
     manager
-        .start_torrent_download(&app, &magnet, &config.download_path, &config.proxy)
+        .start_multi_url_download(
+            &app,
+            urls,
+            format_id,
+            options.unwrap_or_default(),
+            mode.as_deref().unwrap_or("media"),
+            &config,
+        )
         .await
+}
+
+#[tauri::command]
+pub async fn read_text_file_urls(path: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::downloader::read_text_file_urls(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn pause_all_file_downloads(
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    manager.pause_all_file_downloads(&app).await
+}
+
+#[tauri::command]
+pub async fn resume_all_file_downloads(
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    manager.resume_all_file_downloads(&app, &config).await
+}
+
+#[tauri::command]
+pub async fn cancel_all_active_media_tasks(
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    manager.cancel_all_active_media_tasks(&app).await
+}
+
+#[tauri::command]
+pub async fn retry_all_failed_tasks(
+    scope: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    std::fs::create_dir_all(&config.download_path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    manager.retry_all_failed_tasks(&app, &scope, &config).await
 }
 
 #[tauri::command]
@@ -256,6 +393,7 @@ pub async fn retry_download(
                         &config.proxy,
                         config.max_concurrent,
                         config.file_download_concurrency,
+                        config.speed_limit_kbps,
                     )
                     .await?;
                 manager.remove_task(&task_id).await?;
@@ -299,6 +437,7 @@ pub async fn retry_download(
                 &task_id,
                 &config.proxy,
                 config.file_download_concurrency,
+                config.speed_limit_kbps,
             )
             .await?;
         return Ok(task_id);
@@ -345,6 +484,7 @@ pub async fn resume_file_download(
             &task_id,
             &config.proxy,
             config.file_download_concurrency,
+            config.speed_limit_kbps,
         )
         .await
 }
@@ -556,4 +696,83 @@ pub async fn get_updater_proxy() -> Result<Option<String>, String> {
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_task_diagnostics(
+    task_id: String,
+    manager: State<'_, DownloadManager>,
+) -> Result<String, String> {
+    let config = AppConfig::load();
+    manager.get_task_diagnostics(&task_id, &config).await
+}
+
+#[tauri::command]
+pub async fn list_subscriptions(
+    manager: State<'_, DownloadManager>,
+) -> Result<Vec<Subscription>, String> {
+    Ok(manager.list_subscriptions().await)
+}
+
+#[tauri::command]
+pub async fn add_subscription(
+    url: String,
+    check_interval_minutes: u32,
+    download_latest_count: u32,
+    options: Option<MediaDownloadOptions>,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<Subscription, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    std::fs::create_dir_all(&config.download_path)
+        .map_err(|error| format!("Failed to create download directory: {error}"))?;
+    manager
+        .add_subscription(
+            &app,
+            &url,
+            check_interval_minutes,
+            download_latest_count,
+            options.unwrap_or_default(),
+            &config,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn remove_subscription(
+    id: String,
+    manager: State<'_, DownloadManager>,
+) -> Result<(), String> {
+    manager.remove_subscription(&id).await
+}
+
+#[tauri::command]
+pub async fn toggle_subscription(
+    id: String,
+    enabled: bool,
+    manager: State<'_, DownloadManager>,
+) -> Result<Subscription, String> {
+    manager.toggle_subscription(&id, enabled).await
+}
+
+#[tauri::command]
+pub async fn check_subscription(
+    id: String,
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<SubscriptionCheckResult, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    manager.check_subscription(&app, &id, &config).await
+}
+
+#[tauri::command]
+pub async fn check_all_subscriptions(
+    manager: State<'_, DownloadManager>,
+    app: tauri::AppHandle,
+) -> Result<Vec<SubscriptionCheckResult>, String> {
+    let config = AppConfig::load();
+    config.validate()?;
+    Ok(manager.check_all_subscriptions(&app, &config).await)
 }

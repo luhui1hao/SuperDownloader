@@ -6,6 +6,7 @@ IOS_DIR="$ROOT/mobile/ios"
 GENERATED_DIR="$IOS_DIR/Generated"
 FRAMEWORK_OUT="$IOS_DIR/Frameworks/SuperDownloaderCore.xcframework"
 PROFILE="${PROFILE:-release}"
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-16.0}"
 
 cd "$ROOT"
 
@@ -15,8 +16,8 @@ if [[ "$PROFILE" == "release" ]]; then
 fi
 
 echo "Building sd-ffi for iOS device (aarch64-apple-ios) and simulator (aarch64-apple-ios-sim)..."
-cargo build -p sd-ffi --target aarch64-apple-ios "${CARGO_FLAGS[@]}"
-cargo build -p sd-ffi --target aarch64-apple-ios-sim "${CARGO_FLAGS[@]}"
+cargo build -p sd-ffi --lib --target aarch64-apple-ios ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
+cargo build -p sd-ffi --lib --target aarch64-apple-ios-sim ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
 
 DEVICE_LIB="$ROOT/target/aarch64-apple-ios/$PROFILE/libsd_ffi.a"
 SIM_LIB="$ROOT/target/aarch64-apple-ios-sim/$PROFILE/libsd_ffi.a"

@@ -20,6 +20,19 @@ export function extractFirstUrl(text: string): string | null {
   return null;
 }
 
+export function extractAllUrls(text: string): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const match of text.matchAll(URL_CANDIDATE_PATTERN)) {
+    const candidate = match[0].replace(TRAILING_URL_PUNCTUATION, "");
+    if (isDownloadSourceUrl(candidate) && !seen.has(candidate)) {
+      seen.add(candidate);
+      urls.push(candidate);
+    }
+  }
+  return urls;
+}
+
 export async function readClipboardUrl(
   reader: ClipboardReader = readText
 ): Promise<string> {

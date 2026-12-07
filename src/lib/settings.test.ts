@@ -22,6 +22,14 @@ const baseConfig: AppConfig = {
   proxy: "",
   preferred_browser: "",
   auto_update_ytdlp: true,
+  speed_limit_kbps: 0,
+  organize_mode: "",
+  theme: "system",
+  close_to_tray: true,
+  notify_on_complete: true,
+  language: "zh-CN",
+  clipboard_watch: false,
+  torrent_engine_preference: "auto",
 };
 
 describe("settings helpers", () => {
@@ -83,9 +91,21 @@ describe("settings helpers", () => {
 
     draft.config.proxy = "http://127.0.0.1:7890";
     draft.config.auto_update_ytdlp = false;
+    draft.config.organize_mode = "site_uploader";
+    draft.config.theme = "dark";
+    draft.speedLimitText = "5120";
     expect(getDirtyCategories(draft, baseConfig)).toEqual(
-      new Set(["network", "updates"])
+      new Set(["appearance", "storage", "performance", "network", "updates"])
     );
+  });
+
+  it("rejects out-of-range speed limit values", () => {
+    const draft = createSettingsDraft(baseConfig);
+    draft.speedLimitText = "1000001";
+    const result = validateSettingsDraft(draft);
+    expect(result.resolvedConfig).toBeNull();
+    expect(result.errors.speed_limit_kbps).toBeTruthy();
+    expect(getErrorCategories(result.errors)).toEqual(new Set(["performance"]));
   });
 
   it("renders a readable filename preview and inserts variables cleanly", () => {

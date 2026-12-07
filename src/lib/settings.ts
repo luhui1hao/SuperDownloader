@@ -1,6 +1,11 @@
 import type { AppConfig } from "@/stores/downloadStore";
 
-export type SettingsCategoryId = "storage" | "performance" | "network" | "updates";
+export type SettingsCategoryId =
+  | "appearance"
+  | "storage"
+  | "performance"
+  | "network"
+  | "updates";
 
 export const MIN_CONCURRENT_DOWNLOADS = 1;
 export const MAX_CONCURRENT_DOWNLOADS = 10;
@@ -8,6 +13,8 @@ export const MIN_FILE_CONNECTIONS = 1;
 export const MAX_FILE_CONNECTIONS = 16;
 export const MIN_VIDEO_FRAGMENTS = 1;
 export const MAX_VIDEO_FRAGMENTS = 32;
+export const MIN_SPEED_LIMIT_KBPS = 0;
+export const MAX_SPEED_LIMIT_KBPS = 1_000_000;
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
   download_path: "",
@@ -19,6 +26,14 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   proxy: "",
   preferred_browser: "",
   auto_update_ytdlp: true,
+  speed_limit_kbps: 0,
+  organize_mode: "",
+  theme: "system",
+  close_to_tray: true,
+  notify_on_complete: true,
+  language: "zh-CN",
+  clipboard_watch: false,
+  torrent_engine_preference: "auto",
 };
 
 export interface SettingsDraft {
@@ -26,6 +41,7 @@ export interface SettingsDraft {
   maxConcurrentText: string;
   fileConcurrencyText: string;
   fragmentConcurrencyText: string;
+  speedLimitText: string;
 }
 
 export interface SettingsValidationErrors {
@@ -34,7 +50,88 @@ export interface SettingsValidationErrors {
   max_concurrent?: string;
   file_download_concurrency?: string;
   video_fragment_concurrency?: string;
+  speed_limit_kbps?: string;
 }
+
+export const THEME_OPTIONS = [
+  {
+    value: "system",
+    label: "跟随系统",
+    description: "自动同步操作系统的浅色与深色外观",
+  },
+  {
+    value: "light",
+    label: "浅色模式",
+    description: "温和纸感浅色界面，日间阅读更舒适",
+  },
+  {
+    value: "dark",
+    label: "深色模式",
+    description: "低眩光暖调深色界面，夜间使用更护眼",
+  },
+] as const;
+
+export const LANGUAGE_OPTIONS = [
+  {
+    value: "zh-CN",
+    label: "简体中文",
+    description: "默认中文界面",
+  },
+  {
+    value: "en-US",
+    label: "English",
+    description: "English interface",
+  },
+] as const;
+
+export const TORRENT_ENGINE_OPTIONS = [
+  {
+    value: "auto",
+    label: "自动选择",
+    description: "优先协同 qBittorrent，未安装时自动切换内置 aria2 引擎",
+  },
+  {
+    value: "aria2",
+    label: "优先内置 aria2",
+    description: "无需安装外部客户端，直接使用内置轻量化 BT 引擎",
+  },
+  {
+    value: "qbittorrent",
+    label: "优先 qBittorrent",
+    description: "优先调用本地 qBittorrent 进行高连接数做种与下载",
+  },
+] as const;
+
+export const ORGANIZE_MODE_OPTIONS = [
+  {
+    value: "",
+    label: "不自动分类",
+    description: "全部文件直接保存到默认下载目录",
+  },
+  {
+    value: "site",
+    label: "按平台分类",
+    description: "自动创建 YouTube、Bilibili、X、小红书等子目录",
+  },
+  {
+    value: "site_uploader",
+    label: "按平台与作者分类",
+    description: "按「平台 / 创作者」二级目录自动整理作品",
+  },
+  {
+    value: "date",
+    label: "按年月分类",
+    description: "按当前月份（如 2026-12）归档下载文件",
+  },
+] as const;
+
+export const SPEED_LIMIT_PRESETS = [
+  { value: 0, label: "不限速" },
+  { value: 2048, label: "2 MB/s" },
+  { value: 5120, label: "5 MB/s" },
+  { value: 10240, label: "10 MB/s" },
+  { value: 20480, label: "20 MB/s" },
+] as const;
 
 export const FORMAT_OPTIONS = [
   {
@@ -79,7 +176,17 @@ export const FRAGMENT_PRESETS = [1, 4, 8, 16] as const;
 export function createSettingsDraft(config: AppConfig | null): SettingsDraft {
   const base = config ?? DEFAULT_APP_CONFIG;
   return {
-    config: { ...base },
+    config: {
+      ...base,
+      speed_limit_kbps: base.speed_limit_kbps ?? 0,
+      organize_mode: base.organize_mode === "none" ? "" : (base.organize_mode ?? ""),
+      theme: base.theme ?? "system",
+      close_to_tray: base.close_to_tray ?? true,
+      notify_on_complete: base.notify_on_complete ?? true,
+      language: base.language ?? "zh-CN",
+      clipboard_watch: base.clipboard_watch ?? false,
+      torrent_engine_preference: base.torrent_engine_preference ?? "auto",
+    },
     maxConcurrentText: String(base.max_concurrent),
     fileConcurrencyText: String(
       base.file_download_concurrency ?? DEFAULT_APP_CONFIG.file_download_concurrency
@@ -87,6 +194,7 @@ export function createSettingsDraft(config: AppConfig | null): SettingsDraft {
     fragmentConcurrencyText: String(
       base.video_fragment_concurrency ?? DEFAULT_APP_CONFIG.video_fragment_concurrency
     ),
+    speedLimitText: String(base.speed_limit_kbps ?? 0),
   };
 }
 
@@ -138,11 +246,21 @@ export function validateSettingsDraft(draft: SettingsDraft): {
     errors.video_fragment_concurrency = `请输入 ${MIN_VIDEO_FRAGMENTS} 到 ${MAX_VIDEO_FRAGMENTS} 之间的整数。`;
   }
 
+  const speedLimit = parseStrictInteger(draft.speedLimitText);
+  if (
+    speedLimit === null ||
+    speedLimit < MIN_SPEED_LIMIT_KBPS ||
+    speedLimit > MAX_SPEED_LIMIT_KBPS
+  ) {
+    errors.speed_limit_kbps = `请输入 ${MIN_SPEED_LIMIT_KBPS} 到 ${MAX_SPEED_LIMIT_KBPS} 之间的整数（KB/s），0 表示不限速。`;
+  }
+
   if (
     Object.keys(errors).length > 0 ||
     maxConcurrent === null ||
     fileConcurrency === null ||
-    fragmentConcurrency === null
+    fragmentConcurrency === null ||
+    speedLimit === null
   ) {
     return { errors, resolvedConfig: null };
   }
@@ -157,6 +275,14 @@ export function validateSettingsDraft(draft: SettingsDraft): {
       max_concurrent: maxConcurrent,
       file_download_concurrency: fileConcurrency,
       video_fragment_concurrency: fragmentConcurrency,
+      speed_limit_kbps: speedLimit,
+      organize_mode: draft.config.organize_mode === "none" ? "" : (draft.config.organize_mode ?? ""),
+      theme: draft.config.theme ?? "system",
+      close_to_tray: draft.config.close_to_tray ?? true,
+      notify_on_complete: draft.config.notify_on_complete ?? true,
+      language: draft.config.language ?? "zh-CN",
+      clipboard_watch: draft.config.clipboard_watch ?? false,
+      torrent_engine_preference: draft.config.torrent_engine_preference ?? "auto",
     },
   };
 }
@@ -167,11 +293,27 @@ export function getDirtyCategories(
 ): Set<SettingsCategoryId> {
   const base = savedConfig ?? DEFAULT_APP_CONFIG;
   const dirty = new Set<SettingsCategoryId>();
+  const baseOrganize = base.organize_mode === "none" ? "" : (base.organize_mode ?? "");
+  const draftOrganize =
+    draft.config.organize_mode === "none" ? "" : (draft.config.organize_mode ?? "");
+
+  if (
+    (draft.config.theme ?? "system") !== (base.theme ?? "system") ||
+    (draft.config.close_to_tray ?? true) !== (base.close_to_tray ?? true) ||
+    (draft.config.notify_on_complete ?? true) !== (base.notify_on_complete ?? true) ||
+    (draft.config.language ?? "zh-CN") !== (base.language ?? "zh-CN") ||
+    (draft.config.clipboard_watch ?? false) !== (base.clipboard_watch ?? false)
+  ) {
+    dirty.add("appearance");
+  }
 
   if (
     draft.config.download_path !== base.download_path ||
     draft.config.filename_template !== base.filename_template ||
-    draft.config.default_format !== base.default_format
+    draft.config.default_format !== base.default_format ||
+    draftOrganize !== baseOrganize ||
+    (draft.config.torrent_engine_preference ?? "auto") !==
+      (base.torrent_engine_preference ?? "auto")
   ) {
     dirty.add("storage");
   }
@@ -181,7 +323,8 @@ export function getDirtyCategories(
     draft.fileConcurrencyText.trim() !==
       String(base.file_download_concurrency ?? DEFAULT_APP_CONFIG.file_download_concurrency) ||
     draft.fragmentConcurrencyText.trim() !==
-      String(base.video_fragment_concurrency ?? DEFAULT_APP_CONFIG.video_fragment_concurrency)
+      String(base.video_fragment_concurrency ?? DEFAULT_APP_CONFIG.video_fragment_concurrency) ||
+    draft.speedLimitText.trim() !== String(base.speed_limit_kbps ?? 0)
   ) {
     dirty.add("performance");
   }
@@ -210,7 +353,8 @@ export function getErrorCategories(
   if (
     errors.max_concurrent ||
     errors.file_download_concurrency ||
-    errors.video_fragment_concurrency
+    errors.video_fragment_concurrency ||
+    errors.speed_limit_kbps
   ) {
     categories.add("performance");
   }
@@ -228,6 +372,9 @@ export function getFirstErrorField(
   }
   if (errors.video_fragment_concurrency) {
     return { category: "performance", field: "video_fragment_concurrency" };
+  }
+  if (errors.speed_limit_kbps) {
+    return { category: "performance", field: "speed_limit_kbps" };
   }
   return null;
 }

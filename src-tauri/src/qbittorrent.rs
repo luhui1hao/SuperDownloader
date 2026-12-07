@@ -82,6 +82,21 @@ impl QbittorrentClient {
         Ok(hash)
     }
 
+    pub async fn add_torrent_file(
+        &self,
+        torrent_path: &Path,
+        directory: &str,
+    ) -> Result<(String, Option<String>), String> {
+        let bytes = tokio::fs::read(torrent_path)
+            .await
+            .map_err(|error| format!("无法读取种子文件: {error}"))?;
+        let meta = parse_torrent_file_metadata(&bytes)?;
+        let endpoint = self.ensure_server().await?;
+        self.add_cached_torrent_at_endpoint(&endpoint, &meta.info_hash, directory, torrent_path)
+            .await?;
+        Ok((meta.info_hash, meta.name))
+    }
+
     pub async fn tell_status(&self, hash: &str) -> Result<Option<QbittorrentTaskStatus>, String> {
         let endpoint = self.ensure_server().await?;
         let response = self
@@ -382,6 +397,182 @@ impl QbittorrentClient {
             .map_err(|error| format!("qBittorrent request failed: {error}"))?;
         Ok(())
     }
+}
+
+pub struct TorrentFileMetadata {
+    pub info_hash: String,
+    pub name: Option<String>,
+}
+
+pub fn parse_torrent_file_metadata(bytes: &[u8]) -> Result<TorrentFileMetadata, String> {
+    if bytes.first() != Some(&b'd') {
+        return Err("无效的 .torrent 种子文件".to_string());
+    }
+    let mut pos = 1;
+    let mut info_span: Option<(usize, usize)> = None;
+    while pos < bytes.len() && bytes[pos] != b'e' {
+        let key = read_bencode_bytes(bytes, &mut pos)?;
+        let value_start = pos;
+        skip_bencode_value(bytes, &mut pos)?;
+        let value_end = pos;
+        if key == b"info" {
+            info_span = Some((value_start, value_end));
+            break;
+        }
+    }
+    let Some((start, end)) = info_span else {
+        return Err("种子文件缺少 info 元数据".to_string());
+    };
+    let info_bytes = &bytes[start..end];
+    let info_hash = sha1_hex(info_bytes);
+    let name = extract_info_dict_name(info_bytes);
+    Ok(TorrentFileMetadata { info_hash, name })
+}
+
+fn read_bencode_bytes<'a>(data: &'a [u8], pos: &mut usize) -> Result<&'a [u8], String> {
+    let colon = data[*pos..]
+        .iter()
+        .position(|byte| *byte == b':')
+        .ok_or_else(|| "无效的种子文件编码".to_string())?;
+    let len_str = std::str::from_utf8(&data[*pos..*pos + colon])
+        .map_err(|_| "无效的种子文件编码".to_string())?;
+    let len: usize = len_str
+        .parse()
+        .map_err(|_| "无效的种子文件编码".to_string())?;
+    *pos += colon + 1;
+    let end = pos
+        .checked_add(len)
+        .filter(|end| *end <= data.len())
+        .ok_or_else(|| "种子文件数据已截断".to_string())?;
+    let slice = &data[*pos..end];
+    *pos = end;
+    Ok(slice)
+}
+
+fn skip_bencode_value(data: &[u8], pos: &mut usize) -> Result<(), String> {
+    let tag = *data
+        .get(*pos)
+        .ok_or_else(|| "种子文件数据已截断".to_string())?;
+    match tag {
+        b'i' => {
+            *pos += 1;
+            let end = data[*pos..]
+                .iter()
+                .position(|byte| *byte == b'e')
+                .ok_or_else(|| "无效的种子整数编码".to_string())?;
+            *pos += end + 1;
+            Ok(())
+        }
+        b'l' => {
+            *pos += 1;
+            while *pos < data.len() && data[*pos] != b'e' {
+                skip_bencode_value(data, pos)?;
+            }
+            if data.get(*pos) != Some(&b'e') {
+                return Err("种子列表未正确闭合".to_string());
+            }
+            *pos += 1;
+            Ok(())
+        }
+        b'd' => {
+            *pos += 1;
+            while *pos < data.len() && data[*pos] != b'e' {
+                let _ = read_bencode_bytes(data, pos)?;
+                skip_bencode_value(data, pos)?;
+            }
+            if data.get(*pos) != Some(&b'e') {
+                return Err("种子字典未正确闭合".to_string());
+            }
+            *pos += 1;
+            Ok(())
+        }
+        b'0'..=b'9' => {
+            let _ = read_bencode_bytes(data, pos)?;
+            Ok(())
+        }
+        _ => Err("不支持的种子文件格式".to_string()),
+    }
+}
+
+fn extract_info_dict_name(info: &[u8]) -> Option<String> {
+    if info.first() != Some(&b'd') {
+        return None;
+    }
+    let mut pos = 1;
+    let mut fallback_name = None;
+    while pos < info.len() && info[pos] != b'e' {
+        let key = read_bencode_bytes(info, &mut pos).ok()?;
+        if key == b"name.utf-8" {
+            let value = read_bencode_bytes(info, &mut pos).ok()?;
+            let text = String::from_utf8_lossy(value).trim().to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        } else if key == b"name" {
+            let value = read_bencode_bytes(info, &mut pos).ok()?;
+            let text = String::from_utf8_lossy(value).trim().to_string();
+            if !text.is_empty() {
+                fallback_name = Some(text);
+            }
+        } else {
+            skip_bencode_value(info, &mut pos).ok()?;
+        }
+    }
+    fallback_name
+}
+
+fn sha1_hex(input: &[u8]) -> String {
+    let mut h0: u32 = 0x6745_2301;
+    let mut h1: u32 = 0xEFCD_AB89;
+    let mut h2: u32 = 0x98BA_DCFE;
+    let mut h3: u32 = 0x1032_5476;
+    let mut h4: u32 = 0xC3D2_E1F0;
+
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(input.len() + 72);
+    padded.extend_from_slice(input);
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h0 = h0.wrapping_add(a);
+        h1 = h1.wrapping_add(b);
+        h2 = h2.wrapping_add(c);
+        h3 = h3.wrapping_add(d);
+        h4 = h4.wrapping_add(e);
+    }
+
+    format!("{h0:08x}{h1:08x}{h2:08x}{h3:08x}{h4:08x}")
 }
 
 fn write_qbittorrent_config(profile_path: &Path, port: u16, password: &str) -> Result<(), String> {
@@ -761,5 +952,20 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&request).into_owned()
+    }
+
+    #[test]
+    fn parses_bencoded_torrent_info_hash_and_name() {
+        let info = b"d6:lengthi1234e4:name10:ubuntu.isoe";
+        let mut torrent = Vec::new();
+        torrent.extend_from_slice(b"d8:announce19:http://t.example/an4:info");
+        torrent.extend_from_slice(info);
+        torrent.push(b'e');
+
+        let meta = parse_torrent_file_metadata(&torrent).unwrap();
+        assert_eq!(meta.name.as_deref(), Some("ubuntu.iso"));
+        assert_eq!(meta.info_hash.len(), 40);
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert!(parse_torrent_file_metadata(b"not-bencode").is_err());
     }
 }

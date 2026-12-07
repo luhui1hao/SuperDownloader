@@ -6,6 +6,9 @@ pub const COOKIE_FILE_NAME: &str = "youtube-browser-cookies.txt";
 pub const INSTAGRAM_COOKIE_FILE_NAME: &str = "instagram-browser-cookies.txt";
 pub const TWITTER_COOKIE_FILE_NAME: &str = "twitter-browser-cookies.txt";
 const REDDIT_COOKIE_FILE_NAME: &str = "reddit-browser-cookies.txt";
+const BILIBILI_COOKIE_FILE_NAME: &str = "bilibili-browser-cookies.txt";
+const DOUYIN_COOKIE_FILE_NAME: &str = "douyin-browser-cookies.txt";
+const XIAOHONGSHU_COOKIE_FILE_NAME: &str = "xiaohongshu-browser-cookies.txt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CookieSite {
@@ -13,6 +16,9 @@ pub enum CookieSite {
     Instagram,
     Twitter,
     Reddit,
+    Bilibili,
+    Douyin,
+    Xiaohongshu,
 }
 
 impl CookieSite {
@@ -22,24 +28,35 @@ impl CookieSite {
             "instagramCookies" => Some(Self::Instagram),
             "twitterCookies" => Some(Self::Twitter),
             "redditCookies" => Some(Self::Reddit),
+            "bilibiliCookies" => Some(Self::Bilibili),
+            "douyinCookies" => Some(Self::Douyin),
+            "xiaohongshuCookies" => Some(Self::Xiaohongshu),
             _ => None,
         }
     }
 
     pub(crate) fn from_url(value: &str) -> Option<Self> {
         let url = url::Url::parse(value).ok()?;
-        let host = url.host_str()?;
-        if host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com") {
+        let host = url.host_str()?.to_ascii_lowercase();
+        let matches_any = |bases: &[&str]| {
+            bases
+                .iter()
+                .any(|base| host == *base || host.ends_with(&format!(".{base}")))
+        };
+        if host == "youtu.be" || matches_any(&["youtube.com"]) {
             Some(Self::YouTube)
-        } else if host == "instagram.com" || host.ends_with(".instagram.com") {
+        } else if matches_any(&["instagram.com"]) {
             Some(Self::Instagram)
-        } else if host == "reddit.com" || host.ends_with(".reddit.com") {
+        } else if matches_any(&["reddit.com"]) {
             Some(Self::Reddit)
-        } else if ["x.com", "twitter.com"]
-            .iter()
-            .any(|base| host == *base || host.ends_with(&format!(".{base}")))
-        {
+        } else if matches_any(&["x.com", "twitter.com"]) {
             Some(Self::Twitter)
+        } else if matches_any(&["bilibili.com", "b23.tv"]) {
+            Some(Self::Bilibili)
+        } else if matches_any(&["douyin.com", "iesdouyin.com"]) {
+            Some(Self::Douyin)
+        } else if matches_any(&["xiaohongshu.com", "xhslink.com", "xhslink.cn"]) {
+            Some(Self::Xiaohongshu)
         } else {
             None
         }
@@ -51,6 +68,9 @@ impl CookieSite {
             Self::Instagram => INSTAGRAM_COOKIE_FILE_NAME,
             Self::Twitter => TWITTER_COOKIE_FILE_NAME,
             Self::Reddit => REDDIT_COOKIE_FILE_NAME,
+            Self::Bilibili => BILIBILI_COOKIE_FILE_NAME,
+            Self::Douyin => DOUYIN_COOKIE_FILE_NAME,
+            Self::Xiaohongshu => XIAOHONGSHU_COOKIE_FILE_NAME,
         }
     }
 
@@ -61,6 +81,9 @@ impl CookieSite {
             Self::Instagram => &["instagram.com"],
             Self::Twitter => &["x.com"],
             Self::Reddit => &["reddit.com"],
+            Self::Bilibili => &["bilibili.com"],
+            Self::Douyin => &["douyin.com", "iesdouyin.com"],
+            Self::Xiaohongshu => &["xiaohongshu.com"],
         };
         bases
             .iter()
@@ -74,6 +97,51 @@ impl CookieSite {
             Self::Instagram => matches!(
                 name,
                 "sessionid" | "ds_user_id" | "csrftoken" | "ig_did" | "mid" | "rur" | "datr"
+            ),
+            Self::Bilibili => matches!(
+                name,
+                "SESSDATA"
+                    | "bili_jct"
+                    | "DedeUserID"
+                    | "DedeUserID__ckMd5"
+                    | "buvid3"
+                    | "buvid4"
+                    | "b_nut"
+                    | "CURRENT_FNVAL"
+                    | "CURRENT_QUALITY"
+                    | "rpdid"
+                    | "PVID"
+                    | "sid"
+            ),
+            Self::Douyin => matches!(
+                name,
+                "sessionid"
+                    | "sessionid_ss"
+                    | "ttwid"
+                    | "msToken"
+                    | "odin_tt"
+                    | "passport_csrf_token"
+                    | "passport_csrf_token_default"
+                    | "s_v_web_id"
+                    | "uid_tt"
+                    | "uid_tt_ss"
+                    | "sid_tt"
+                    | "sid_guard"
+                    | "UIFID"
+                    | "UIFID_TEMP"
+                    | "__ac_nonce"
+                    | "__ac_signature"
+            ),
+            Self::Xiaohongshu => matches!(
+                name,
+                "a1" | "web_session"
+                    | "webId"
+                    | "gid"
+                    | "xsecappid"
+                    | "loadts"
+                    | "webBuild"
+                    | "abRequestId"
+                    | "unread"
             ),
             Self::YouTube => matches!(
                 name,
@@ -134,28 +202,46 @@ pub fn write_cookie_file_for_site(site: CookieSite, content: &str) -> std::io::R
     crate::atomic_file::write(&path, content.as_bytes())
 }
 
+fn has_active_cookie(site: CookieSite, content: &str, now: u64, cookie_name: &str) -> bool {
+    content.lines().any(|line| {
+        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        let fields: Vec<_> = line.split('\t').collect();
+        !line.starts_with('#')
+            && fields.len() == 7
+            && site.accepts_domain(fields[0])
+            && fields[5] == cookie_name
+            && !fields[6].is_empty()
+            && fields[4]
+                .parse::<u64>()
+                .is_ok_and(|expiration| expiration == 0 || expiration > now)
+    })
+}
+
 fn cookie_text_is_usable(site: CookieSite, content: &str, now: u64) -> bool {
-    if site == CookieSite::Twitter {
-        // X needs both the login token and CSRF token. Reject logged-out,
-        // incomplete and expired snapshots instead of retrying with them.
-        return content.starts_with("# Netscape HTTP Cookie File")
-            && ["auth_token", "ct0"].iter().all(|required| {
-                content.lines().any(|line| {
-                    let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
-                    let fields: Vec<_> = line.split('\t').collect();
-                    !line.starts_with('#')
-                        && fields.len() == 7
-                        && site.accepts_domain(fields[0])
-                        && fields[5] == *required
-                        && !fields[6].is_empty()
-                        && fields[4]
-                            .parse::<u64>()
-                            .is_ok_and(|expiration| expiration == 0 || expiration > now)
-                })
-            });
+    if !content.starts_with("# Netscape HTTP Cookie File") {
+        return false;
     }
-    content.starts_with("# Netscape HTTP Cookie File")
-        && content.lines().any(|line| {
+    match site {
+        CookieSite::Twitter => {
+            // X needs both the login token and CSRF token. Reject logged-out,
+            // incomplete and expired snapshots instead of retrying with them.
+            has_active_cookie(site, content, now, "auth_token")
+                && has_active_cookie(site, content, now, "ct0")
+        }
+        CookieSite::Instagram => has_active_cookie(site, content, now, "sessionid"),
+        CookieSite::Bilibili => has_active_cookie(site, content, now, "SESSDATA"),
+        CookieSite::Douyin => {
+            has_active_cookie(site, content, now, "sessionid")
+                || has_active_cookie(site, content, now, "sessionid_ss")
+                || (has_active_cookie(site, content, now, "ttwid")
+                    && has_active_cookie(site, content, now, "odin_tt"))
+        }
+        CookieSite::Xiaohongshu => {
+            has_active_cookie(site, content, now, "web_session")
+                || (has_active_cookie(site, content, now, "a1")
+                    && has_active_cookie(site, content, now, "webId"))
+        }
+        CookieSite::YouTube | CookieSite::Reddit => content.lines().any(|line| {
             let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
             if line.starts_with('#') {
                 return false;
@@ -164,12 +250,12 @@ fn cookie_text_is_usable(site: CookieSite, content: &str, now: u64) -> bool {
             fields.len() == 7
                 && site.accepts_domain(fields[0])
                 && site.accepts_cookie(fields[5])
-                && (site != CookieSite::Instagram || fields[5] == "sessionid")
                 && !fields[6].is_empty()
                 && fields[4]
                     .parse::<u64>()
                     .is_ok_and(|expiration| expiration == 0 || expiration > now)
-        })
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -313,5 +399,76 @@ mod tests {
         let youtube = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n";
         assert!(cookie_text_is_usable(CookieSite::YouTube, youtube, 100));
         assert!(!cookie_text_is_usable(CookieSite::Instagram, youtube, 100));
+    }
+
+    #[test]
+    fn domestic_sites_validate_domains_and_required_session_cookies() {
+        let header = "# Netscape HTTP Cookie File\n";
+
+        let bili = CookieSite::from_request_kind("bilibiliCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.bilibili.com/video/BV1xx411c7mD"),
+            Some(bili)
+        );
+        assert_eq!(CookieSite::from_url("https://b23.tv/abc123"), Some(bili));
+        assert_eq!(
+            CookieSite::from_url("https://bilibili.com.evil.example/video/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            bili,
+            &format!("{header}#HttpOnly_.bilibili.com\tTRUE\t/\tTRUE\t200\tSESSDATA\tval\n"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            bili,
+            &format!("{header}.bilibili.com\tTRUE\t/\tTRUE\t200\tbuvid3\tval\n"),
+            100
+        ));
+
+        let douyin = CookieSite::from_request_kind("douyinCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.douyin.com/video/712345"),
+            Some(douyin)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://www.iesdouyin.com/share/video/712345"),
+            Some(douyin)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://douyin.com.evil.example/video/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            douyin,
+            &format!("{header}#HttpOnly_.douyin.com\tTRUE\t/\tTRUE\t200\tsessionid\tval\n"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            douyin,
+            &format!("{header}.douyin.com\tTRUE\t/\tTRUE\t200\tmsToken\tval\n"),
+            100
+        ));
+
+        let xhs = CookieSite::from_request_kind("xiaohongshuCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.xiaohongshu.com/explore/6612345"),
+            Some(xhs)
+        );
+        assert_eq!(CookieSite::from_url("https://xhslink.com/abc"), Some(xhs));
+        assert_eq!(
+            CookieSite::from_url("https://xiaohongshu.com.evil.example/explore/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            xhs,
+            &format!("{header}#HttpOnly_.xiaohongshu.com\tTRUE\t/\tTRUE\t200\tweb_session\tval\n"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            xhs,
+            &format!("{header}.xiaohongshu.com\tTRUE\t/\tTRUE\t200\ta1\tval\n"),
+            100
+        ));
     }
 }

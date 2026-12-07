@@ -50,6 +50,17 @@
         <p id="feedbackText" class="feedback" hidden></p>
       </section>
 
+      <section id="sniffedCard" class="card sniffed-card" hidden>
+        <div class="section-header">
+          <span class="section-title">嗅探到的媒体流</span>
+          <div class="sniffed-header-actions">
+            <span id="sniffedCountLabel" class="section-meta">0 个流</span>
+            <button id="clearSniffedBtn" type="button" class="link-btn">清空</button>
+          </div>
+        </div>
+        <div id="sniffedList" class="sniffed-list"></div>
+      </section>
+
       <section class="card tasks-card">
         <div class="section-header">
           <span class="section-title">下载队列</span>
@@ -62,11 +73,41 @@
 
       <details class="card settings-accordion">
         <summary class="accordion-summary">
-          <span>按钮与会话设置</span>
+          <span>扩展设置与会话同步</span>
           <span class="summary-hint">按住 Option/Alt 点击可选画质</span>
         </summary>
 
         <div class="accordion-body">
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">接管浏览器大文件下载</div>
+              <div class="toggle-desc">桌面端运行时自动用多线程引擎接管大文件</div>
+            </div>
+            <input id="toggleDownloadTakeover" type="checkbox" class="switch" />
+          </label>
+
+          <div id="takeoverThresholdRow" class="select-row">
+            <div>
+              <div class="toggle-title">接管大小阈值</div>
+              <div class="toggle-desc">仅接管超过此体积的 HTTP/HTTPS 直链</div>
+            </div>
+            <select id="takeoverMinSizeSelect" class="mini-select" aria-label="接管大小阈值">
+              <option value="10">10 MB</option>
+              <option value="20">20 MB</option>
+              <option value="50">50 MB</option>
+              <option value="100">100 MB</option>
+              <option value="200">200 MB</option>
+            </select>
+          </div>
+
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">网页流媒体嗅探</div>
+              <div class="toggle-desc">自动捕获当前页面的 HLS (m3u8) / DASH / MP4 流</div>
+            </div>
+            <input id="toggleStreamSniffing" type="checkbox" class="switch" />
+          </label>
+
           <label class="toggle-row">
             <div>
               <div class="toggle-title">点击按钮默认静默直下</div>
