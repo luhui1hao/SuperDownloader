@@ -16,7 +16,7 @@
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="App Version v0.2.5" />
-    <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="Browser Extension v2.1.0" />
+    <img src="https://img.shields.io/badge/Extension-v2.2.0-3f7d58?style=flat-square" alt="Browser Extension v2.2.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI Mobile" />
@@ -60,7 +60,7 @@
 <p align="center">
   <img src="docs/screenshots/browser-extension.png" alt="Chrome Browser Extension Popup" width="320" />
   <br />
-  <em>Bundled Chrome Extension (v2.1.0): one-click silent downloads, live queue &amp; automatic login session sync</em>
+  <em>Bundled Chrome Extension (v2.2.0): one-click silent downloads, live queue, stream sniffing &amp; automatic login session sync</em>
 </p>
 
 <table>
@@ -82,21 +82,25 @@
 
 - **1800+ Media Sites Out of the Box**: Supports YouTube, Bilibili, Instagram, X (Twitter), TikTok, Douyin, Xiaohongshu, Reddit, and more via bundled yt-dlp + FFmpeg + Deno.
 - **Image Posts & Carousels**:
-  - **Instagram**: Supports videos, Reels, single photos, and carousels. Follows `img_index` in shared URLs and offers **Download current image** and **Download all images**, saving each image as an independent numbered task.
+  - **Instagram**: Supports videos, Reels, single photos, carousels, `/share/...` links, and Stories (when signed in). Follows `img_index` in shared URLs and offers **Download current image** and **Download all images**, saving each image as an independent numbered task.
   - **X (Twitter)**: Downloads videos, original-quality images (`name=orig`), and GIFs with fast direct-link queuing and automatic task grouping.
-  - **Douyin & Xiaohongshu**: Supports short share links and canonical `/note/` URLs with current-image / all-images workflows.
-- **Bundled Chrome Extension (`v2.1.0`)**:
+  - **Douyin & Xiaohongshu**: Supports short share links and canonical `/note/` URLs with current-image / all-images workflows (plus Live Photo support on mobile).
+- **Advanced Media & Batch Workflows (Desktop)**:
+  - **Post-Processing & Extraction**: Audio-only extraction (`MP3` / `M4A` / `FLAC`), subtitle download & embedding (including auto-generated captions), time-range clipping, SponsorBlock segment removal, and compatible MP4 preference.
+  - **Batch, Playlist & Subscriptions**: Multi-URL batch import, selective playlist item picker, clipboard link detection toast, duplicate download checks, per-task diagnostics, and periodic channel/playlist **Subscriptions**.
+  - **Desktop Experience**: System tray with live download status, native OS completion notifications, Light / Dark / System themes, and bilingual UI (`English` / `简体中文`).
+- **Bundled Chrome Extension (`v2.2.0`)**:
   - Injects native-feeling one-click download buttons directly into YouTube, Instagram, X, Reddit, Douyin, Bilibili, and Xiaohongshu pages (plus a floating button on other media pages).
   - Supports silent background downloads by default, or hold `Option` / `Alt` while clicking to open the desktop quality picker.
-  - Synchronizes Chrome login sessions locally (YouTube, Instagram, X, and Reddit) while Chrome is open, and provides a live download queue inside the extension popup.
-- **Parallel Direct File & BT Downloads**: Multi-lane HTTP/HTTPS file downloading with pause/resume support, plus magnet link handling via qBittorrent integration.
+  - Takes over large browser file downloads into the multi-lane engine, sniffs in-page `.m3u8` / MP4 media streams, and synchronizes Chrome login sessions locally (YouTube, Instagram, X, Reddit, Bilibili, Douyin, and Xiaohongshu) while Chrome is open.
+- **Parallel Direct File & BT Downloads**: Multi-lane HTTP/HTTPS file downloading with pause/resume support, plus magnet link handling via qBittorrent / aria2 integration.
 - **Smart Task & History Management**:
   - Collapsible task groups for multi-image / batch downloads with quick folder open and group retry.
-  - Detailed file metadata inspection and one-click **Clear invalid records** across Downloads, Files, and History (rechecks local file existence while preserving active, paused, and valid tasks).
+  - Detailed file metadata inspection, task diagnostics, and one-click **Clear invalid records** across Downloads, Files, and History (rechecks local file existence while preserving active, paused, and valid tasks).
 - **Signed Auto-Updates & Managed yt-dlp**: One-click in-app updates via GitHub Releases and built-in yt-dlp self-update with proxy support.
 - **Shared Rust Core & Native Mobile Apps (`Android` & `iOS`)**:
-  - **Unified Workspace (`crates/sd-core` + `crates/sd-ffi`)**: Shares domain models, atomic file persistence, proxy normalization, multi-connection HTTP transfer, concurrent HLS (`.m3u8`) segment downloader, and pure-Rust extractors (X, Xiaohongshu incl. Live Photo, Douyin, Reddit, Zhihu, direct media) across Desktop, Android, and iOS.
-  - **100% On-Device Mobile Experience**: Native **Android (Jetpack Compose)** and **iOS (SwiftUI + in-place Share Extension)** apps using `PlatformBridge` for WebView cookie/anti-bot hydration, zero-FFmpeg hardware muxing (`MediaMuxer` / `AVFoundation`), Foreground Service progress notifications (Android), 16 KB ELF page-size alignment, and direct Gallery / Photos saving.
+  - **Unified Workspace (`crates/sd-core` + `crates/sd-ffi`)**: Shares domain models, atomic file persistence, proxy normalization, multi-connection HTTP transfer, concurrent HLS (`.m3u8`) segment downloader, and pure-Rust extractors (**Instagram**, X, Xiaohongshu incl. Live Photo, Douyin, Reddit, Zhihu, direct media) across Desktop, Android, and iOS.
+  - **100% On-Device Mobile Experience**: Native **Android (Jetpack Compose)** and **iOS (SwiftUI warm editorial UI + in-place Share Extension)** apps using `PlatformBridge` for WebView cookie/anti-bot hydration, zero-FFmpeg hardware muxing (`MediaMuxer` / `AVFoundation`), Foreground Service progress notifications (Android), 16 KB ELF page-size alignment, and direct Gallery / Photos saving (including Live Photos).
 
 ## Workspace Structure
 
@@ -107,7 +111,7 @@ SuperDownloader/
 │   ├── sd-core/               # Shared cross-platform Rust core (extractors, direct & HLS transfer, models)
 │   └── sd-ffi/                # Mozilla UniFFI bindings + uniffi-bindgen CLI for Swift & Kotlin
 ├── src/ & src-tauri/          # Desktop app (Tauri 2 + React 19, consumes sd-core)
-├── browser-extension/         # Companion Chrome extension (v2.1.0)
+├── browser-extension/         # Companion Chrome extension (v2.2.0)
 └── mobile/
     ├── android/               # Native Android app (Jetpack Compose, MediaMuxer, MediaStore, Share Sheet)
     └── ios/                   # Native iOS app (SwiftUI, in-place Share Extension, AVFoundation, Live Photo)
@@ -120,11 +124,16 @@ SuperDownloader/
 | **Desktop App** | `v0.2.5` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
 | **Shared Rust Core** | `v0.2.5` | `crates/sd-core` & `crates/sd-ffi` (UniFFI Swift / Kotlin bindings) |
 | **Mobile Apps** | `v0.2.5` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
-| **Chrome Extension** | `v2.1.0` | Bundled in `browser-extension/`, synced automatically via Settings |
+| **Chrome Extension** | `v2.2.0` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
 
+- **Unreleased (`master`)**:
+  - Added native pure-Rust **Instagram** extractor in `sd-core` (Reels, posts, carousels with `img_index`, `/share/` short links, and logged-in Stories) with anonymous Polaris GraphQL support and H.264/AAC mobile-friendly stream selection.
+  - Refreshed the native iOS app & Share Extension UI (`SdTheme`, `SdComponents`, AppIcon & BrandLogo assets, multi-site WebView login & session management).
+  - Added desktop Subscriptions, batch URL import, selective playlist picker, audio extraction (`MP3` / `M4A` / `FLAC`), subtitle download/embed, clip range, SponsorBlock removal, clipboard toast, task diagnostics, system tray, native notifications, theme switching, and bilingual i18n.
+  - Upgraded the Chrome extension to `v2.2.0` with large-file download takeover, `.m3u8` / MP4 stream sniffing, and expanded site session sync.
 - **`v0.2.5`**:
   - Added X (Twitter) direct original-image & GIF extraction and fast direct-link downloads.
   - Added browser extension one-click silent downloads, task grouping, and automatic extension sync / reveal folder.
@@ -159,7 +168,7 @@ Download the latest installer from [**GitHub Releases**](https://github.com/luhu
 1. Open **Settings -> Network & Login** (or click **Connect Chrome** when prompted by a login-restricted URL).
 2. The app registers its local native messaging host and opens the bundled `browser-extension` folder.
 3. In Chrome, go to `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the opened folder.
-4. Once loaded, Chrome sessions for YouTube, Instagram, X, and Reddit sync locally while Chrome stays open. Cookie-file import and other browser selections remain available as fallbacks.
+4. Once loaded, Chrome sessions for YouTube, Instagram, X, Reddit, Bilibili, Douyin, and Xiaohongshu sync locally while Chrome stays open. Cookie-file import and other browser selections remain available as fallbacks.
 
 > **Note on restricted posts**: Logging in does not bypass restrictions that the signed-in account itself cannot view. Confirm your account can access the post in the browser first.
 

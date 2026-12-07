@@ -16,7 +16,7 @@
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
     </a>
     <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="桌面端版本 v0.2.5" />
-    <img src="https://img.shields.io/badge/Extension-v2.1.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.1.0" />
+    <img src="https://img.shields.io/badge/Extension-v2.2.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.2.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI 移动端" />
@@ -60,7 +60,7 @@
 <p align="center">
   <img src="docs/screenshots/browser-extension.png" alt="Chrome 浏览器扩展弹窗" width="320" />
   <br />
-  <em>配套 Chrome 扩展（v2.1.0）：网页内一键静默下载、实时队列预览与自动会话同步</em>
+  <em>配套 Chrome 扩展（v2.2.0）：网页内一键静默下载、实时队列、流媒体嗅探与自动会话同步</em>
 </p>
 
 <table>
@@ -82,21 +82,25 @@
 
 - **开箱支持 1800+ 媒体站点**：内置 yt-dlp、FFmpeg 与 Deno，支持 YouTube、Bilibili、Instagram、X (Twitter)、TikTok、抖音、小红书、Reddit 等平台的 4K/高帧率音视频合并与播放列表下载。
 - **深度图文与多图帖支持**：
-  - **Instagram**：支持视频、Reels、单图与多图轮播帖；自动识别分享链接中的 `img_index`，提供 **下载当前图片** 与 **下载全部图片**，每张图片独立编号保存。
+  - **Instagram**：支持视频、Reels、单图、多图轮播帖、`/share/...` 分享短链以及登录后快拍（Stories）；自动识别分享链接中的 `img_index`，提供 **下载当前图片** 与 **下载全部图片**，每张图片独立编号保存。
   - **X (Twitter)**：支持视频下载以及原图（`name=orig`）/ GIF 极速直链提取与自动分组归档。
-  - **抖音 / 小红书**：支持短分享链接与标准 `/note/` 图文笔记，沿用当前图片 / 全部图片下载体验。
-- **配套 Chrome 浏览器扩展（`v2.1.0`）**：
+  - **抖音 / 小红书**：支持短分享链接与标准 `/note/` 图文笔记，沿用当前图片 / 全部图片下载体验（移动端同时支持实况图保存）。
+- **桌面端进阶媒体与批量工作流**：
+  - **音视频后处理**：支持纯音频提取（`MP3` / `M4A` / `FLAC`）、字幕下载与内嵌（含自动生成字幕）、时间片段裁剪、SponsorBlock 广告片段跳过以及高兼容 MP4 优先选项。
+  - **批量、选集与自动订阅**：支持多链接批量导入、播放列表选集下载、剪贴板链接自动识别浮窗、重复下载检测、任务诊断面板以及频道/合集定时 **自动订阅**。
+  - **桌面体验完善**：支持系统托盘实时进度与最小化驻留、系统原生完成通知、浅色/深色/跟随系统主题以及中英双语界面切换。
+- **配套 Chrome 浏览器扩展（`v2.2.0`）**：
   - 在 YouTube、Instagram、X、Reddit、抖音、B站、小红书等页面自动注入原生风格下载按钮，其他媒体网站提供右下角快捷悬浮按钮。
   - 默认点击即后台静默直下，按住 `Option` / `Alt` 点击可唤起桌面端自由选择画质或单张图片。
-  - 在 Chrome 保持打开时自动于本机同步 YouTube、Instagram、X、Reddit 登录会话，无需频繁手动导出 Cookie。
-- **多线程文件与 BT 下载**：支持 HTTP/HTTPS 直链多线程并发加速、随时暂停/继续，并支持磁力链接（qBittorrent 协同）。
+  - 支持接管浏览器大文件多线程下载与网页 `.m3u8` / MP4 流媒体嗅探，并在 Chrome 保持打开时自动于本机同步 YouTube、Instagram、X、Reddit、B站、抖音、小红书登录会话。
+- **多线程文件与 BT 下载**：支持 HTTP/HTTPS 直链多线程并发加速、随时暂停/继续，并支持磁力链接（qBittorrent / aria2 协同）。
 - **智能任务与历史管理**：
   - 支持多图与批量任务的折叠分组，一键打开分组文件夹或重试失败项。
-  - 支持展开查看下载文件详细信息，并在下载、文件、历史列表均提供 **清除失效记录**（自动重新校验本地文件是否存在，安全保留有效文件、进行中及已暂停任务）。
+  - 支持展开查看下载文件详细信息与任务诊断，并在下载、文件、历史列表均提供 **清除失效记录**（自动重新校验本地文件是否存在，安全保留有效文件、进行中及已暂停任务）。
 - **签名自动更新与引擎维护**：支持通过 GitHub Releases 一键检测并安装签名更新，同时支持代理环境下的 yt-dlp 在线更新。
 - **桌面 + 移动端统一 Rust 核心（Android & iOS 原生）**：
-  - **共享核心（`crates/sd-core` + `crates/sd-ffi`）**：统一媒体模型、原子写盘、代理规范化、多线程 Range 直链下载、HLS（`.m3u8`）并发分片下载，以及 X、小红书（含实况图）、抖音（含口令提取与去水印）、Reddit、知乎、通用直链等纯 Rust 原生解析器。
-  - **100% 本地原生体验**：Android（Jetpack Compose，完整兼容 Android 15/16+ 16KB 内存页对齐 + 前台服务保活 + `MediaStore` 入相册）与 iOS（SwiftUI + 原地半屏 Share Extension + `AVFoundation` 无损混流 + Live Photo 写入）均通过 `PlatformBridge` 复用系统 WebView 登录态与硬件混流。
+  - **共享核心（`crates/sd-core` + `crates/sd-ffi`）**：统一媒体模型、原子写盘、代理规范化、多线程 Range 直链下载、HLS（`.m3u8`）并发分片下载，以及 **Instagram**、X、小红书（含实况图）、抖音（含口令提取与去水印）、Reddit、知乎、通用直链等纯 Rust 原生解析器。
+  - **100% 本地原生体验**：Android（Jetpack Compose，完整兼容 Android 15/16+ 16KB 内存页对齐 + 前台服务保活 + `MediaStore` 入相册）与 iOS（SwiftUI 暖纸编辑风界面 + 原地半屏 Share Extension + `AVFoundation` 无损混流 + Live Photo 写入）均通过 `PlatformBridge` 复用系统 WebView 登录态与硬件混流。
 
 ## 工作区结构
 
@@ -107,7 +111,7 @@ SuperDownloader/
 │   ├── sd-core/               # 跨平台共享 Rust 核心（解析器、直链/HLS 传输、数据模型）
 │   └── sd-ffi/                # Mozilla UniFFI 绑定层与 uniffi-bindgen（生成 Swift / Kotlin SDK）
 ├── src/ & src-tauri/          # 桌面端应用（Tauri 2 + React 19，依赖 sd-core）
-├── browser-extension/         # 配套 Chrome 扩展（v2.1.0）
+├── browser-extension/         # 配套 Chrome 扩展（v2.2.0）
 └── mobile/
     ├── android/               # Android 原生工程（Jetpack Compose + MediaMuxer + MediaStore + 分享半屏）
     └── ios/                   # iOS 原生工程（SwiftUI + 原地 Share Extension + AVFoundation + 实况图）
@@ -120,11 +124,16 @@ SuperDownloader/
 | **桌面客户端** | `v0.2.5` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
 | **共享 Rust 核心** | `v0.2.5` | `crates/sd-core` 与 `crates/sd-ffi`（UniFFI Swift / Kotlin 绑定） |
 | **移动端原生工程** | `v0.2.5` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
-| **Chrome 扩展** | `v2.1.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
+| **Chrome 扩展** | `v2.2.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
 ### 近期更新日志
 
+- **开发版（`master`）**：
+  - 新增 `sd-core` 纯 Rust 原生 **Instagram** 提取器，支持 Reels、图文帖、多图轮播（`img_index`）、`/share/` 分享短链与登录后快拍，公开内容支持免登录解析并优先输出兼容移动端相册的 H.264/AAC MP4。
+  - 全面焕新 iOS 原生主界面与 Share Extension（暖纸编辑风组件库、应用图标与品牌 Logo 资源、多平台 WebView 会话检测与清理）。
+  - 桌面端新增自动订阅、批量导入、播放列表选集、纯音频提取（`MP3` / `M4A` / `FLAC`）、字幕下载/内嵌、片段裁剪、SponsorBlock 去广告、剪贴板自动识别提示、任务诊断、系统托盘、完成通知、深浅主题与中英双语切换。
+  - 配套 Chrome 扩展升级至 `v2.2.0`，新增大文件下载接管、网页 `.m3u8` / MP4 流媒体嗅探及更多站点登录态同步。
 - **`v0.2.5`**：
   - 新增 X (Twitter) 原图与 GIF 极速直链解析与批量分组下载。
   - 新增浏览器扩展一键后台静默下载、实时队列弹窗以及扩展目录自动同步 / 快速定位。
@@ -159,7 +168,7 @@ SuperDownloader/
 1. 在应用 **设置 -> 网络与登录** 中点击 **连接 Chrome**（或在解析需要登录的链接时按提示点击）。
 2. 应用会自动注册本机消息桥接组件，并打开内置的 `browser-extension` 目录。
 3. 在 Chrome 地址栏打开 `chrome://extensions`，开启右上角 **开发者模式**，点击 **加载已解压的扩展程序** 并选择刚打开的目录即可。
-4. 加载后，只要 Chrome 保持打开，YouTube、Instagram、X、Reddit 的登录会话就会同步到本机；同时也保留导入 Cookie 文件和选择其他浏览器的方式。
+4. 加载后，只要 Chrome 保持打开，YouTube、Instagram、X、Reddit、B站、抖音、小红书的登录会话就会自动同步到本机；同时也保留导入 Cookie 文件和选择其他浏览器的方式。
 
 > **受限内容说明**：登录同步会沿用对应浏览器账号本身的访问权限，请先确认当前登录账号在网页中可以正常查看目标帖子。
 
