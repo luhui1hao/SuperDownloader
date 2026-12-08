@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.3.0-d97757?style=flat-square" alt="App Version v0.3.0" />
+    <img src="https://img.shields.io/badge/App-v0.3.1-d97757?style=flat-square" alt="App Version v0.3.1" />
     <img src="https://img.shields.io/badge/Extension-v2.2.0-3f7d58?style=flat-square" alt="Browser Extension v2.2.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -121,14 +121,17 @@ SuperDownloader/
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Desktop App** | `v0.3.0` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
-| **Shared Rust Core** | `v0.3.0` | `crates/sd-core` & `crates/sd-ffi` (UniFFI Swift / Kotlin bindings) |
+| **Desktop App** | `v0.3.1` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
+| **Shared Rust Core** | `v0.3.1` | `crates/sd-core` & `crates/sd-ffi` (UniFFI Swift / Kotlin bindings) |
 | **Mobile Apps** | `v0.3.0` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
 | **Chrome Extension** | `v2.2.0` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
 
+- **`v0.3.1`**:
+  - Added an optional **"Also delete local file(s)"** checkbox in removal confirmation dialogs (single task, group item, entire group, file/BT task, and Clear History), with safety guards preventing deletion of the download root or system directories and automatic cleanup of empty group folders.
+  - Optimized GitHub Actions releases with parallel Windows & macOS builds, atomic `latest.json` publishing, and `master` branch Rust/npm/sidecar cache warmup.
 - **`v0.3.0`**:
   - Added shared pure-Rust core (`crates/sd-core` + UniFFI `crates/sd-ffi`) and native **iOS** & **Android** apps with in-place Share Sheets, lossless video+audio muxing, and system Gallery saving.
   - Added native pure-Rust **Instagram** extractor in `sd-core` (Reels, posts, carousels with `img_index`, `/share/` short links, and logged-in Stories) with anonymous Polaris GraphQL support and H.264/AAC mobile-friendly stream selection.
@@ -298,15 +301,15 @@ Back up both files in a secure password manager. GitHub Secrets cannot be read b
 Use a stable semantic version without a leading `v`. `release:prepare` updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `crates/sd-core/Cargo.toml`, `crates/sd-ffi/Cargo.toml`, `Cargo.lock`, and `src-tauri/tauri.conf.json` together:
 
 ```powershell
-npm run release:prepare -- 0.3.0
+npm run release:prepare -- 0.3.1
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml src-tauri/tauri.conf.json
-git commit -m "chore: release v0.3.0"
+git commit -m "chore: release v0.3.1"
 git push origin master
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 The tag must match all project versions or CI stops before building. After CI succeeds, confirm the GitHub Release includes `latest.json`, installers, and `.sig` signatures.

@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.3.0-d97757?style=flat-square" alt="桌面端版本 v0.3.0" />
+    <img src="https://img.shields.io/badge/App-v0.3.1-d97757?style=flat-square" alt="桌面端版本 v0.3.1" />
     <img src="https://img.shields.io/badge/Extension-v2.2.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.2.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -121,14 +121,17 @@ SuperDownloader/
 
 | 组件 | 当前版本 | 说明 |
 | --- | --- | --- |
-| **桌面客户端** | `v0.3.0` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
-| **共享 Rust 核心** | `v0.3.0` | `crates/sd-core` 与 `crates/sd-ffi`（UniFFI Swift / Kotlin 绑定） |
+| **桌面客户端** | `v0.3.1` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
+| **共享 Rust 核心** | `v0.3.1` | `crates/sd-core` 与 `crates/sd-ffi`（UniFFI Swift / Kotlin 绑定） |
 | **移动端原生工程** | `v0.3.0` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
 | **Chrome 扩展** | `v2.2.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
 ### 近期更新日志
 
+- **`v0.3.1`**：
+  - 删除下载记录（单条任务、分组子项、整组记录、文件/BT 任务及清空历史）时新增**“同时删除本地原文件”**可选勾选框，支持安全路径校验（保护下载根目录与系统目录）以及自动清理空分组目录。
+  - 优化 GitHub Actions 发布流水线：Windows 与 macOS 并行构建、原子生成并发布 `latest.json`，并新增 `master` 分支构建缓存预热工作流。
 - **`v0.3.0`**：
   - 新增共享纯 Rust 核心（`crates/sd-core` + UniFFI `crates/sd-ffi`）以及原生 **iOS** 与 **Android** 客户端，支持系统分享面板直下、原生无损音画合并与直存系统相册。
   - 新增 `sd-core` 纯 Rust 原生 **Instagram** 提取器，支持 Reels、图文帖、多图轮播（`img_index`）、`/share/` 分享短链与登录后快拍，公开内容支持免登录解析并优先输出兼容移动端相册的 H.264/AAC MP4。
@@ -298,15 +301,15 @@ Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
 使用不带 `v` 前缀的语义化版本号。`release:prepare` 会同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`crates/sd-core/Cargo.toml`、`crates/sd-ffi/Cargo.toml`、`Cargo.lock` 和 `src-tauri/tauri.conf.json`：
 
 ```powershell
-npm run release:prepare -- 0.3.0
+npm run release:prepare -- 0.3.1
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml src-tauri/tauri.conf.json
-git commit -m "chore: release v0.3.0"
+git commit -m "chore: release v0.3.1"
 git push origin master
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 标签必须与项目各处的版本号完全一致，否则工作流会在构建前终止。工作流成功后，请确认 GitHub Release 包含 `latest.json`、安装包与 `.sig` 签名文件。
