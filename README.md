@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.2.5-d97757?style=flat-square" alt="App Version v0.2.5" />
+    <img src="https://img.shields.io/badge/App-v0.3.0-d97757?style=flat-square" alt="App Version v0.3.0" />
     <img src="https://img.shields.io/badge/Extension-v2.2.0-3f7d58?style=flat-square" alt="Browser Extension v2.2.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -121,17 +121,19 @@ SuperDownloader/
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Desktop App** | `v0.2.5` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
-| **Shared Rust Core** | `v0.2.5` | `crates/sd-core` & `crates/sd-ffi` (UniFFI Swift / Kotlin bindings) |
-| **Mobile Apps** | `v0.2.5` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
+| **Desktop App** | `v0.3.0` | Signed Windows (`x64` NSIS) & macOS (`aarch64` `.dmg`) installers |
+| **Shared Rust Core** | `v0.3.0` | `crates/sd-core` & `crates/sd-ffi` (UniFFI Swift / Kotlin bindings) |
+| **Mobile Apps** | `v0.3.0` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
 | **Chrome Extension** | `v2.2.0` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
 
-- **Unreleased (`master`)**:
+- **`v0.3.0`**:
+  - Added shared pure-Rust core (`crates/sd-core` + UniFFI `crates/sd-ffi`) and native **iOS** & **Android** apps with in-place Share Sheets, lossless video+audio muxing, and system Gallery saving.
   - Added native pure-Rust **Instagram** extractor in `sd-core` (Reels, posts, carousels with `img_index`, `/share/` short links, and logged-in Stories) with anonymous Polaris GraphQL support and H.264/AAC mobile-friendly stream selection.
-  - Refreshed the native iOS app & Share Extension UI (`SdTheme`, `SdComponents`, AppIcon & BrandLogo assets, multi-site WebView login & session management).
+  - Added **Desktop → Mobile LAN QR Cookie Sync** with one-time AES-256-GCM end-to-end encryption so iOS & Android can import desktop login sessions without re-entering passwords.
+  - Refreshed mobile UI across iOS & Android (`SdTheme`, `SdComponents`, per-site session detection & clearing, MediaStore/Photos format fallback, and improved foreground download service).
   - Added desktop Subscriptions, batch URL import, selective playlist picker, audio extraction (`MP3` / `M4A` / `FLAC`), subtitle download/embed, clip range, SponsorBlock removal, clipboard toast, task diagnostics, system tray, native notifications, theme switching, and bilingual i18n.
   - Upgraded the Chrome extension to `v2.2.0` with large-file download takeover, `.m3u8` / MP4 stream sniffing, and expanded site session sync.
 - **`v0.2.5`**:
@@ -296,15 +298,15 @@ Back up both files in a secure password manager. GitHub Secrets cannot be read b
 Use a stable semantic version without a leading `v`. `release:prepare` updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `crates/sd-core/Cargo.toml`, `crates/sd-ffi/Cargo.toml`, `Cargo.lock`, and `src-tauri/tauri.conf.json` together:
 
 ```powershell
-npm run release:prepare -- 0.2.5
+npm run release:prepare -- 0.3.0
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml src-tauri/tauri.conf.json
-git commit -m "chore: release v0.2.5"
+git commit -m "chore: release v0.3.0"
 git push origin master
-git tag v0.2.5
-git push origin v0.2.5
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 The tag must match all project versions or CI stops before building. After CI succeeds, confirm the GitHub Release includes `latest.json`, installers, and `.sig` signatures.

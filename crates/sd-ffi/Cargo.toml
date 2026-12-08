@@ -1,6 +1,6 @@
 [package]
 name = "sd-ffi"
-version = "0.2.5"
+version = "0.3.0"
 description = "UniFFI Swift and Kotlin bindings for SuperDownloader sd-core"
 edition = "2021"
 
