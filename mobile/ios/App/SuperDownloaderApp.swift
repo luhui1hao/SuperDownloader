@@ -16,8 +16,12 @@ struct SuperDownloaderApp: App {
     }
 
     private func handleDeepLink(_ url: URL) {
-        guard url.scheme == "superdownloader",
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        guard url.scheme?.lowercased() == "superdownloader" else { return }
+        if url.host?.lowercased() == "cookie-sync" {
+            coordinator.pendingCookieSyncUri = url.absoluteString
+            return
+        }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let target = components.queryItems?.first(where: { $0.name == "url" })?.value else {
             return
         }

@@ -38,6 +38,10 @@ targets:
         CFBundleVersion: "1"
         UILaunchScreen:
           UIColorName: LaunchBackground
+        NSCameraUsageDescription: "SuperDownloader needs camera access to scan the desktop Cookie sync QR code."
+        NSLocalNetworkUsageDescription: "SuperDownloader uses your local network to securely sync login sessions from your desktop app."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSPhotoLibraryAddUsageDescription: "SuperDownloader needs permission to save downloaded videos and photos to your Photos library."
         CFBundleURLTypes:
           - CFBundleURLSchemes:

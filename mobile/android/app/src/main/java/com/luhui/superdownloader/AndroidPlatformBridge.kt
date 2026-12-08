@@ -4,10 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +36,9 @@ import kotlin.coroutines.resumeWithException
 class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge {
 
     override suspend fun getCookies(url: String): String? = withContext(Dispatchers.Main) {
-        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+        runCatching {
+            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -45,18 +51,22 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
                 webView.settings.mediaPlaybackRequiresUserGesture = false
                 webView.settings.useWideViewPort = true
                 webView.settings.loadWithOverviewMode = true
-                // Use Desktop Chrome UA for desktop web player pages (e.g., www.douyin.com/video/...),
-                // otherwise strip "; wv" so mobile sites treat it as normal Mobile Chrome.
-                if (url.contains("www.douyin.com/video/") || url.contains("www.douyin.com/note/")) {
-                    webView.settings.userAgentString =
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                // Use Desktop Chrome UA for desktop web player / SSR pages (Douyin & Xiaohongshu explore),
+                // otherwise strip WebView markers so mobile sites treat it as normal Mobile Chrome.
+                val isDesktopWeb = url.contains("www.douyin.com/video/") ||
+                    url.contains("www.douyin.com/note/") ||
+                    url.contains("xiaohongshu.com/explore/")
+                if (isDesktopWeb) {
+                    webView.settings.userAgentString = DESKTOP_CHROME_UA
                     webView.layout(0, 0, 1280, 720)
                 } else {
-                    val defaultUa = webView.settings.userAgentString
-                    webView.settings.userAgentString = defaultUa.replace("; wv)", ")")
+                    webView.settings.userAgentString =
+                        sanitizeMobileUserAgent(webView.settings.userAgentString)
                     webView.layout(0, 0, 390, 844)
                 }
-                CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(webView, true)
 
                 val mainHandler = Handler(Looper.getMainLooper())
                 var settled = false
@@ -100,13 +110,24 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
                     })();
                 """.trimIndent()
 
-                fun cleanupAndFinish(result: String) {
-                    if (settled) return
-                    settled = true
+                fun cleanup() {
                     mainHandler.removeCallbacksAndMessages(null)
                     webView.stopLoading()
                     webView.destroy()
+                }
+
+                fun cleanupAndFinish(result: String) {
+                    if (settled) return
+                    settled = true
+                    cleanup()
                     if (cont.isActive) cont.resume(result)
+                }
+
+                fun cleanupAndFail(error: Throwable) {
+                    if (settled) return
+                    settled = true
+                    cleanup()
+                    if (cont.isActive) cont.resumeWithException(error)
                 }
 
                 fun pollScript(attempt: Int) {
@@ -147,6 +168,14 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
                 }
 
                 webView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val scheme = request?.url?.scheme?.lowercase() ?: return false
+                        return scheme !in ALLOWED_WEB_SCHEMES
+                    }
+
                     override fun onPageStarted(
                         view: WebView?,
                         pageUrl: String?,
@@ -161,15 +190,40 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
                         view?.evaluateJavascript(networkHookJs, null)
                     }
 
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?,
+                    ) {
+                        super.onReceivedError(view, request, error)
+                        if (request?.isForMainFrame == true && error != null) {
+                            val code = error.errorCode
+                            if (code == ERROR_HOST_LOOKUP ||
+                                code == ERROR_CONNECT ||
+                                code == ERROR_TIMEOUT ||
+                                code == ERROR_PROXY_AUTHENTICATION
+                            ) {
+                                cleanupAndFail(
+                                    FfiException.Network(
+                                        error.description?.toString()?.takeIf { it.isNotBlank() }
+                                            ?: "WebView network error ($code)"
+                                    )
+                                )
+                            }
+                        }
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
-                        request: android.webkit.WebResourceRequest?,
+                        request: WebResourceRequest?,
                     ): android.webkit.WebResourceResponse? {
                         val reqUrl = request?.url?.toString()
                         if (reqUrl != null) {
                             val lower = reqUrl.lowercase()
                             if (lower.contains("/aweme/v1/web/aweme/detail/")) {
-                                mainHandler.post { webView.evaluateJavascript(networkHookJs, null) }
+                                mainHandler.post {
+                                    if (!settled) webView.evaluateJavascript(networkHookJs, null)
+                                }
                             }
                             if (capturedMediaUrl.get() == null &&
                                 !lower.contains("douyinstatic.com") &&
@@ -209,9 +263,7 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
                     mainHandler.post {
                         if (!settled) {
                             settled = true
-                            mainHandler.removeCallbacksAndMessages(null)
-                            webView.stopLoading()
-                            webView.destroy()
+                            cleanup()
                         }
                     }
                 }
@@ -245,18 +297,51 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
             val videoFormat = videoExtractor.getTrackFormat(videoTrackIndex)
 
             muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                val rotation = runCatching { videoFormat.getInteger(MediaFormat.KEY_ROTATION) }.getOrNull()
+                if (rotation != null && (rotation == 0 || rotation == 90 || rotation == 180 || rotation == 270)) {
+                    muxer.setOrientationHint(rotation)
+                }
+            }
+
+            val videoDurationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                runCatching { videoFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(Long.MAX_VALUE)
+            } else {
+                Long.MAX_VALUE
+            }
+
             val muxVideoTrack = muxer.addTrack(videoFormat)
+            var audioFormat: MediaFormat? = null
             val muxAudioTrack = if (audioTrackIndex != null) {
                 audioExtractor.selectTrack(audioTrackIndex)
-                muxer.addTrack(audioExtractor.getTrackFormat(audioTrackIndex))
+                val fmt = audioExtractor.getTrackFormat(audioTrackIndex)
+                audioFormat = fmt
+                muxer.addTrack(fmt)
             } else {
                 null
             }
 
             muxer.start()
-            copySamples(videoExtractor, muxer, muxVideoTrack)
-            if (muxAudioTrack != null) {
-                copySamples(audioExtractor, muxer, muxAudioTrack)
+            val maxVideoPts = copySamples(
+                extractor = videoExtractor,
+                format = videoFormat,
+                muxer = muxer,
+                trackIndex = muxVideoTrack,
+                maxDurationUs = Long.MAX_VALUE,
+            )
+            if (muxAudioTrack != null && audioFormat != null) {
+                val audioLimitUs = when {
+                    maxVideoPts > 0L && videoDurationUs != Long.MAX_VALUE -> minOf(videoDurationUs, maxVideoPts + 100_000L)
+                    maxVideoPts > 0L -> maxVideoPts + 100_000L
+                    else -> videoDurationUs
+                }
+                copySamples(
+                    extractor = audioExtractor,
+                    format = audioFormat,
+                    muxer = muxer,
+                    trackIndex = muxAudioTrack,
+                    maxDurationUs = audioLimitUs,
+                )
             }
             muxer.stop()
         } catch (e: FfiException) {
@@ -272,23 +357,141 @@ class AndroidPlatformBridge(private val appContext: Context) : FfiPlatformBridge
 
     private fun findTrackIndex(extractor: MediaExtractor, mimePrefix: String): Int? {
         for (i in 0 until extractor.trackCount) {
-            val mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: continue
+            val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
             if (mime.startsWith(mimePrefix)) return i
         }
         return null
     }
 
-    private fun copySamples(extractor: MediaExtractor, muxer: MediaMuxer, trackIndex: Int) {
-        val buffer = ByteBuffer.allocate(1024 * 1024)
+    private fun copySamples(
+        extractor: MediaExtractor,
+        format: MediaFormat,
+        muxer: MediaMuxer,
+        trackIndex: Int,
+        maxDurationUs: Long,
+    ): Long {
+        val declaredMax = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            runCatching { format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+        } else {
+            0
+        }
+        var buffer = ByteBuffer.allocate(maxOf(2 * 1024 * 1024, declaredMax).coerceAtMost(16 * 1024 * 1024))
         val info = MediaCodec.BufferInfo()
+        var lastPts = -1L
+
         while (true) {
             info.offset = 0
-            info.size = extractor.readSampleData(buffer, 0)
-            if (info.size < 0) break
-            info.presentationTimeUs = extractor.sampleTime
-            info.flags = extractor.sampleFlags
+            val sampleSize = try {
+                extractor.readSampleData(buffer, 0)
+            } catch (_: IllegalArgumentException) {
+                if (buffer.capacity() >= 16 * 1024 * 1024) throw IllegalArgumentException("Media sample exceeds 16 MB buffer")
+                buffer = ByteBuffer.allocate((buffer.capacity() * 2).coerceAtMost(16 * 1024 * 1024))
+                extractor.readSampleData(buffer, 0)
+            }
+            if (sampleSize < 0) break
+
+            val rawPts = extractor.sampleTime
+            if (rawPts < 0L) {
+                extractor.advance()
+                continue
+            }
+            if (maxDurationUs != Long.MAX_VALUE && rawPts > maxDurationUs) {
+                break
+            }
+            val pts = if (lastPts >= 0L && rawPts <= lastPts) lastPts + 1L else rawPts
+            lastPts = pts
+
+            info.size = sampleSize
+            info.presentationTimeUs = pts
+            info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                MediaCodec.BUFFER_FLAG_KEY_FRAME
+            } else {
+                0
+            }
             muxer.writeSampleData(trackIndex, buffer, info)
             extractor.advance()
+        }
+        return lastPts
+    }
+
+    companion object {
+        const val DESKTOP_CHROME_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        val ALLOWED_WEB_SCHEMES = setOf("http", "https", "about", "blob", "data", "javascript")
+
+        /**
+         * Strips `; wv` and `Version/4.0 ` WebView markers so OAuth popups (e.g. Google Sign-In on X)
+         * and anti-bot checks treat the WebView as standard Mobile Chrome.
+         */
+        fun sanitizeMobileUserAgent(defaultUa: String): String =
+            defaultUa
+                .replace(Regex(";\\s*wv\\b"), "")
+                .replace(Regex("\\bVersion/\\d+\\.\\d+\\s*"), "")
+
+        /**
+         * Clears cookies and WebStorage origins for a specific platform's domains.
+         */
+        suspend fun clearSession(domains: List<String>) = withContext(Dispatchers.Main) {
+            runCatching {
+                val cookieManager = CookieManager.getInstance()
+                val storage = WebStorage.getInstance()
+                val normalizedDomains = domains.map { it.lowercase().trimStart('.') }.distinct()
+
+                for (domain in normalizedDomains) {
+                    val origins = listOf("https://$domain/", "https://www.$domain/", "https://m.$domain/")
+                    for (origin in origins) {
+                        val raw = cookieManager.getCookie(origin)
+                        if (!raw.isNullOrBlank()) {
+                            raw.split(';').forEach { entry ->
+                                val eq = entry.indexOf('=')
+                                if (eq > 0) {
+                                    val name = entry.substring(0, eq).trim()
+                                    if (name.isNotEmpty()) {
+                                        expireCookie(cookieManager, origin, name, domain)
+                                    }
+                                }
+                            }
+                        }
+                        storage.deleteOrigin(origin.trimEnd('/'))
+                    }
+                }
+                cookieManager.flush()
+            }
+        }
+
+        private fun expireCookie(
+            cookieManager: CookieManager,
+            origin: String,
+            name: String,
+            domain: String,
+        ) {
+            val expired = "Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
+            cookieManager.setCookie(origin, "$name=; $expired")
+            cookieManager.setCookie(origin, "$name=; $expired; Secure")
+            cookieManager.setCookie(origin, "$name=; Domain=.$domain; $expired")
+            cookieManager.setCookie(origin, "$name=; Domain=.$domain; $expired; Secure")
+            cookieManager.setCookie(origin, "$name=; Domain=$domain; $expired")
+            cookieManager.setCookie(origin, "$name=; Domain=$domain; $expired; Secure")
+        }
+
+        /**
+         * Clears all cookies and WebStorage data across every platform.
+         */
+        suspend fun clearAllSessions() = withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                runCatching {
+                    val cookieManager = CookieManager.getInstance()
+                    WebStorage.getInstance().deleteAllData()
+                    cookieManager.removeSessionCookies(null)
+                    cookieManager.removeAllCookies {
+                        cookieManager.flush()
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }.onFailure {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
         }
     }
 }

@@ -34,6 +34,8 @@ uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 url = "2"
 base64 = "0.22"
+aes-gcm = "0.10"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 pbkdf2 = "0.12"
 sha2 = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "cookies", "form", "multipart", "query", "socks"] }

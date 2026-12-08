@@ -65,6 +65,7 @@ import { writeClipboardText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { useConfirmation } from "./ConfirmationDialog";
+import { MobileCookieSyncCard } from "./MobileCookieSyncCard";
 
 interface CategoryMeta {
   id: SettingsCategoryId;
@@ -1571,6 +1572,10 @@ export function Settings({
                     )}
                   </div>
                 </SectionGroup>
+
+                <SectionGroup title="手机端同步">
+                  <MobileCookieSyncCard />
+                </SectionGroup>
               </div>
             )}
 
@@ -1769,6 +1774,10 @@ export function Settings({
                     )}
                   </div>
                 </SectionGroup>
+
+                <SectionGroup title="手机端同步">
+                  <MobileCookieSyncCard />
+                </SectionGroup>
               </div>
             )}
 
@@ -1928,6 +1937,10 @@ export function Settings({
                       </div>
                     )}
                   </div>
+                </SectionGroup>
+
+                <SectionGroup title="手机端同步">
+                  <MobileCookieSyncCard />
                 </SectionGroup>
               </div>
             )}

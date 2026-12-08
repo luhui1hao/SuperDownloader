@@ -8,6 +8,7 @@ mod douyin_cookies;
 pub(crate) use sd_core::transfer::direct as direct_file;
 mod downloader;
 pub mod extension_ipc;
+pub mod mobile_sync;
 mod notifications;
 pub(crate) use sd_core::proxy;
 mod qbittorrent;
@@ -34,6 +35,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DownloadManager::new())
+        .manage(mobile_sync::MobileSyncState::new())
         .setup(move |app| {
             if let Err(error) = tray::setup_tray(app.handle(), tray_force_quit) {
                 eprintln!("Warning: {error}");
@@ -128,6 +130,10 @@ pub fn run() {
             commands::toggle_subscription,
             commands::check_subscription,
             commands::check_all_subscriptions,
+            commands::get_mobile_cookie_sync_overview,
+            commands::start_mobile_cookie_sync,
+            commands::switch_mobile_cookie_sync_host,
+            commands::stop_mobile_cookie_sync,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -156,6 +162,9 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 if let Some(ipc_state) = app_handle.try_state::<extension_ipc::ExtensionIpcState>() {
                     ipc_state.shutdown();
+                }
+                if let Some(sync_state) = app_handle.try_state::<mobile_sync::MobileSyncState>() {
+                    sync_state.stop();
                 }
                 app_handle.state::<DownloadManager>().shutdown().await;
                 app_handle.exit(code.unwrap_or(0));

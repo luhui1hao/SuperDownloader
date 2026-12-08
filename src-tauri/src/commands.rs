@@ -776,3 +776,36 @@ pub async fn check_all_subscriptions(
     config.validate()?;
     Ok(manager.check_all_subscriptions(&app, &config).await)
 }
+
+#[tauri::command]
+pub async fn get_mobile_cookie_sync_overview() -> Result<crate::mobile_sync::MobileSyncOverview, String> {
+    tauri::async_runtime::spawn_blocking(crate::mobile_sync::get_sync_overview)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn start_mobile_cookie_sync(
+    platforms: Option<Vec<String>>,
+    host: Option<String>,
+    state: State<'_, crate::mobile_sync::MobileSyncState>,
+    app: tauri::AppHandle,
+) -> Result<crate::mobile_sync::MobileSyncSessionInfo, String> {
+    state.start(app, platforms, host)
+}
+
+#[tauri::command]
+pub async fn switch_mobile_cookie_sync_host(
+    host: String,
+    state: State<'_, crate::mobile_sync::MobileSyncState>,
+) -> Result<crate::mobile_sync::MobileSyncSessionInfo, String> {
+    state.switch_host(&host)
+}
+
+#[tauri::command]
+pub async fn stop_mobile_cookie_sync(
+    state: State<'_, crate::mobile_sync::MobileSyncState>,
+) -> Result<(), String> {
+    state.stop();
+    Ok(())
+}

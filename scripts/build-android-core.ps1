@@ -33,7 +33,7 @@ try {
   foreach ($abi in $Targets) {
     $ndkArgs += @("-t", $abi)
   }
-  $ndkArgs += @("-o", $JniLibsDir, "build", "-p", "sd-ffi")
+  $ndkArgs += @("-o", $JniLibsDir, "build", "-p", "sd-ffi", "--lib")
   if ($Release) {
     $ndkArgs += "--release"
   }

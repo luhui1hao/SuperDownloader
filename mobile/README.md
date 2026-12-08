@@ -19,7 +19,12 @@ Native mobile clients powered by the shared Rust core (`crates/sd-core`) via Moz
    ```
 2. Compile 16 KB page-aligned `libsd_ffi.so` (`arm64-v8a` for phones, `x86_64` for emulators) and regenerate Kotlin bindings:
    ```powershell
+   # Windows
    powershell -ExecutionPolicy Bypass -File scripts/build-android-core.ps1 -Release -Targets "arm64-v8a,x86_64"
+   ```
+   ```bash
+   # macOS / Linux
+   TARGETS="arm64-v8a,x86_64" bash scripts/build-android-core.sh
    ```
 3. Build the APK via Gradle wrapper or open `mobile/android` in **Android Studio**:
    ```powershell

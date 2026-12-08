@@ -28,6 +28,7 @@ struct MobileDownloadTask: Identifiable {
 @MainActor
 final class DownloadCoordinator: ObservableObject {
     @Published var inputUrl = ""
+    @Published var pendingCookieSyncUri: String?
     @Published var parsedCollection: FfiMediaCollection?
     @Published var isParsing = false
     @Published var parseError: String?

@@ -178,6 +178,17 @@ pub fn cookie_file_path() -> PathBuf {
     crate::config::AppConfig::config_path().with_file_name(COOKIE_FILE_NAME)
 }
 
+pub fn cookie_file_path_for_site(site: CookieSite) -> PathBuf {
+    crate::config::AppConfig::config_path().with_file_name(site.file_name())
+}
+
+pub fn cookie_text_is_usable_now(site: CookieSite, content: &str) -> bool {
+    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return false;
+    };
+    cookie_text_is_usable(site, content, now.as_secs())
+}
+
 pub fn existing_cookie_file_for_url(url: &str) -> Option<PathBuf> {
     existing_cookie_file_for_browser(url, None)
 }

@@ -43,6 +43,9 @@ struct ContentView: View {
                 case .settings:
                     SettingsWorkspaceView(
                         refreshTick: sessionRefreshTick,
+                        onSessionsMutated: {
+                            sessionRefreshTick += 1
+                        },
                         onOpenLogin: { site in
                             pendingRetryUrl = nil
                             loginTarget = site
@@ -53,6 +56,12 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(SdColors.background.ignoresSafeArea())
+        .onChange(of: coordinator.pendingCookieSyncUri) { uri in
+            if let uri, !uri.isEmpty {
+                loginTarget = nil
+                selectedTab = .settings
+            }
+        }
         .sheet(item: $loginTarget, onDismiss: {
             Task {
                 await IosPlatformBridge.syncCookiesToAppGroupAsync()
@@ -302,11 +311,17 @@ private struct EmptyGuideCard: View {
 private struct SettingsWorkspaceView: View {
     @EnvironmentObject private var coordinator: DownloadCoordinator
     let refreshTick: Int
+    let onSessionsMutated: () -> Void
     let onOpenLogin: (LoginSite) -> Void
 
     @State private var sessionStates: [LoginSite: Bool] = [:]
     @State private var sitePendingClear: LoginSite?
     @State private var showClearAllConfirm = false
+    @State private var showQrScanner = false
+    @State private var showPasteSyncAlert = false
+    @State private var manualSyncUri = ""
+    @State private var isSyncingDesktop = false
+    @State private var syncNotice: (isSuccess: Bool, message: String)?
 
     private var hasAnySession: Bool {
         sessionStates.values.contains(true)
@@ -315,6 +330,8 @@ private struct SettingsWorkspaceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                desktopSyncSection
+
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("平台会话与登录")
@@ -473,6 +490,33 @@ private struct SettingsWorkspaceView: View {
         .task(id: refreshTick) {
             await refreshSessions()
         }
+        .task(id: coordinator.pendingCookieSyncUri) {
+            if let uri = coordinator.pendingCookieSyncUri, !uri.isEmpty {
+                coordinator.pendingCookieSyncUri = nil
+                await runDesktopSync(rawUri: uri)
+            }
+        }
+        .sheet(isPresented: $showQrScanner) {
+            QrScannerSheet { scanned in
+                Task {
+                    await runDesktopSync(rawUri: scanned)
+                }
+            }
+        }
+        .alert("粘贴桌面端同步链接", isPresented: $showPasteSyncAlert) {
+            TextField("superdownloader://cookie-sync?...", text: $manualSyncUri)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("立即同步") {
+                let raw = manualSyncUri.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty {
+                    Task { await runDesktopSync(rawUri: raw) }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请粘贴从桌面端复制的 superdownloader://cookie-sync?... 链接")
+        }
         .confirmationDialog(
             "清除 \(sitePendingClear?.displayName ?? "") 的登录态？",
             isPresented: Binding(
@@ -509,6 +553,124 @@ private struct SettingsWorkspaceView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("将清空内置浏览器中的所有平台 Cookie 与本地存储数据。")
+        }
+    }
+
+    private var desktopSyncSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("桌面端一键同步")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(SdColors.mutedForeground)
+                .padding(.horizontal, 4)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("扫码同步桌面登录态")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SdColors.foreground)
+
+                Text("在电脑端打开「设置 → 网络与登录 → 手机端同步」生成二维码，手机扫码即可通过局域网端到端加密同步全部已登录平台会话，免重复登录。")
+                    .font(.caption)
+                    .foregroundStyle(SdColors.mutedForeground)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Button {
+                        SdHaptics.light()
+                        showQrScanner = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isSyncingDesktop {
+                                ProgressView()
+                                    .tint(SdColors.primaryForeground)
+                                    .scaleEffect(0.8)
+                            } else {
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.caption.weight(.semibold))
+                                Text("扫码同步")
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                        .foregroundStyle(SdColors.primaryForeground)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            SdColors.primary,
+                            in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(SdPressScaleButtonStyle())
+                    .disabled(isSyncingDesktop)
+
+                    Button {
+                        SdHaptics.light()
+                        let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let clip, CookieSyncClient.isCookieSyncUri(clip) {
+                            Task { await runDesktopSync(rawUri: clip) }
+                        } else {
+                            manualSyncUri = clip ?? ""
+                            showPasteSyncAlert = true
+                        }
+                    } label: {
+                        Text("粘贴链接")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SdColors.foreground)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(
+                                SdColors.muted,
+                                in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                                    .strokeBorder(SdColors.border, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSyncingDesktop)
+                }
+
+                if let syncNotice {
+                    Text(syncNotice.message)
+                        .font(.caption)
+                        .foregroundStyle(syncNotice.isSuccess ? SdColors.success : SdColors.destructive)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            syncNotice.isSuccess ? SdColors.successSoft : SdColors.destructiveSoft,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                SdColors.card,
+                in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
+                    .strokeBorder(SdColors.border, lineWidth: 1)
+            )
+        }
+    }
+
+    private func runDesktopSync(rawUri: String) async {
+        guard !isSyncingDesktop else { return }
+        isSyncingDesktop = true
+        syncNotice = nil
+        defer { isSyncingDesktop = false }
+
+        do {
+            let result = try await CookieSyncClient.syncFromDesktop(rawUri: rawUri)
+            await refreshSessions()
+            onSessionsMutated()
+            SdHaptics.light()
+            let names = result.displayNames.joined(separator: "、")
+            syncNotice = (true, "已同步 \(names)（共 \(result.cookieCount) 条 Cookie）")
+        } catch {
+            syncNotice = (false, error.localizedDescription)
         }
     }
 

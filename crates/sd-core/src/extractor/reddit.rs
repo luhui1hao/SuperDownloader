@@ -35,7 +35,10 @@ impl SiteExtractor for RedditExtractor {
     fn extract<'a>(&'a self, url: &'a str, ctx: &'a ExtractContext) -> ExtractFuture<'a> {
         Box::pin(async move {
             let client = build_http_client(&ctx.proxy, REDDIT_UA)?;
-            let cookies = ctx.resolve_cookies(url).await;
+            let cookies = match ctx.resolve_cookies(url).await {
+                Some(c) if !c.trim().is_empty() => Some(c),
+                _ => ctx.resolve_cookies("https://www.reddit.com/").await,
+            };
 
             // Resolve /s/ share links or redd.it short links first.
             let mut canonical_url = url.to_string();

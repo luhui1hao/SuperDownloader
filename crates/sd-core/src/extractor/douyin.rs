@@ -115,7 +115,20 @@ impl SiteExtractor for DouyinExtractor {
     fn extract<'a>(&'a self, url: &'a str, ctx: &'a ExtractContext) -> ExtractFuture<'a> {
         Box::pin(async move {
             let client = build_http_client(&ctx.proxy, DOUYIN_MOBILE_UA)?;
-            let cookies = ctx.resolve_cookies(url).await;
+            let mut cookies = ctx.resolve_cookies(url).await;
+            let has_douyin_session = cookies.as_deref().is_some_and(|c| {
+                c.contains("sessionid=") || c.contains("sessionid_ss=")
+            });
+            if !has_douyin_session {
+                if let Some(web_cookies) = ctx.resolve_cookies("https://www.douyin.com/").await {
+                    if web_cookies.contains("sessionid=")
+                        || web_cookies.contains("sessionid_ss=")
+                        || cookies.is_none()
+                    {
+                        cookies = Some(web_cookies);
+                    }
+                }
+            }
 
             // Resolve short links (e.g. v.douyin.com/...) using mobile UA so we get the signed share URL.
             let mut canonical_url = url.to_string();

@@ -125,7 +125,20 @@ impl SiteExtractor for TwitterExtractor {
         Box::pin(async move {
             let parsed = parse_tweet_url(url)
                 .ok_or_else(|| CoreError::InvalidUrl("Invalid X/Twitter status URL".to_string()))?;
-            let cookies = ctx.resolve_cookies(url).await;
+            let mut cookies = ctx.resolve_cookies(url).await;
+            if !has_cookie(cookies.as_deref(), "auth_token") {
+                for fallback_origin in ["https://x.com/", "https://twitter.com/"] {
+                    if let Some(candidate) = ctx.resolve_cookies(fallback_origin).await {
+                        if has_cookie(Some(&candidate), "auth_token") {
+                            cookies = Some(candidate);
+                            break;
+                        }
+                        if cookies.is_none() {
+                            cookies = Some(candidate);
+                        }
+                    }
+                }
+            }
             let logged_in = has_cookie(cookies.as_deref(), "auth_token");
             let client = build_http_client(&ctx.proxy, BROWSER_USER_AGENT)?;
 

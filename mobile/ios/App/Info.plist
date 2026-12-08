@@ -29,6 +29,15 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSCameraUsageDescription</key>
+	<string>SuperDownloader needs camera access to scan the desktop Cookie sync QR code.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SuperDownloader uses your local network to securely sync login sessions from your desktop app.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>SuperDownloader needs permission to save downloaded videos and photos to your Photos library.</string>
 	<key>UILaunchScreen</key>
