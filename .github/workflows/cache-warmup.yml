@@ -1,0 +1,109 @@
+name: Warm Build Cache
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "src-tauri/Cargo.toml"
+      - "crates/**/Cargo.toml"
+      - "package-lock.json"
+      - "src-tauri/sidecars/manifest.json"
+      - "scripts/prepare-sidecars-macos.sh"
+      - ".github/workflows/cache-warmup.yml"
+  schedule:
+    # Refresh master caches every 5 days so GitHub's 7-day cache TTL never evicts them before a release.
+    - cron: "0 4 */5 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warmup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warmup-windows:
+    name: Warm Windows release cache
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: desktop-release-windows
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Cache Windows sidecars
+        uses: actions/cache@v4
+        with:
+          path: .cache/sidecars
+          key: sidecars-windows-${{ hashFiles('src-tauri/sidecars/manifest.json') }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Prepare verified sidecars
+        run: npm run prepare:sidecars
+
+      - name: Warm Rust release dependencies
+        run: npx tauri build --no-bundle --config src-tauri/tauri.package.conf.json
+
+  warmup-macos:
+    name: Warm macOS (Apple Silicon) release cache
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: desktop-release-macos
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Cache macOS sidecars
+        uses: actions/cache@v4
+        with:
+          path: .cache/sidecars
+          key: sidecars-macos-${{ hashFiles('scripts/prepare-sidecars-macos.sh') }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Prepare verified macOS sidecars
+        run: npm run prepare:sidecars:mac
+
+      - name: Warm Rust release dependencies
+        run: npx tauri build --target aarch64-apple-darwin --no-bundle --config src-tauri/tauri.package.conf.json

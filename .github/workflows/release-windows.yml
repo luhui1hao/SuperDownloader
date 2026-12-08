@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release-windows:
-    name: Build and publish Windows updater
+    name: Build Windows installer & updater
     runs-on: windows-latest
     timeout-minutes: 60
 
@@ -35,6 +35,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
+          shared-key: desktop-release-windows
+          save-if: false
+
+      - name: Restore Windows sidecars cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/sidecars
+          key: sidecars-windows-${{ hashFiles('src-tauri/sidecars/manifest.json') }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -51,45 +59,45 @@ jobs:
       - name: Prepare verified sidecars
         run: npm run prepare:sidecars
 
-      - name: Build and publish signed updater
-        uses: tauri-apps/tauri-action@v0
+      - name: Build signed Windows NSIS updater
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Stage Windows release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ github.ref_name }}".Substring(1)
+          $nsisDir = "target/release/bundle/nsis"
+          $installer = Join-Path $nsisDir "SuperDownloader_${version}_x64-setup.exe"
+          $signature = "${installer}.sig"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Missing Windows installer: $installer"
+          }
+          if (-not (Test-Path -LiteralPath $signature -PathType Leaf)) {
+            throw "Missing Windows updater signature: $signature"
+          }
+          New-Item -ItemType Directory -Force -Path "release-assets/windows" | Out-Null
+          Copy-Item -LiteralPath $installer -Destination "release-assets/windows/"
+          Copy-Item -LiteralPath $signature -Destination "release-assets/windows/"
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: SuperDownloader ${{ github.ref_name }}
-          releaseBody: |
-            Windows 和 macOS (Apple Silicon) 安装包及自动更新签名包。
-            Windows and macOS (Apple Silicon) installers and signed automatic-update packages.
-
-            ### 安装说明 / Installation
-
-            #### macOS (Apple Silicon)
-            1. 下载 `SuperDownloader_*_aarch64.dmg`，打开并将 `SuperDownloader.app` 拖入 **应用程序 (`Applications`)** 文件夹。
-            2. 由于未进行 Apple 开发者公证，首次打开若提示 **“SuperDownloader.app 已损坏，无法打开”**，请在终端执行以下命令清除浏览器隔离属性后再打开：
-               ```bash
-               xattr -cr /Applications/SuperDownloader.app
-               ```
-
-            1. Download `SuperDownloader_*_aarch64.dmg`, open it, and drag `SuperDownloader.app` into **Applications**.
-            2. Because the app is not notarized with an Apple Developer certificate, macOS may show **"SuperDownloader.app is damaged and can't be opened"** on first launch. Run this command in Terminal to clear the quarantine attribute, then open the app:
-               ```bash
-               xattr -cr /Applications/SuperDownloader.app
-               ```
-
-            #### Windows (x64)
-            - 下载并运行 `SuperDownloader_*_x64-setup.exe`。如弹出 SmartScreen 提示「Windows 已保护你的电脑」，点击 **更多信息 → 仍要运行** 即可。
-            - Download and run `SuperDownloader_*_x64-setup.exe`. If Windows SmartScreen appears, click **More info → Run anyway**.
-          releaseDraft: false
-          prerelease: false
-          updaterJsonPreferNsis: true
-          args: "--bundles nsis"
+          name: release-windows
+          path: release-assets/windows/*
+          retention-days: 1
+          compression-level: 0
 
   release-macos:
-    name: Build and publish macOS (Apple Silicon)
-    needs: release-windows
+    name: Build macOS (Apple Silicon) installer & updater
     runs-on: macos-latest
     timeout-minutes: 60
 
@@ -112,6 +120,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
+          shared-key: desktop-release-macos
+          save-if: false
+
+      - name: Restore macOS sidecars cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/sidecars
+          key: sidecars-macos-${{ hashFiles('scripts/prepare-sidecars-macos.sh') }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -124,37 +140,112 @@ jobs:
       - name: Prepare verified macOS sidecars
         run: npm run prepare:sidecars:mac
 
-      - name: Build and publish macOS installer and signed updater
-        uses: tauri-apps/tauri-action@v0
+      - name: Build signed macOS installer and updater
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target aarch64-apple-darwin --bundles app,dmg
+
+      - name: Stage macOS release assets
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          dmg="target/aarch64-apple-darwin/release/bundle/dmg/SuperDownloader_${version}_aarch64.dmg"
+          tarball="target/aarch64-apple-darwin/release/bundle/macos/SuperDownloader.app.tar.gz"
+          signature="${tarball}.sig"
+          for file in "$dmg" "$tarball" "$signature"; do
+            if [[ ! -f "$file" ]]; then
+              echo "Missing macOS release artifact: $file" >&2
+              exit 1
+            fi
+          done
+          mkdir -p release-assets/macos
+          cp "$dmg" "release-assets/macos/"
+          cp "$tarball" "release-assets/macos/SuperDownloader_aarch64.app.tar.gz"
+          cp "$signature" "release-assets/macos/SuperDownloader_aarch64.app.tar.gz.sig"
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: SuperDownloader ${{ github.ref_name }}
-          releaseBody: |
-            Windows 和 macOS (Apple Silicon) 安装包及自动更新签名包。
-            Windows and macOS (Apple Silicon) installers and signed automatic-update packages.
+          name: release-macos
+          path: release-assets/macos/*
+          retention-days: 1
+          compression-level: 0
 
-            ### 安装说明 / Installation
+  publish-release:
+    name: Publish GitHub Release & updater manifest
+    needs:
+      - release-windows
+      - release-macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
-            #### macOS (Apple Silicon)
-            1. 下载 `SuperDownloader_*_aarch64.dmg`，打开并将 `SuperDownloader.app` 拖入 **应用程序 (`Applications`)** 文件夹。
-            2. 由于未进行 Apple 开发者公证，首次打开若提示 **“SuperDownloader.app 已损坏，无法打开”**，请在终端执行以下命令清除浏览器隔离属性后再打开：
-               ```bash
-               xattr -cr /Applications/SuperDownloader.app
-               ```
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
 
-            1. Download `SuperDownloader_*_aarch64.dmg`, open it, and drag `SuperDownloader.app` into **Applications**.
-            2. Because the app is not notarized with an Apple Developer certificate, macOS may show **"SuperDownloader.app is damaged and can't be opened"** on first launch. Run this command in Terminal to clear the quarantine attribute, then open the app:
-               ```bash
-               xattr -cr /Applications/SuperDownloader.app
-               ```
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets/windows
 
-            #### Windows (x64)
-            - 下载并运行 `SuperDownloader_*_x64-setup.exe`。如弹出 SmartScreen 提示「Windows 已保护你的电脑」，点击 **更多信息 → 仍要运行** 即可。
-            - Download and run `SuperDownloader_*_x64-setup.exe`. If Windows SmartScreen appears, click **More info → Run anyway**.
-          releaseDraft: false
-          prerelease: false
-          args: "--target aarch64-apple-darwin --bundles app,dmg"
+      - name: Download macOS release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: release-assets/macos
+
+      - name: Generate updater manifest and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cat <<'EOF' > release-assets/notes.md
+          Windows 和 macOS (Apple Silicon) 安装包及自动更新签名包。
+          Windows and macOS (Apple Silicon) installers and signed automatic-update packages.
+
+          ### 安装说明 / Installation
+
+          #### macOS (Apple Silicon)
+          1. 下载 `SuperDownloader_*_aarch64.dmg`，打开并将 `SuperDownloader.app` 拖入 **应用程序 (`Applications`)** 文件夹。
+          2. 由于未进行 Apple 开发者公证，首次打开若提示 **“SuperDownloader.app 已损坏，无法打开”**，请在终端执行以下命令清除浏览器隔离属性后再打开：
+             ```bash
+             xattr -cr /Applications/SuperDownloader.app
+             ```
+
+          1. Download `SuperDownloader_*_aarch64.dmg`, open it, and drag `SuperDownloader.app` into **Applications**.
+          2. Because the app is not notarized with an Apple Developer certificate, macOS may show **"SuperDownloader.app is damaged and can't be opened"** on first launch. Run this command in Terminal to clear the quarantine attribute, then open the app:
+             ```bash
+             xattr -cr /Applications/SuperDownloader.app
+             ```
+
+          #### Windows (x64)
+          - 下载并运行 `SuperDownloader_*_x64-setup.exe`。如弹出 SmartScreen 提示「Windows 已保护你的电脑」，点击 **更多信息 → 仍要运行** 即可。
+          - Download and run `SuperDownloader_*_x64-setup.exe`. If Windows SmartScreen appears, click **More info → Run anyway**.
+          EOF
+
+          node scripts/generate-latest-json.mjs \
+            --version "$version" \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --windows-dir release-assets/windows \
+            --macos-dir release-assets/macos \
+            --notes-file release-assets/notes.md \
+            --out release-assets/latest.json
+
+          shopt -s nullglob
+          assets=(release-assets/windows/* release-assets/macos/* release-assets/latest.json)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "SuperDownloader $GITHUB_REF_NAME" \
+              --notes-file release-assets/notes.md \
+              --draft=false \
+              --prerelease=false
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --title "SuperDownloader $GITHUB_REF_NAME" \
+              --notes-file release-assets/notes.md
+          fi
