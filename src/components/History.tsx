@@ -78,12 +78,12 @@ export function History() {
     setStatusFilter("all");
   };
 
-  const handleClearHistory = async () => {
+  const handleClearHistory = async (deleteFiles: boolean) => {
     if (isClearing || counts.total === 0) return;
     setIsClearing(true);
     setClearError(null);
     try {
-      await clearHistory();
+      await clearHistory(deleteFiles);
       resetFilters();
     } catch (error) {
       setClearError(error instanceof Error ? error.message : String(error));
@@ -128,15 +128,34 @@ export function History() {
             <ClearInvalidRecordsButton disabled={isClearing} />
             <button
               type="button"
-              onClick={() => confirmAction({
-                title: "清空下载历史？",
-                description: "已完成、失败和已取消的记录将被移除。已下载的文件、进行中和已暂停的任务会保留。",
-                confirmLabel: "清空历史",
-                onConfirm: () => void handleClearHistory(),
-              })}
+              onClick={() => {
+                const deletableFileCount = tasks.filter(
+                  (task) =>
+                    (task.status === "Completed" && !task.file_missing) ||
+                    ((task.status === "Failed" || task.status === "Cancelled") &&
+                      Boolean(task.filepath && !task.file_missing))
+                ).length;
+                confirmAction({
+                  title: "清空下载历史？",
+                  description:
+                    "已完成、失败和已取消的记录将被移除。默认保留已下载的本地文件，进行中和已暂停的任务不受影响。",
+                  confirmLabel: "清空历史",
+                  checkbox:
+                    deletableFileCount > 0
+                      ? {
+                          label: `同时删除本地原文件（${deletableFileCount} 个）`,
+                          hint: "勾选后将从磁盘永久删除这些记录对应的本地原文件，无法恢复。",
+                          checkedDescription:
+                            "已完成、失败和已取消的记录将被移除，并永久删除对应的本地原文件。进行中和已暂停的任务不受影响。",
+                          checkedConfirmLabel: "清空并删除文件",
+                        }
+                      : undefined,
+                  onConfirm: (deleteFiles) => void handleClearHistory(deleteFiles),
+                });
+              }}
               disabled={isClearing}
               className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-              title="清空所有已完成、失败和已取消的记录；不会删除文件"
+              title="清空所有已完成、失败和已取消的记录"
             >
               {isClearing ? (
                 <Loader2 size={14} className="animate-spin" />

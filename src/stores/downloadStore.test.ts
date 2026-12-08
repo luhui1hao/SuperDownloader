@@ -371,7 +371,30 @@ describe("downloadStore", () => {
     expect(invokeMock).toHaveBeenCalledWith("open_group_folder", { groupId: "group-1" });
     expect(invokeMock).toHaveBeenCalledWith("cancel_group", { groupId: "group-1" });
     expect(invokeMock).toHaveBeenCalledWith("retry_group_failed", { groupId: "group-1" });
-    expect(invokeMock).toHaveBeenCalledWith("remove_group", { groupId: "group-1" });
+    expect(invokeMock).toHaveBeenCalledWith("remove_group", {
+      groupId: "group-1",
+      deleteFiles: false,
+    });
+  });
+
+  it("forwards deleteFiles option for single task, group, and history removal", async () => {
+    invokeMock.mockResolvedValue([]);
+
+    await useDownloadStore.getState().removeTask("task-1", true);
+    await useDownloadStore.getState().removeGroup("group-1", true);
+    await useDownloadStore.getState().clearHistory(true);
+
+    expect(invokeMock).toHaveBeenCalledWith("remove_task", {
+      taskId: "task-1",
+      deleteFiles: true,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("remove_group", {
+      groupId: "group-1",
+      deleteFiles: true,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("clear_history", {
+      deleteFiles: true,
+    });
   });
 
   it("creates a BitTorrent task and refreshes the queue", async () => {
@@ -596,7 +619,9 @@ describe("downloadStore", () => {
 
     const removed = await useDownloadStore.getState().clearHistory();
 
-    expect(invokeMock).toHaveBeenCalledWith("clear_history");
+    expect(invokeMock).toHaveBeenCalledWith("clear_history", {
+      deleteFiles: false,
+    });
     expect(removed).toBe(2);
     expect(useDownloadStore.getState().tasks).toEqual([active]);
   });

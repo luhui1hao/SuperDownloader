@@ -281,12 +281,36 @@ function FileTaskItem({ task }: { task: DownloadTask }) {
             </ActionButton>
           )}
           {isTerminal && (
-            <ActionButton label="从列表移除" loading={pendingAction === "remove"} disabled={pendingAction !== null} destructive onClick={() => confirmAction({
-              title: "移除下载记录？",
-              description: `“${task.title}”将从列表移除，已下载的文件会保留。`,
-              confirmLabel: "移除记录",
-              onConfirm: () => void runAction("remove", () => removeTask(task.id)),
-            })}>
+            <ActionButton
+              label="从列表移除"
+              loading={pendingAction === "remove"}
+              disabled={pendingAction !== null}
+              destructive
+              onClick={() => {
+                const canDeleteLocalFile =
+                  (task.status === "Completed" && !task.file_missing) ||
+                  Boolean(task.filepath && !task.file_missing);
+                confirmAction({
+                  title: "移除下载记录？",
+                  description: canDeleteLocalFile
+                    ? `“${task.title}”将从列表移除，默认保留已下载的本地文件。`
+                    : `“${task.title}”将从列表移除。`,
+                  confirmLabel: "移除记录",
+                  checkbox: canDeleteLocalFile
+                    ? {
+                        label: "同时删除本地原文件",
+                        hint: isTorrent
+                          ? "勾选后将从磁盘永久删除该 BT 任务对应的本地文件或文件夹，无法恢复。"
+                          : "勾选后将从磁盘永久删除该文件，无法恢复。",
+                        checkedDescription: `“${task.title}”将从列表移除，并永久删除对应的本地原文件。`,
+                        checkedConfirmLabel: "移除并删除文件",
+                      }
+                    : undefined,
+                  onConfirm: (deleteFiles) =>
+                    void runAction("remove", () => removeTask(task.id, deleteFiles)),
+                });
+              }}
+            >
               <Trash2 size={15} />
             </ActionButton>
           )}

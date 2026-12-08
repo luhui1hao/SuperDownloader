@@ -334,16 +334,33 @@ export function TaskItem({ task }: { task: DownloadTask }) {
 
             {!isActive && (
               <ActionButton
-                label="从列表移除（不会删除文件）"
+                label="从列表移除"
                 loading={pendingAction === "remove"}
                 disabled={pendingAction !== null}
                 destructive
-                onClick={() => confirmAction({
-                  title: "移除下载记录？",
-                  description: `“${task.title || task.url}”将从列表移除，已下载的文件会保留。`,
-                  confirmLabel: "移除记录",
-                  onConfirm: () => void runAction("remove", () => removeTask(task.id)),
-                })}
+                onClick={() => {
+                  const canDeleteLocalFile =
+                    (task.status === "Completed" && !task.file_missing) ||
+                    Boolean(task.filepath && !task.file_missing);
+                  const displayName = task.title || task.url;
+                  confirmAction({
+                    title: "移除下载记录？",
+                    description: canDeleteLocalFile
+                      ? `“${displayName}”将从列表移除，默认保留已下载的本地文件。`
+                      : `“${displayName}”将从列表移除。`,
+                    confirmLabel: "移除记录",
+                    checkbox: canDeleteLocalFile
+                      ? {
+                          label: "同时删除本地原文件",
+                          hint: "勾选后将从磁盘永久删除该文件，无法恢复。",
+                          checkedDescription: `“${displayName}”将从列表移除，并永久删除对应的本地原文件。`,
+                          checkedConfirmLabel: "移除并删除文件",
+                        }
+                      : undefined,
+                    onConfirm: (deleteFiles) =>
+                      void runAction("remove", () => removeTask(task.id, deleteFiles)),
+                  });
+                }}
               >
                 <Trash2 size={14} />
               </ActionButton>

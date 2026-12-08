@@ -608,9 +608,12 @@ pub async fn reveal_download(
 #[tauri::command]
 pub async fn remove_task(
     task_id: String,
+    delete_files: Option<bool>,
     manager: State<'_, DownloadManager>,
 ) -> Result<(), String> {
-    manager.remove_task(&task_id).await
+    manager
+        .remove_task_with_files(&task_id, delete_files.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]
@@ -643,9 +646,12 @@ pub async fn cancel_group(
 #[tauri::command]
 pub async fn remove_group(
     group_id: String,
+    delete_files: Option<bool>,
     manager: State<'_, DownloadManager>,
 ) -> Result<usize, String> {
-    manager.remove_group(&group_id).await
+    manager
+        .remove_group(&group_id, delete_files.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]
@@ -662,8 +668,13 @@ pub async fn retry_group_failed(
 }
 
 #[tauri::command]
-pub async fn clear_history(manager: State<'_, DownloadManager>) -> Result<usize, String> {
-    manager.clear_history().await
+pub async fn clear_history(
+    delete_files: Option<bool>,
+    manager: State<'_, DownloadManager>,
+) -> Result<usize, String> {
+    manager
+        .clear_history(delete_files.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]

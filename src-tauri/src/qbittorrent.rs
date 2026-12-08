@@ -140,6 +140,26 @@ impl QbittorrentClient {
         .await
     }
 
+    pub async fn remove_if_running(&self, hash: &str, delete_files: bool) -> Result<bool, String> {
+        let endpoint = {
+            let server = self.server.lock().await;
+            server.as_ref().map(|server| server.endpoint.clone())
+        };
+        let Some(endpoint) = endpoint else {
+            return Ok(false);
+        };
+        self.post_form(
+            &endpoint,
+            "torrents/delete",
+            vec![
+                ("hashes", hash.to_string()),
+                ("deleteFiles", delete_files.to_string()),
+            ],
+        )
+        .await?;
+        Ok(true)
+    }
+
     pub async fn show_window(&self) -> Result<(), String> {
         self.ensure_server().await?;
 

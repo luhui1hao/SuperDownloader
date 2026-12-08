@@ -367,18 +367,32 @@ function TaskGroupChildRow({
 
           {!isActive && (
             <ActionButton
-              label="移除该条记录（不会删除文件）"
+              label="移除该条记录"
               loading={pendingAction === "remove"}
               disabled={pendingAction !== null}
               destructive
               onClick={(event) => {
                 event.stopPropagation();
+                const canDeleteLocalFile =
+                  (task.status === "Completed" && !task.file_missing) ||
+                  Boolean(task.filepath && !task.file_missing);
+                const displayName = task.title || task.url;
                 confirmAction({
                   title: "移除该条下载记录？",
-                  description: `“${task.title || task.url}”将从该分组移除，已下载的文件会保留。`,
+                  description: canDeleteLocalFile
+                    ? `“${displayName}”将从该分组移除，默认保留已下载的本地文件。`
+                    : `“${displayName}”将从该分组移除。`,
                   confirmLabel: "移除记录",
-                  onConfirm: () =>
-                    void runAction("remove", () => removeTask(task.id)),
+                  checkbox: canDeleteLocalFile
+                    ? {
+                        label: "同时删除本地原文件",
+                        hint: "勾选后将从磁盘永久删除该文件，无法恢复。",
+                        checkedDescription: `“${displayName}”将从该分组移除，并永久删除对应的本地原文件。`,
+                        checkedConfirmLabel: "移除并删除文件",
+                      }
+                    : undefined,
+                  onConfirm: (deleteFiles) =>
+                    void runAction("remove", () => removeTask(task.id, deleteFiles)),
                 });
               }}
             >
@@ -655,21 +669,38 @@ export function TaskGroupItem({
 
             {!isActive && (
               <ActionButton
-                label="移除整组记录（不会删除文件）"
+                label="移除整组记录"
                 loading={pendingAction === "remove-all"}
                 disabled={pendingAction !== null}
                 destructive
-                onClick={() =>
+                onClick={() => {
+                  const deletableFileCount = group.tasks.filter(
+                    (task) =>
+                      (task.status === "Completed" && !task.file_missing) ||
+                      Boolean(task.filepath && !task.file_missing)
+                  ).length;
                   confirmAction({
                     title: "移除整组下载记录？",
-                    description: `“${group.title}”中的 ${group.totalCount} 条记录将从列表移除，已下载的文件会保留。`,
+                    description:
+                      deletableFileCount > 0
+                        ? `“${group.title}”中的 ${group.totalCount} 条记录将从列表移除，默认保留已下载的本地文件。`
+                        : `“${group.title}”中的 ${group.totalCount} 条记录将从列表移除。`,
                     confirmLabel: "移除记录",
-                    onConfirm: () =>
+                    checkbox:
+                      deletableFileCount > 0
+                        ? {
+                            label: `同时删除本地原文件（${deletableFileCount} 个）`,
+                            hint: "勾选后将从磁盘永久删除该分组已下载的文件，无法恢复。",
+                            checkedDescription: `“${group.title}”中的 ${group.totalCount} 条记录将从列表移除，并永久删除对应的本地原文件。`,
+                            checkedConfirmLabel: "移除并删除文件",
+                          }
+                        : undefined,
+                    onConfirm: (deleteFiles) =>
                       void runGroupAction("remove-all", () =>
-                        removeGroup(group.id)
+                        removeGroup(group.id, deleteFiles)
                       ),
-                  })
-                }
+                  });
+                }}
               >
                 <Trash2 size={14} />
               </ActionButton>

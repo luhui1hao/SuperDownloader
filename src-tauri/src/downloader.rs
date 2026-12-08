@@ -3495,24 +3495,76 @@ impl DownloadManager {
     }
 
     pub async fn remove_task(&self, task_id: &str) -> Result<(), String> {
-        let mut tasks = self.tasks.lock().await;
-        let task = tasks
-            .get(task_id)
-            .ok_or_else(|| "Task not found".to_string())?;
+        self.remove_task_with_files(task_id, false).await
+    }
 
-        if matches!(
-            task.status,
-            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
-        ) {
-            return Err("Active downloads cannot be removed".to_string());
+    pub async fn remove_task_with_files(
+        &self,
+        task_id: &str,
+        delete_files: bool,
+    ) -> Result<(), String> {
+        let download_path = crate::config::AppConfig::load().download_path;
+        self.remove_task_with_files_in_dir(task_id, delete_files, &download_path)
+            .await
+    }
+
+    async fn remove_task_with_files_in_dir(
+        &self,
+        task_id: &str,
+        delete_files: bool,
+        download_path: &str,
+    ) -> Result<(), String> {
+        let target_task = {
+            let mut tasks = self.tasks.lock().await;
+            let task = tasks
+                .get(task_id)
+                .ok_or_else(|| "Task not found".to_string())?;
+
+            if matches!(
+                task.status,
+                TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+            ) {
+                return Err("Active downloads cannot be removed".to_string());
+            }
+
+            if !delete_files {
+                let removed = tasks
+                    .remove(task_id)
+                    .ok_or_else(|| "Task not found".to_string())?;
+                if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                    tasks.insert(task_id.to_string(), removed);
+                    return Err(error);
+                }
+                return Ok(());
+            }
+
+            task.clone()
+        };
+
+        self.delete_task_local_files(&target_task, download_path)
+            .await?;
+
+        {
+            let mut tasks = self.tasks.lock().await;
+            if let Some(task) = tasks.get(task_id) {
+                if matches!(
+                    task.status,
+                    TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+                ) {
+                    return Err("Active downloads cannot be removed".to_string());
+                }
+                let removed = tasks
+                    .remove(task_id)
+                    .ok_or_else(|| "Task not found".to_string())?;
+                if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                    tasks.insert(task_id.to_string(), removed);
+                    return Err(error);
+                }
+            }
         }
 
-        let removed = tasks
-            .remove(task_id)
-            .ok_or_else(|| "Task not found".to_string())?;
-        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
-            tasks.insert(task_id.to_string(), removed);
-            return Err(error);
+        if let Some(group_dir) = target_task.group_dir.as_deref() {
+            cleanup_empty_group_dir(group_dir, download_path);
         }
         Ok(())
     }
@@ -3583,43 +3635,115 @@ impl DownloadManager {
         Ok(active_ids.len())
     }
 
-    pub async fn remove_group(&self, group_id: &str) -> Result<usize, String> {
-        let mut tasks = self.tasks.lock().await;
-        let group_ids = tasks
-            .iter()
-            .filter(|(_, task)| task.group_id.as_deref() == Some(group_id))
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
+    pub async fn remove_group(&self, group_id: &str, delete_files: bool) -> Result<usize, String> {
+        let download_path = crate::config::AppConfig::load().download_path;
+        self.remove_group_with_files_in_dir(group_id, delete_files, &download_path)
+            .await
+    }
 
-        if group_ids.is_empty() {
-            return Err("Group not found".to_string());
-        }
+    async fn remove_group_with_files_in_dir(
+        &self,
+        group_id: &str,
+        delete_files: bool,
+        download_path: &str,
+    ) -> Result<usize, String> {
+        let group_tasks = {
+            let mut tasks = self.tasks.lock().await;
+            let group_ids = tasks
+                .iter()
+                .filter(|(_, task)| task.group_id.as_deref() == Some(group_id))
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>();
 
-        let has_active = group_ids.iter().any(|id| {
-            tasks.get(id).is_some_and(|task| {
-                matches!(
-                    task.status,
-                    TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
-                )
-            })
-        });
-        if has_active {
-            return Err("Active downloads cannot be removed".to_string());
-        }
-
-        let removed = group_ids
-            .into_iter()
-            .filter_map(|id| tasks.remove(&id).map(|task| (id, task)))
-            .collect::<Vec<_>>();
-        let count = removed.len();
-
-        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
-            for (id, task) in removed {
-                tasks.insert(id, task);
+            if group_ids.is_empty() {
+                return Err("Group not found".to_string());
             }
-            return Err(error);
+
+            let has_active = group_ids.iter().any(|id| {
+                tasks.get(id).is_some_and(|task| {
+                    matches!(
+                        task.status,
+                        TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+                    )
+                })
+            });
+            if has_active {
+                return Err("Active downloads cannot be removed".to_string());
+            }
+
+            if !delete_files {
+                let removed = group_ids
+                    .into_iter()
+                    .filter_map(|id| tasks.remove(&id).map(|task| (id, task)))
+                    .collect::<Vec<_>>();
+                let count = removed.len();
+
+                if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                    for (id, task) in removed {
+                        tasks.insert(id, task);
+                    }
+                    return Err(error);
+                }
+                return Ok(count);
+            }
+
+            group_ids
+                .into_iter()
+                .filter_map(|id| tasks.get(&id).cloned())
+                .collect::<Vec<_>>()
+        };
+
+        let mut succeeded_ids = Vec::with_capacity(group_tasks.len());
+        let mut group_dirs = HashSet::new();
+        let mut errors = Vec::new();
+        for task in group_tasks {
+            match self.delete_task_local_files(&task, download_path).await {
+                Ok(()) => {
+                    if let Some(dir) = task.group_dir.filter(|dir| !dir.trim().is_empty()) {
+                        group_dirs.insert(dir);
+                    }
+                    succeeded_ids.push(task.id);
+                }
+                Err(error) => errors.push(error),
+            }
         }
-        Ok(count)
+
+        let removed_count = if !succeeded_ids.is_empty() {
+            let mut tasks = self.tasks.lock().await;
+            let removed = succeeded_ids
+                .into_iter()
+                .filter_map(|id| {
+                    let is_terminal = tasks.get(&id).is_some_and(|task| {
+                        !matches!(
+                            task.status,
+                            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+                        )
+                    });
+                    is_terminal
+                        .then(|| tasks.remove(&id).map(|task| (id, task)))
+                        .flatten()
+                })
+                .collect::<Vec<_>>();
+            let count = removed.len();
+            if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                for (id, task) in removed {
+                    tasks.insert(id, task);
+                }
+                return Err(error);
+            }
+            count
+        } else {
+            0
+        };
+
+        for group_dir in group_dirs {
+            cleanup_empty_group_dir(&group_dir, download_path);
+        }
+
+        if !errors.is_empty() {
+            return Err(errors.join("；"));
+        }
+        Ok(removed_count)
     }
 
     pub async fn retry_group_failed(
@@ -3652,44 +3776,168 @@ impl DownloadManager {
         Ok(new_ids)
     }
 
-    pub async fn clear_history(&self) -> Result<usize, String> {
-        self.clear_terminal_records(true).await.map(|ids| ids.len())
+    pub async fn clear_history(&self, delete_files: bool) -> Result<usize, String> {
+        let download_path = crate::config::AppConfig::load().download_path;
+        self.clear_terminal_records_in_dir(true, delete_files, &download_path)
+            .await
+            .map(|ids| ids.len())
     }
 
     pub async fn clear_invalid_records(&self) -> Result<Vec<String>, String> {
-        self.clear_terminal_records(false).await
+        let download_path = crate::config::AppConfig::load().download_path;
+        self.clear_terminal_records_in_dir(false, false, &download_path)
+            .await
     }
 
-    async fn clear_terminal_records(&self, include_completed: bool) -> Result<Vec<String>, String> {
-        let download_path = crate::config::AppConfig::load().download_path;
-        let mut tasks = self.tasks.lock().await;
-        let terminal_ids = tasks
-            .iter()
-            .filter(|(_, task)| {
-                matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
-                    || (include_completed && task.status == TaskStatus::Completed)
-                    || (!include_completed && completed_file_missing(task, &download_path))
-            })
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
+    async fn clear_terminal_records_in_dir(
+        &self,
+        include_completed: bool,
+        delete_files: bool,
+        download_path: &str,
+    ) -> Result<Vec<String>, String> {
+        let terminal_tasks = {
+            let mut tasks = self.tasks.lock().await;
+            let terminal_ids = tasks
+                .iter()
+                .filter(|(_, task)| {
+                    matches!(task.status, TaskStatus::Failed | TaskStatus::Cancelled)
+                        || (include_completed && task.status == TaskStatus::Completed)
+                        || (!include_completed && completed_file_missing(task, download_path))
+                })
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>();
 
-        if terminal_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let removed = terminal_ids
-            .into_iter()
-            .filter_map(|id| tasks.remove(&id).map(|task| (id, task)))
-            .collect::<Vec<_>>();
-
-        if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
-            for (id, task) in removed {
-                tasks.insert(id, task);
+            if terminal_ids.is_empty() {
+                return Ok(Vec::new());
             }
-            return Err(error);
+
+            if !delete_files {
+                let removed = terminal_ids
+                    .into_iter()
+                    .filter_map(|id| tasks.remove(&id).map(|task| (id, task)))
+                    .collect::<Vec<_>>();
+
+                if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                    for (id, task) in removed {
+                        tasks.insert(id, task);
+                    }
+                    return Err(error);
+                }
+
+                return Ok(removed.into_iter().map(|(id, _)| id).collect());
+            }
+
+            terminal_ids
+                .into_iter()
+                .filter_map(|id| tasks.get(&id).cloned())
+                .collect::<Vec<_>>()
+        };
+
+        let mut succeeded_ids = Vec::with_capacity(terminal_tasks.len());
+        let mut group_dirs = HashSet::new();
+        let mut errors = Vec::new();
+        for task in terminal_tasks {
+            match self.delete_task_local_files(&task, download_path).await {
+                Ok(()) => {
+                    if let Some(dir) = task.group_dir.filter(|dir| !dir.trim().is_empty()) {
+                        group_dirs.insert(dir);
+                    }
+                    succeeded_ids.push(task.id);
+                }
+                Err(error) => errors.push(error),
+            }
         }
 
-        Ok(removed.into_iter().map(|(id, _)| id).collect())
+        let removed_ids = if !succeeded_ids.is_empty() {
+            let mut tasks = self.tasks.lock().await;
+            let removed = succeeded_ids
+                .into_iter()
+                .filter_map(|id| {
+                    let is_terminal = tasks.get(&id).is_some_and(|task| {
+                        !matches!(
+                            task.status,
+                            TaskStatus::Pending | TaskStatus::Downloading | TaskStatus::Paused
+                        )
+                    });
+                    is_terminal
+                        .then(|| tasks.remove(&id).map(|task| (id, task)))
+                        .flatten()
+                })
+                .collect::<Vec<_>>();
+            if let Err(error) = persist_tasks_to_path(&self.history_path, &tasks) {
+                for (id, task) in removed {
+                    tasks.insert(id, task);
+                }
+                return Err(error);
+            }
+            removed.into_iter().map(|(id, _)| id).collect()
+        } else {
+            Vec::new()
+        };
+
+        for group_dir in group_dirs {
+            cleanup_empty_group_dir(&group_dir, download_path);
+        }
+
+        if !errors.is_empty() {
+            return Err(errors.join("；"));
+        }
+
+        Ok(removed_ids)
+    }
+
+    async fn delete_task_local_files(
+        &self,
+        task: &DownloadTask,
+        download_path: &str,
+    ) -> Result<(), String> {
+        if task.task_type == TaskType::Torrent && task.torrent_engine == TorrentEngine::Qbittorrent
+        {
+            if let Some(hash) = task.aria2_gid.as_deref().filter(|hash| !hash.is_empty()) {
+                let _ = self.qbittorrent.remove_if_running(hash, true).await;
+            }
+        }
+
+        let mut primary_path = task
+            .filepath
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        if task.task_type == TaskType::Video
+            && task.status == TaskStatus::Completed
+            && primary_path
+                .as_deref()
+                .is_none_or(|path| std::fs::symlink_metadata(path).is_err())
+        {
+            let search_dir = task.group_dir.as_deref().unwrap_or(download_path);
+            if let Some(recovered) = find_file_by_title(search_dir, &task.title) {
+                primary_path = Some(recovered);
+            }
+        }
+
+        if let Some(path) = primary_path {
+            delete_local_path_safely(&path, task.task_type == TaskType::Torrent, download_path)?;
+            if task.task_type == TaskType::Torrent && task.torrent_engine == TorrentEngine::Aria2 {
+                let mut control_path = path.into_os_string();
+                control_path.push(".aria2");
+                let control_path = PathBuf::from(control_path);
+                if control_path.is_file() {
+                    let _ = std::fs::remove_file(control_path);
+                }
+            }
+        }
+
+        if let Some(temp_path) = task
+            .temp_filepath
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            delete_local_path_safely(Path::new(temp_path), false, download_path)?;
+        }
+
+        Ok(())
     }
 
     pub async fn pause_all_file_downloads(&self, app: &AppHandle) -> Result<usize, String> {
@@ -4509,6 +4757,95 @@ fn completed_file_missing(task: &DownloadTask, download_path: &str) -> bool {
         }
     }
     true
+}
+
+fn is_protected_path(path: &Path, is_symlink: bool, download_path: &str) -> bool {
+    let target = if is_symlink {
+        path.to_path_buf()
+    } else {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    };
+    if target.parent().is_none() {
+        return true;
+    }
+
+    let mut protected_roots = Vec::new();
+    if !download_path.trim().is_empty() {
+        let root = PathBuf::from(download_path);
+        protected_roots.push(std::fs::canonicalize(&root).unwrap_or(root));
+    }
+    for dir in [
+        dirs::home_dir(),
+        dirs::download_dir(),
+        dirs::desktop_dir(),
+        dirs::document_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        protected_roots.push(std::fs::canonicalize(&dir).unwrap_or(dir));
+    }
+
+    protected_roots
+        .iter()
+        .any(|root| target == *root || root.starts_with(&target))
+}
+
+fn delete_local_path_safely(
+    path: &Path,
+    allow_directory: bool,
+    download_path: &str,
+) -> Result<(), String> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(format!("无法访问本地文件（{}）：{}", path.display(), error));
+        }
+    };
+
+    let is_symlink = metadata.file_type().is_symlink();
+    if is_protected_path(path, is_symlink, download_path) {
+        return Err("为防止误删，无法删除下载根目录或系统目录".to_string());
+    }
+
+    if is_symlink || metadata.is_file() {
+        std::fs::remove_file(path)
+            .map_err(|error| format!("删除本地文件失败（{}）：{}", path.display(), error))
+    } else if metadata.is_dir() {
+        if !allow_directory {
+            return Err(format!("无法按文件删除目录路径：{}", path.display()));
+        }
+        std::fs::remove_dir_all(path)
+            .map_err(|error| format!("删除本地文件夹失败（{}）：{}", path.display(), error))
+    } else {
+        Ok(())
+    }
+}
+
+fn cleanup_empty_group_dir(group_dir: &str, download_path: &str) {
+    let trimmed = group_dir.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let dir = Path::new(trimmed);
+    let Ok(metadata) = std::fs::symlink_metadata(dir) else {
+        return;
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return;
+    }
+    if is_protected_path(dir, false, download_path) {
+        return;
+    }
+    let _ = std::fs::remove_dir(dir);
 }
 
 async fn run_torrent_monitor(
@@ -7785,6 +8122,192 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removes_task_with_optional_local_file_deletion() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        let download_dir = directory.join("downloads");
+        std::fs::create_dir_all(&download_dir).unwrap();
+        let manager = DownloadManager::with_history_path(directory.join("tasks.json"));
+
+        // 1. delete_files = false keeps the local file
+        let kept_file = download_dir.join("kept.mp4");
+        std::fs::write(&kept_file, b"keep me").unwrap();
+        let mut kept_task = download_task(TaskStatus::Completed);
+        kept_task.id = "kept".to_string();
+        kept_task.filepath = Some(kept_file.to_string_lossy().into_owned());
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("kept".to_string(), kept_task);
+
+        manager
+            .remove_task_with_files_in_dir("kept", false, download_dir.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(!manager.tasks.lock().await.contains_key("kept"));
+        assert!(kept_file.is_file());
+
+        // 2. delete_files = true removes the local file and record
+        let deleted_file = download_dir.join("deleted.mp4");
+        std::fs::write(&deleted_file, b"delete me").unwrap();
+        let mut deleted_task = download_task(TaskStatus::Completed);
+        deleted_task.id = "deleted".to_string();
+        deleted_task.filepath = Some(deleted_file.to_string_lossy().into_owned());
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("deleted".to_string(), deleted_task);
+
+        manager
+            .remove_task_with_files_in_dir("deleted", true, download_dir.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(!manager.tasks.lock().await.contains_key("deleted"));
+        assert!(!deleted_file.exists());
+
+        // 3. delete_files = true removes multi-file torrent directory
+        let torrent_dir = download_dir.join("ubuntu-iso");
+        std::fs::create_dir_all(&torrent_dir).unwrap();
+        std::fs::write(torrent_dir.join("ubuntu.iso"), b"iso").unwrap();
+        let mut torrent_task = download_task(TaskStatus::Completed);
+        torrent_task.id = "torrent".to_string();
+        torrent_task.task_type = TaskType::Torrent;
+        torrent_task.filepath = Some(torrent_dir.to_string_lossy().into_owned());
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("torrent".to_string(), torrent_task);
+
+        manager
+            .remove_task_with_files_in_dir("torrent", true, download_dir.to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(!manager.tasks.lock().await.contains_key("torrent"));
+        assert!(!torrent_dir.exists());
+
+        // 4. delete_files = true refuses to delete download root directory itself
+        let mut root_torrent = download_task(TaskStatus::Completed);
+        root_torrent.id = "root-torrent".to_string();
+        root_torrent.task_type = TaskType::Torrent;
+        root_torrent.filepath = Some(download_dir.to_string_lossy().into_owned());
+        manager
+            .tasks
+            .lock()
+            .await
+            .insert("root-torrent".to_string(), root_torrent);
+
+        assert!(manager
+            .remove_task_with_files_in_dir("root-torrent", true, download_dir.to_str().unwrap())
+            .await
+            .is_err());
+        assert!(manager.tasks.lock().await.contains_key("root-torrent"));
+        assert!(download_dir.is_dir());
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn removes_group_with_files_and_cleans_only_empty_group_dir() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        let download_dir = directory.join("downloads");
+        let empty_after_group_dir = download_dir.join("Group A");
+        let non_empty_group_dir = download_dir.join("Group B");
+        std::fs::create_dir_all(&empty_after_group_dir).unwrap();
+        std::fs::create_dir_all(&non_empty_group_dir).unwrap();
+
+        let file_a1 = empty_after_group_dir.join("01.jpg");
+        let file_a2 = empty_after_group_dir.join("02.jpg");
+        std::fs::write(&file_a1, b"a1").unwrap();
+        std::fs::write(&file_a2, b"a2").unwrap();
+
+        let file_b1 = non_empty_group_dir.join("01.jpg");
+        let user_note = non_empty_group_dir.join("notes.txt");
+        std::fs::write(&file_b1, b"b1").unwrap();
+        std::fs::write(&user_note, b"keep").unwrap();
+
+        let manager = DownloadManager::with_history_path(directory.join("tasks.json"));
+        {
+            let mut tasks = manager.tasks.lock().await;
+            for (id, group_id, dir, path) in [
+                ("a1", "group-a", &empty_after_group_dir, &file_a1),
+                ("a2", "group-a", &empty_after_group_dir, &file_a2),
+                ("b1", "group-b", &non_empty_group_dir, &file_b1),
+            ] {
+                let mut task = download_task(TaskStatus::Completed);
+                task.id = id.to_string();
+                task.group_id = Some(group_id.to_string());
+                task.group_dir = Some(dir.to_string_lossy().into_owned());
+                task.filepath = Some(path.to_string_lossy().into_owned());
+                tasks.insert(id.to_string(), task);
+            }
+        }
+
+        let removed_a = manager
+            .remove_group_with_files_in_dir("group-a", true, download_dir.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(removed_a, 2);
+        assert!(!file_a1.exists());
+        assert!(!file_a2.exists());
+        assert!(!empty_after_group_dir.exists());
+
+        let removed_b = manager
+            .remove_group_with_files_in_dir("group-b", true, download_dir.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(removed_b, 1);
+        assert!(!file_b1.exists());
+        assert!(non_empty_group_dir.is_dir());
+        assert!(user_note.is_file());
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn clears_history_with_local_files_while_preserving_active_tasks() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        let download_dir = directory.join("downloads");
+        std::fs::create_dir_all(&download_dir).unwrap();
+        let completed_file = download_dir.join("done.mp4");
+        let active_file = download_dir.join("active.mp4.part");
+        std::fs::write(&completed_file, b"done").unwrap();
+        std::fs::write(&active_file, b"part").unwrap();
+
+        let manager = DownloadManager::with_history_path(directory.join("tasks.json"));
+        {
+            let mut tasks = manager.tasks.lock().await;
+            let mut completed = download_task(TaskStatus::Completed);
+            completed.id = "done".to_string();
+            completed.filepath = Some(completed_file.to_string_lossy().into_owned());
+            tasks.insert("done".to_string(), completed);
+
+            let mut active = download_task(TaskStatus::Downloading);
+            active.id = "active".to_string();
+            active.temp_filepath = Some(active_file.to_string_lossy().into_owned());
+            tasks.insert("active".to_string(), active);
+        }
+
+        let removed = manager
+            .clear_terminal_records_in_dir(true, true, download_dir.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(removed, vec!["done".to_string()]);
+        assert!(!completed_file.exists());
+        assert!(active_file.is_file());
+        assert!(manager.tasks.lock().await.contains_key("active"));
+
+        drop(manager);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
     async fn clears_terminal_history_and_persists_active_tasks() {
         let directory =
             std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
@@ -7805,7 +8328,7 @@ mod tests {
             }
         }
 
-        let removed = manager.clear_history().await.unwrap();
+        let removed = manager.clear_history(false).await.unwrap();
 
         assert_eq!(removed, 3);
         let tasks = manager.tasks.lock().await;
@@ -8169,7 +8692,7 @@ mod tests {
 
         let target = manager.open_group_folder_target("group-1").await.unwrap();
         assert!(matches!(target, GroupFolderTarget::Directory(_)));
-        assert!(manager.remove_group("group-1").await.is_err());
+        assert!(manager.remove_group("group-1", false).await.is_err());
 
         manager
             .tasks
@@ -8178,7 +8701,7 @@ mod tests {
             .get_mut("g-2")
             .unwrap()
             .status = TaskStatus::Failed;
-        assert_eq!(manager.remove_group("group-1").await.unwrap(), 2);
+        assert_eq!(manager.remove_group("group-1", false).await.unwrap(), 2);
         assert!(manager.tasks.lock().await.is_empty());
 
         drop(manager);

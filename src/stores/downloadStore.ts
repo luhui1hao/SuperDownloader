@@ -280,12 +280,12 @@ interface DownloadState {
   cancelDownload: (taskId: string) => Promise<void>;
   openDownload: (taskId: string) => Promise<void>;
   revealDownload: (taskId: string) => Promise<void>;
-  removeTask: (taskId: string) => Promise<void>;
+  removeTask: (taskId: string, deleteFiles?: boolean) => Promise<void>;
   openGroupFolder: (groupId: string) => Promise<void>;
   cancelGroup: (groupId: string) => Promise<void>;
-  removeGroup: (groupId: string) => Promise<void>;
+  removeGroup: (groupId: string, deleteFiles?: boolean) => Promise<void>;
   retryGroupFailed: (groupId: string) => Promise<void>;
-  clearHistory: () => Promise<number>;
+  clearHistory: (deleteFiles?: boolean) => Promise<number>;
   clearInvalidRecords: () => Promise<number>;
   refreshTasks: () => Promise<void>;
   loadConfig: () => Promise<void>;
@@ -790,8 +790,8 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     await invoke("reveal_download", { taskId });
   },
 
-  removeTask: async (taskId: string) => {
-    await invoke("remove_task", { taskId });
+  removeTask: async (taskId: string, deleteFiles = false) => {
+    await invoke("remove_task", { taskId, deleteFiles });
     await get().refreshTasks();
   },
 
@@ -804,9 +804,12 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     await get().refreshTasks();
   },
 
-  removeGroup: async (groupId: string) => {
-    await invoke<number>("remove_group", { groupId });
-    await get().refreshTasks();
+  removeGroup: async (groupId: string, deleteFiles = false) => {
+    try {
+      await invoke<number>("remove_group", { groupId, deleteFiles });
+    } finally {
+      await get().refreshTasks();
+    }
   },
 
   retryGroupFailed: async (groupId: string) => {
@@ -814,12 +817,24 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     await get().refreshTasks();
   },
 
-  clearHistory: async () => {
-    const removed = await invoke<number>("clear_history");
-    set((state) => ({
-      tasks: state.tasks.filter((task) => !isTerminalTask(task)),
-    }));
-    return removed;
+  clearHistory: async (deleteFiles = false) => {
+    if (!deleteFiles) {
+      const removed = await invoke<number>("clear_history", { deleteFiles: false });
+      set((state) => ({
+        tasks: state.tasks.filter((task) => !isTerminalTask(task)),
+      }));
+      return removed;
+    }
+    try {
+      const removed = await invoke<number>("clear_history", { deleteFiles: true });
+      set((state) => ({
+        tasks: state.tasks.filter((task) => !isTerminalTask(task)),
+      }));
+      return removed;
+    } catch (error) {
+      await get().refreshTasks();
+      throw error;
+    }
   },
 
   clearInvalidRecords: async () => {
