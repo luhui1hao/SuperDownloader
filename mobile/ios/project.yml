@@ -34,8 +34,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: SuperDownloader
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "3"
         UILaunchScreen:
           UIColorName: LaunchBackground
         NSCameraUsageDescription: "SuperDownloader needs camera access to scan the desktop Cookie sync QR code."
@@ -67,8 +67,8 @@ targets:
       path: ShareExtension/Info.plist
       properties:
         CFBundleDisplayName: SuperDownloader
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "3"
         NSPhotoLibraryAddUsageDescription: "SuperDownloader needs permission to save downloaded videos and photos to your Photos library."
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services

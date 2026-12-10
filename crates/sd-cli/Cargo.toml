@@ -1,6 +1,6 @@
 [package]
 name = "sd-cli"
-version = "0.3.1"
+version = "0.4.0"
 description = "Command-line interface for SuperDownloader core and desktop API"
 edition = "2021"
 

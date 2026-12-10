@@ -15,9 +15,9 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.3.1-d97757?style=flat-square" alt="桌面端版本 v0.3.1" />
-    <img src="https://img.shields.io/badge/Extension-v2.2.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.2.0" />
-    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
+    <img src="https://img.shields.io/badge/App-v0.4.0-d97757?style=flat-square" alt="桌面端版本 v0.4.0" />
+    <img src="https://img.shields.io/badge/Extension-v2.3.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.3.0" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI 移动端" />
     <img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black" alt="React 19" />
@@ -121,14 +121,20 @@ SuperDownloader/
 
 | 组件 | 当前版本 | 说明 |
 | --- | --- | --- |
-| **桌面客户端** | `v0.3.1` | 提供 Windows (`x64` NSIS) 与 macOS (`aarch64` `.dmg`) 安装包 |
-| **共享 Rust 核心** | `v0.3.1` | `crates/sd-core` 与 `crates/sd-ffi`（UniFFI Swift / Kotlin 绑定） |
-| **移动端原生工程** | `v0.3.0` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
-| **Chrome 扩展** | `v2.2.0` | 位于 `browser-extension/`，随应用自动同步与一键打开目录 |
+| **桌面客户端** | `v0.4.0` | 提供 Windows (`x64` NSIS)、macOS (`aarch64` `.dmg`) 与 Linux (`.deb` / `AppImage`) |
+| **共享 Rust 核心与 CLI** | `v0.4.0` | `crates/sd-core`、`crates/sd-ffi`（UniFFI Swift / Kotlin）与 `crates/sd-cli`（`sd`） |
+| **移动端原生工程** | `v0.4.0` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
+| **浏览器扩展** | `v2.3.0` | 位于 `browser-extension/`，支持 Chrome / Edge / Firefox / Safari 打包 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
 ### 近期更新日志
 
+- **`v0.4.0`**：
+  - `sd-core` 纯 Rust 原生解析器扩展新增 **B站、YouTube、Threads、微博、TikTok、快手、Pinterest**，并支持按站点分流代理规则与内置国内直连预设。
+  - 桌面端 → 手机端局域网扫码 Cookie 同步与浏览器扩展（`v2.3.0`）全面对齐 **12 个登录态平台**（B站、YouTube、抖音、小红书、X、Instagram、Threads、微博、TikTok、快手、Pinterest、Reddit），支持点击未同步平台直达浏览器登录页、一键跳转扩展配置，并新增网页批量嗅探采集与多浏览器扩展打包脚本。
+  - 新增局域网文件快传与远程推送（`lan_bridge`）、端到端加密本地 / WebDAV 备份恢复（`sync_backup`）、本地 HTTP API 与 Webhook 自动化（`local_api`）、独立命令行工具 `sd-cli` 及 Raycast 快捷扩展。
+  - 新增桌面端媒体灯箱预览、可视化裁剪条、FFmpeg 媒体工具箱、B站弹幕下载、Markdown 归档、队列完成后动作策略，以及 Android 快捷磁贴与 iOS 快捷指令 / 灵动岛实时活动支持。
+  - 新增 Linux（`.deb` / `AppImage`）、Android（`arm64-v8a` APK）与多浏览器扩展自动构建发布工作流。
 - **`v0.3.1`**：
   - 删除下载记录（单条任务、分组子项、整组记录、文件/BT 任务及清空历史）时新增**“同时删除本地原文件”**可选勾选框，支持安全路径校验（保护下载根目录与系统目录）以及自动清理空分组目录。
   - 优化 GitHub Actions 发布流水线：Windows 与 macOS 并行构建、原子生成并发布 `latest.json`，并新增 `master` 分支构建缓存预热工作流。
@@ -301,15 +307,15 @@ Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
 使用不带 `v` 前缀的语义化版本号。`release:prepare` 会同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`crates/sd-core/Cargo.toml`、`crates/sd-ffi/Cargo.toml`、`Cargo.lock` 和 `src-tauri/tauri.conf.json`：
 
 ```powershell
-npm run release:prepare -- 0.3.1
+npm run release:prepare -- 0.4.0
 npm run test:release
 npm test
 npm run build
-git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml src-tauri/tauri.conf.json
-git commit -m "chore: release v0.3.1"
+git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml crates/sd-cli/Cargo.toml src-tauri/tauri.conf.json
+git commit -m "chore: release v0.4.0"
 git push origin master
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 标签必须与项目各处的版本号完全一致，否则工作流会在构建前终止。工作流成功后，请确认 GitHub Release 包含 `latest.json`、安装包与 `.sig` 签名文件。
