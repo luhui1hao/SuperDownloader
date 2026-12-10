@@ -108,8 +108,8 @@ private struct ShareSheetView: View {
             .background(SdColors.background)
 
             Rectangle()
-                .fill(SdColors.border)
-                .frame(height: 1)
+                .fill(SdColors.hairline)
+                .frame(height: 0.5)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -129,14 +129,7 @@ private struct ShareSheetView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
-                        .background(
-                            SdColors.card,
-                            in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                                .strokeBorder(SdColors.border, lineWidth: 1)
-                        )
+                        .sdSurface(radius: SdMetrics.cardRadius, elevated: false)
                     } else if let error = coordinator.parseError {
                         Text(error)
                             .font(.subheadline)
@@ -145,11 +138,7 @@ private struct ShareSheetView: View {
                             .padding(14)
                             .background(
                                 SdColors.destructiveSoft,
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(SdColors.destructive.opacity(0.25), lineWidth: 1)
+                                in: RoundedRectangle(cornerRadius: SdMetrics.taskCardRadius, style: .continuous)
                             )
                     } else if let collection = coordinator.parsedCollection {
                         MediaCollectionCard(collection: collection)

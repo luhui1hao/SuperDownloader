@@ -833,6 +833,9 @@ describe("downloadStore", () => {
         clip_start: "",
         clip_end: "",
         sponsorblock_remove: false,
+        archive_markdown: false,
+        download_danmaku: false,
+        live_from_start: false,
       },
     });
 

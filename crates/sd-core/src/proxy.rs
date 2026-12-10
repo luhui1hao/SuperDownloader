@@ -1,5 +1,124 @@
+use serde::{Deserialize, Serialize};
 use std::env;
 use url::Url;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyAction {
+    Direct,
+    Global,
+    Custom,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProxyRule {
+    pub pattern: String,
+    pub action: ProxyAction,
+    #[serde(default)]
+    pub custom_proxy: String,
+    #[serde(default = "default_rule_enabled")]
+    pub enabled: bool,
+}
+
+fn default_rule_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProxyRoutingConfig {
+    #[serde(default)]
+    pub global_proxy: String,
+    #[serde(default)]
+    pub rules: Vec<ProxyRule>,
+}
+
+impl ProxyRoutingConfig {
+    pub fn resolve_for_url(&self, raw_url: &str) -> String {
+        let host = Url::parse(raw_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+
+        if let Some(host) = host {
+            for rule in &self.rules {
+                if !rule.enabled {
+                    continue;
+                }
+                if domain_matches_pattern(&host, &rule.pattern) {
+                    return match rule.action {
+                        ProxyAction::Direct => String::new(),
+                        ProxyAction::Global => normalize_proxy_url(&self.global_proxy)
+                            .unwrap_or_else(|| self.global_proxy.trim().to_string()),
+                        ProxyAction::Custom => normalize_proxy_url(&rule.custom_proxy)
+                            .unwrap_or_else(|| rule.custom_proxy.trim().to_string()),
+                    };
+                }
+            }
+        }
+
+        normalize_proxy_url(&self.global_proxy)
+            .unwrap_or_else(|| self.global_proxy.trim().to_string())
+    }
+}
+
+pub fn domain_matches_pattern(host: &str, raw_pattern: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let pattern = raw_pattern
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+
+    if host.is_empty() || pattern.is_empty() {
+        return false;
+    }
+
+    if pattern == "*" {
+        return true;
+    }
+
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        return host == suffix || host.ends_with(&format!(".{suffix}"));
+    }
+
+    host == pattern || host.ends_with(&format!(".{pattern}"))
+}
+
+pub fn builtin_cn_direct_preset() -> Vec<ProxyRule> {
+    [
+        "bilibili.com",
+        "b23.tv",
+        "bilivideo.com",
+        "hdslb.com",
+        "douyin.com",
+        "iesdouyin.com",
+        "douyinvod.com",
+        "xiaohongshu.com",
+        "xhslink.com",
+        "xhscdn.com",
+        "weibo.com",
+        "weibo.cn",
+        "sinaimg.cn",
+        "kuaishou.com",
+        "gifshow.com",
+        "zhihu.com",
+        "zhimg.com",
+        "youku.com",
+        "qq.com",
+    ]
+    .into_iter()
+    .map(|pattern| ProxyRule {
+        pattern: pattern.to_string(),
+        action: ProxyAction::Direct,
+        custom_proxy: String::new(),
+        enabled: true,
+    })
+    .collect()
+}
 
 const PROXY_ENV_KEYS: [&str; 6] = [
     "HTTPS_PROXY",
@@ -349,5 +468,37 @@ HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings
     ProxyServer    REG_SZ    127.0.0.1:7890
 "#;
         assert_eq!(parse_windows_reg_query_output(reg_disabled), None);
+    }
+
+    #[test]
+    fn resolves_per_site_proxy_routing_rules() {
+        let mut rules = builtin_cn_direct_preset();
+        rules.push(ProxyRule {
+            pattern: "*.youtube.com".to_string(),
+            action: ProxyAction::Custom,
+            custom_proxy: "socks5://127.0.0.1:10808".to_string(),
+            enabled: true,
+        });
+        let routing = ProxyRoutingConfig {
+            global_proxy: "127.0.0.1:7890".to_string(),
+            rules,
+        };
+
+        assert_eq!(
+            routing.resolve_for_url("https://www.bilibili.com/video/BV1xx411c7mD"),
+            ""
+        );
+        assert_eq!(
+            routing.resolve_for_url("https://v.douyin.com/abc123/"),
+            ""
+        );
+        assert_eq!(
+            routing.resolve_for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            "socks5://127.0.0.1:10808"
+        );
+        assert_eq!(
+            routing.resolve_for_url("https://x.com/user/status/123456"),
+            "http://127.0.0.1:7890"
+        );
     }
 }

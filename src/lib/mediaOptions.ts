@@ -13,6 +13,9 @@ export const DEFAULT_MEDIA_DOWNLOAD_OPTIONS: MediaDownloadOptions = {
   clip_start: "",
   clip_end: "",
   sponsorblock_remove: false,
+  archive_markdown: false,
+  download_danmaku: false,
+  live_from_start: false,
 };
 
 export const AUDIO_FORMAT_OPTIONS: ReadonlyArray<{
@@ -172,7 +175,10 @@ export function hasCustomMediaOptions(options?: MediaDownloadOptions | null): bo
     options.audio_format !== "none" ||
     options.subtitle_mode !== "none" ||
     Boolean(options.clip_start?.trim() || options.clip_end?.trim()) ||
-    Boolean(options.sponsorblock_remove)
+    Boolean(options.sponsorblock_remove) ||
+    Boolean(options.archive_markdown) ||
+    Boolean(options.download_danmaku) ||
+    Boolean(options.live_from_start)
   );
 }
 
@@ -198,6 +204,15 @@ export function getTaskOptionBadges(options?: MediaDownloadOptions | null): stri
   }
   if (options.sponsorblock_remove) {
     badges.push("去广告");
+  }
+  if (options.archive_markdown) {
+    badges.push("MD 归档");
+  }
+  if (options.download_danmaku) {
+    badges.push("弹幕 ASS");
+  }
+  if (options.live_from_start) {
+    badges.push("直播录制");
   }
   return badges;
 }

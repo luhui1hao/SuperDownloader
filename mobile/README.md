@@ -3,7 +3,7 @@
 Native mobile clients powered by the shared Rust core (`crates/sd-core`) via Mozilla UniFFI (`crates/sd-ffi`).
 
 - **Zero server / desktop dependency**: 100% on-device extraction, multi-connection download, HLS (`.m3u8`) segment download, and native lossless video+audio muxing.
-- **Shared Core (`crates/sd-core`)**: Instagram (Reels, posts, carousels, Stories), X (Twitter), 小红书 (incl. Live Photo), 抖音, Reddit, 知乎, and direct media links — shared directly with the desktop Tauri app.
+- **Shared Core (`crates/sd-core`)**: 哔哩哔哩 (B站), YouTube, Instagram (Reels, posts, carousels, Stories), Threads, X (Twitter), 小红书 (incl. Live Photo), 抖音, 微博 (incl. Live Photo), TikTok, 快手, Pinterest, Reddit, 知乎, and direct media links — shared directly with the desktop Tauri app.
 - **Native UI & OS Integration**:
   - **iOS (`mobile/ios/`)**: SwiftUI + in-place Share Extension + `WKWebView` cookie/JS bridge + `AVMutableComposition` muxing + `PHPhotoLibrary` (Photos / Videos / Live Photos).
   - **Android (`mobile/android/`)**: Jetpack Compose + translucent Share Sheet Activity + `WebView` cookie/JS bridge + `MediaMuxer` + `MediaStore` + Foreground Service progress notifications.

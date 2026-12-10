@@ -97,6 +97,7 @@ impl SiteExtractor for DirectMediaExtractor {
                         http_headers: HashMap::new(),
                     }],
                 }],
+                ..Default::default()
             })
         })
     }

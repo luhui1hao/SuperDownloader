@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  ExternalLink,
+  Puzzle,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -18,6 +20,7 @@ import { cn } from "@/lib/utils";
 interface MobileSyncSiteStatus {
   platform: string;
   displayName: string;
+  loginUrl: string;
   ready: boolean;
   cookieCount: number;
   updatedAt?: number;
@@ -49,12 +52,23 @@ interface MobileSyncStatusEvent {
 }
 
 const PLATFORM_LABELS: Record<string, string> = {
+  bilibili: "B站",
+  youtube: "YouTube",
   douyin: "抖音",
   xiaohongshu: "小红书",
   twitter: "X",
   instagram: "Instagram",
+  threads: "Threads",
+  weibo: "微博",
+  tiktok: "TikTok",
+  kuaishou: "快手",
+  pinterest: "Pinterest",
   reddit: "Reddit",
 };
+
+interface MobileCookieSyncCardProps {
+  onOpenExtensionSettings?: () => void;
+}
 
 function formatCountdown(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
@@ -63,7 +77,9 @@ function formatCountdown(seconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-export function MobileCookieSyncCard() {
+export function MobileCookieSyncCard({
+  onOpenExtensionSettings,
+}: MobileCookieSyncCardProps = {}) {
   const [overview, setOverview] = useState<MobileSyncOverview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
@@ -161,6 +177,11 @@ export function MobileCookieSyncCard() {
     [overview]
   );
 
+  const unreadySites = useMemo(
+    () => (overview?.sites ?? []).filter((site) => !site.ready),
+    [overview]
+  );
+
   const qrImageSrc = useMemo(() => {
     if (!session?.qrSvg) return null;
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(session.qrSvg)}`;
@@ -170,6 +191,21 @@ export function MobileCookieSyncCard() {
     setSelectedPlatforms((prev) =>
       prev.includes(platform) ? prev.filter((item) => item !== platform) : [...prev, platform]
     );
+  };
+
+  const handleOpenPlatformLogin = async (site: MobileSyncSiteStatus) => {
+    try {
+      await invoke("open_mobile_cookie_sync_login", { platform: site.platform });
+      setStatusNotice({
+        kind: "info",
+        text: `已在浏览器打开 ${site.displayName}。请在已连接 SuperDownloader 扩展的 Chrome / Edge 中完成登录，扩展会自动同步会话，随后点右上角「刷新」即可。`,
+      });
+    } catch (error) {
+      setStatusNotice({
+        kind: "error",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    }
   };
 
   const handleStartSync = async () => {
@@ -279,11 +315,18 @@ export function MobileCookieSyncCard() {
             <button
               key={site.platform}
               type="button"
-              disabled={!site.ready}
-              onClick={() => togglePlatform(site.platform)}
+              title={
+                site.ready
+                  ? `点击${checked ? "取消勾选" : "勾选"}同步 ${site.displayName}（已同步 ${site.cookieCount} 条 Cookie）`
+                  : `点击打开 ${site.displayName} 网页登录，登录并经浏览器扩展同步后点「刷新」即可`
+              }
+              onClick={() =>
+                site.ready ? togglePlatform(site.platform) : void handleOpenPlatformLogin(site)
+              }
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                !site.ready && "cursor-not-allowed border-border/60 bg-muted/40 text-muted-foreground/60",
+                !site.ready &&
+                  "border-dashed border-border/80 bg-muted/35 text-muted-foreground hover:border-primary/40 hover:bg-accent/60 hover:text-foreground",
                 site.ready && checked && "border-primary bg-primary/10 text-primary",
                 site.ready && !checked && "border-border bg-background text-foreground hover:bg-accent"
               )}
@@ -295,18 +338,39 @@ export function MobileCookieSyncCard() {
                 )}
               />
               <span>{site.displayName}</span>
-              <span className="text-[11px] opacity-75">
-                {site.ready ? `${site.cookieCount} 条` : "未同步"}
+              <span className="inline-flex items-center gap-1 text-[11px] opacity-75">
+                {site.ready ? (
+                  `${site.cookieCount} 条`
+                ) : (
+                  <>
+                    未同步
+                    <ExternalLink size={10} className="opacity-70" />
+                  </>
+                )}
               </span>
             </button>
           );
         })}
       </div>
 
-      {overview && readySites.length === 0 && (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          暂未检测到已登录的桌面会话。请先连接上方 Chrome / Edge 扩展，并在浏览器中打开抖音、小红书、X、Instagram 或 Reddit 登录，扩展会自动同步到此处。
-        </p>
+      {overview && unreadySites.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <span>
+            {readySites.length === 0
+              ? "暂未检测到桌面端已登录会话。请先连接 Chrome / Edge 扩展，再点击上方任意平台去浏览器登录，最后点右上角「刷新」。"
+              : "未同步的平台：点击对应标签打开网页登录（需使用已连接扩展的 Chrome / Edge），登录或更新扩展后点右上角「刷新」即可。"}
+          </span>
+          {onOpenExtensionSettings && (
+            <button
+              type="button"
+              onClick={onOpenExtensionSettings}
+              className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
+            >
+              <Puzzle size={12} />
+              前往配置浏览器扩展
+            </button>
+          )}
+        </div>
       )}
 
       {/* Action buttons */}

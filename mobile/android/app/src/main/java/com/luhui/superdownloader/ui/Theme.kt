@@ -14,7 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * SuperDownloader warm editorial design tokens — matched 1:1 with desktop `src/index.css`.
+ * SuperDownloader refined warm-paper editorial design tokens — matched 1:1 with iOS `SdTheme.swift`.
  */
 data class SdColors(
     val background: Color,
@@ -24,6 +24,7 @@ data class SdColors(
     val mutedForeground: Color,
     val secondary: Color,
     val border: Color,
+    val hairline: Color,
     val primary: Color,
     val primaryForeground: Color,
     val primarySoft: Color,
@@ -36,41 +37,43 @@ data class SdColors(
 )
 
 val LightSdColors = SdColors(
-    background = Color(0xFFFAF9F5),
+    background = Color(0xFFFAF8F4),
     card = Color(0xFFFFFFFF),
-    foreground = Color(0xFF1F1D1A),
-    muted = Color(0xFFF2EFE7),
-    mutedForeground = Color(0xFF6B655D),
-    secondary = Color(0xFFEFECE3),
-    border = Color(0xFFE5E0D5),
+    foreground = Color(0xFF1E1B18),
+    muted = Color(0xFFF3F0E8),
+    mutedForeground = Color(0xFF736C64),
+    secondary = Color(0xFFECE8DE),
+    border = Color(0xFFE8E3D9),
+    hairline = Color(0x121E1B18),
     primary = Color(0xFFC45A36),
     primaryForeground = Color(0xFFFAF8F4),
-    primarySoft = Color(0xFFFAECE7),
-    success = Color(0xFF2F7A52),
-    successSoft = Color(0xFFE9F5EE),
+    primarySoft = Color(0xFFF8ECE7),
+    success = Color(0xFF2D7A50),
+    successSoft = Color(0xFFEBF5EF),
     destructive = Color(0xFFB83B2A),
-    destructiveSoft = Color(0xFFFCECE9),
-    warning = Color(0xFFB66B16),
-    warningSoft = Color(0xFFFDF5E6),
+    destructiveSoft = Color(0xFFFBECE9),
+    warning = Color(0xFFB56A14),
+    warningSoft = Color(0xFFFCF4E4),
 )
 
 val DarkSdColors = SdColors(
-    background = Color(0xFF1C1A18),
-    card = Color(0xFF25221F),
-    foreground = Color(0xFFF2EFE9),
+    background = Color(0xFF161412),
+    card = Color(0xFF211E1B),
+    foreground = Color(0xFFF3EFE8),
     muted = Color(0xFF2B2723),
-    mutedForeground = Color(0xFFA69F95),
-    secondary = Color(0xFF2F2B27),
-    border = Color(0xFF3A3530),
+    mutedForeground = Color(0xFF9E968C),
+    secondary = Color(0xFF312D28),
+    border = Color(0xFF332F2A),
+    hairline = Color(0x14FFFFFF),
     primary = Color(0xFFDF7D5B),
     primaryForeground = Color(0xFF1A1512),
-    primarySoft = Color(0xFF3A251E),
+    primarySoft = Color(0xFF35231C),
     success = Color(0xFF52A878),
-    successSoft = Color(0xFF1B3326),
-    destructive = Color(0xFFD45847),
-    destructiveSoft = Color(0xFF3B201D),
+    successSoft = Color(0xFF1A3124),
+    destructive = Color(0xFFD96150),
+    destructiveSoft = Color(0xFF3A201D),
     warning = Color(0xFFE09B3E),
-    warningSoft = Color(0xFF362814),
+    warningSoft = Color(0xFF352714),
 )
 
 val LocalSdColors = staticCompositionLocalOf { LightSdColors }
@@ -81,9 +84,15 @@ object SdTheme {
 }
 
 private val SdTypography = Typography(
+    headlineMedium = TextStyle(
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp,
+    ),
     headlineSmall = TextStyle(
-        fontSize = 21.sp,
-        lineHeight = 28.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.3).sp,
     ),
@@ -105,7 +114,7 @@ private val SdTypography = Typography(
     ),
     bodySmall = TextStyle(
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelMedium = TextStyle(
@@ -130,6 +139,8 @@ fun SuperDownloaderTheme(
         darkColorScheme(
             primary = palette.primary,
             onPrimary = palette.primaryForeground,
+            secondaryContainer = palette.primarySoft,
+            onSecondaryContainer = palette.primary,
             background = palette.background,
             onBackground = palette.foreground,
             surface = palette.card,
@@ -137,12 +148,15 @@ fun SuperDownloaderTheme(
             surfaceVariant = palette.muted,
             onSurfaceVariant = palette.mutedForeground,
             outline = palette.border,
+            outlineVariant = palette.hairline,
             error = palette.destructive,
         )
     } else {
         lightColorScheme(
             primary = palette.primary,
             onPrimary = palette.primaryForeground,
+            secondaryContainer = palette.primarySoft,
+            onSecondaryContainer = palette.primary,
             background = palette.background,
             onBackground = palette.foreground,
             surface = palette.card,
@@ -150,6 +164,7 @@ fun SuperDownloaderTheme(
             surfaceVariant = palette.muted,
             onSurfaceVariant = palette.mutedForeground,
             outline = palette.border,
+            outlineVariant = palette.hairline,
             error = palette.destructive,
         )
     }

@@ -5,58 +5,104 @@ import UIKit
 
 struct PlatformMeta: Equatable {
     let label: String
-    let badgeBg: Color
-    let badgeFg: Color
-    let needsDarkBorder: Bool
-
-    init(label: String, badgeBg: Color, badgeFg: Color, needsDarkBorder: Bool = false) {
-        self.label = label
-        self.badgeBg = badgeBg
-        self.badgeFg = badgeFg
-        self.needsDarkBorder = needsDarkBorder
-    }
+    let accent: Color
 
     static func detect(from platformOrUrl: String) -> PlatformMeta? {
         let lower = platformOrUrl.lowercased()
+        if lower.contains("bilibili") || lower.contains("b23.tv") {
+            return PlatformMeta(label: "B站", accent: SdColors.hex(0x00A1D6))
+        }
+        if lower.contains("youtube") || lower.contains("youtu.be") {
+            return PlatformMeta(label: "YouTube", accent: SdColors.hex(0xE03131))
+        }
         if lower.contains("douyin") {
-            return PlatformMeta(
-                label: "抖音",
-                badgeBg: SdColors.hex(0x1F1D1A),
-                badgeFg: .white,
-                needsDarkBorder: true
-            )
+            return PlatformMeta(label: "抖音", accent: SdColors.foreground)
         }
         if lower.contains("xiaohongshu") || lower.contains("xhslink") {
-            return PlatformMeta(label: "小红书", badgeBg: SdColors.hex(0xFF2442), badgeFg: .white)
+            return PlatformMeta(label: "小红书", accent: SdColors.hex(0xE8344E))
         }
         if lower.contains("twitter") || lower.contains("x.com") || lower == "x" {
-            return PlatformMeta(
-                label: "X",
-                badgeBg: SdColors.hex(0x18181B),
-                badgeFg: .white,
-                needsDarkBorder: true
-            )
+            return PlatformMeta(label: "X", accent: SdColors.foreground)
         }
         if lower.contains("instagram") || lower.contains("instagr.am") {
-            return PlatformMeta(label: "Instagram", badgeBg: SdColors.hex(0xE1306C), badgeFg: .white)
+            return PlatformMeta(label: "Instagram", accent: SdColors.hex(0xD6336C))
+        }
+        if lower.contains("threads.net") || lower.contains("threads.com") || lower == "threads" {
+            return PlatformMeta(label: "Threads", accent: SdColors.foreground)
+        }
+        if lower.contains("weibo") {
+            return PlatformMeta(label: "微博", accent: SdColors.hex(0xD93829))
+        }
+        if lower.contains("tiktok") {
+            return PlatformMeta(label: "TikTok", accent: SdColors.foreground)
+        }
+        if lower.contains("kuaishou") || lower.contains("gifshow") || lower.contains("chenzhongtech") {
+            return PlatformMeta(label: "快手", accent: SdColors.hex(0xEA580C))
+        }
+        if lower.contains("pinterest") || lower.contains("pin.it") {
+            return PlatformMeta(label: "Pinterest", accent: SdColors.hex(0xC92A2A))
         }
         if lower.contains("reddit") || lower.contains("redd.it") {
-            return PlatformMeta(label: "Reddit", badgeBg: SdColors.hex(0xFF4500), badgeFg: .white)
+            return PlatformMeta(label: "Reddit", accent: SdColors.hex(0xE8590C))
         }
         if lower.contains("zhihu") {
-            return PlatformMeta(label: "知乎", badgeBg: SdColors.hex(0x0066FF), badgeFg: .white)
+            return PlatformMeta(label: "知乎", accent: SdColors.hex(0x1971C2))
         }
         if lower == "direct" {
-            return PlatformMeta(label: "直链媒体", badgeBg: SdColors.hex(0x2F7A52), badgeFg: .white)
+            return PlatformMeta(label: "直链媒体", accent: SdColors.success)
         }
         return nil
     }
 }
 
-// MARK: - Brand & Badges
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 7
+    var lineSpacing: CGFloat = 7
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            lineHeight = max(lineHeight, size.height)
+            currentX += size.width + spacing
+            totalWidth = max(totalWidth, min(maxWidth, currentX - spacing))
+        }
+        return CGSize(width: proposal.width ?? totalWidth, height: currentY + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            lineHeight = max(lineHeight, size.height)
+            currentX += size.width + spacing
+        }
+    }
+}
+
+// MARK: - Brand & Calm Tonal Badges
 
 struct BrandLogoMark: View {
-    var size: CGFloat = 30
+    var size: CGFloat = 28
 
     var body: some View {
         Image("BrandLogo")
@@ -68,24 +114,34 @@ struct BrandLogoMark: View {
     }
 }
 
+struct PlatformDot: View {
+    let meta: PlatformMeta
+    var size: CGFloat = 8
+
+    var body: some View {
+        Circle()
+            .fill(meta.accent)
+            .frame(width: size, height: size)
+    }
+}
+
+/// Restrained warm-paper tonal badge with a single 6.5pt brand color dot — zero rainbow pill overload.
 struct PlatformPill: View {
-    @Environment(\.colorScheme) private var colorScheme
     let meta: PlatformMeta
 
     var body: some View {
-        Text(meta.label)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(meta.badgeFg)
-            .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3.5)
-            .background(meta.badgeBg, in: Capsule())
-            .overlay {
-                if meta.needsDarkBorder && colorScheme == .dark {
-                    Capsule()
-                        .strokeBorder(SdColors.border, lineWidth: 1)
-                }
-            }
+        HStack(spacing: 5.5) {
+            Circle()
+                .fill(meta.accent)
+                .frame(width: 6.5, height: 6.5)
+            Text(meta.label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(SdColors.foreground)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(SdColors.muted, in: Capsule())
     }
 }
 
@@ -100,19 +156,52 @@ struct StatusPill: View {
             .monospacedDigit()
             .foregroundStyle(fg)
             .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 3.5)
             .background(bg, in: Capsule())
     }
 }
 
-// MARK: - Floating Pill URL Input Bar
+struct SdKeyboardDoneBar: View {
+    let onDone: () -> Void
 
-/// Desktop- and Android-matched warm editorial floating pill URL bar with live platform
-/// detection, one-tap paste-and-parse chip, and terracotta submit CTA.
+    var body: some View {
+        HStack {
+            Spacer()
+            Button {
+                SdHaptics.light()
+                onDone()
+            } label: {
+                Text("完成")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SdColors.primary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(SdColors.card, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(SdColors.hairline, lineWidth: 0.6)
+                    )
+                    .shadow(
+                        color: Color(red: 0.12, green: 0.11, blue: 0.09).opacity(0.08),
+                        radius: 10,
+                        x: 0,
+                        y: 3
+                    )
+            }
+            .buttonStyle(SdPressScaleButtonStyle())
+        }
+        .padding(.horizontal, SdMetrics.screenPadding)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+    }
+}
+
+// MARK: - Editorial URL Input Bar
+
 struct UrlPillInputBar: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
     let isParsing: Bool
     let onPasteAndParse: () -> Void
     let onSubmit: () -> Void
@@ -126,38 +215,38 @@ struct UrlPillInputBar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
                 TextField(
                     "",
                     text: $text,
-                    prompt: Text("粘贴链接或抖音 / 小红书分享口令…")
-                        .foregroundColor(SdColors.mutedForeground.opacity(0.78)),
-                    axis: .vertical
+                    prompt: Text("粘贴链接或分享口令…")
+                        .foregroundColor(SdColors.mutedForeground.opacity(0.75))
                 )
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(SdColors.foreground)
                 .tint(SdColors.primary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
                 .submitLabel(.go)
-                .lineLimit(1...3)
+                .focused(isFocused)
                 .onSubmit {
+                    SdKeyboard.dismiss()
                     if !trimmedIsEmpty && !isParsing {
                         onSubmit()
                     }
                 }
-                .frame(minHeight: 36, alignment: .center)
+                .frame(minHeight: 40, alignment: .center)
 
                 if !text.isEmpty && !isParsing {
                     Button {
                         text = ""
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(SdColors.mutedForeground)
-                            .frame(width: 32, height: 32)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(SdColors.mutedForeground.opacity(0.65))
+                            .frame(width: 34, height: 34)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -166,6 +255,7 @@ struct UrlPillInputBar: View {
 
                 Button {
                     SdHaptics.light()
+                    SdKeyboard.dismiss()
                     onSubmit()
                 } label: {
                     ZStack {
@@ -174,76 +264,74 @@ struct UrlPillInputBar: View {
                                 .tint(SdColors.primary)
                                 .scaleEffect(0.85)
                         } else {
-                            Image(systemName: "arrow.right")
-                                .font(.body.weight(.semibold))
+                            Image(systemName: "arrow.up")
+                                .font(.subheadline.weight(.bold))
                                 .foregroundStyle(trimmedIsEmpty ? SdColors.mutedForeground : SdColors.primaryForeground)
                         }
                     }
-                    .frame(width: 42, height: 42)
+                    .frame(width: 38, height: 38)
                     .background(
-                        (!trimmedIsEmpty && !isParsing) ? SdColors.primary : SdColors.secondary,
-                        in: RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
+                        (!trimmedIsEmpty && !isParsing) ? SdColors.primary : SdColors.muted,
+                        in: Circle()
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SdPressScaleButtonStyle())
                 .disabled(trimmedIsEmpty || isParsing)
                 .accessibilityLabel("解析链接")
             }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            Rectangle()
+                .fill(SdColors.hairline)
+                .frame(height: 0.5)
+                .padding(.horizontal, 14)
 
             HStack(alignment: .center, spacing: 8) {
                 if let detected = detectedPlatform {
                     PlatformPill(meta: detected)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
                 } else {
-                    Text("支持 抖音 · 小红书 · X · Reddit · 知乎")
-                        .font(.caption2)
+                    Text("自动识别 13+ 平台与媒体直链")
+                        .font(.caption)
                         .foregroundStyle(SdColors.mutedForeground)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
                 }
 
                 Spacer(minLength: 8)
 
                 Button {
                     SdHaptics.light()
+                    SdKeyboard.dismiss()
                     onPasteAndParse()
                 } label: {
-                    Text("粘贴并解析")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(SdColors.foreground)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(SdColors.muted, in: Capsule())
-                        .contentShape(Capsule())
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.caption2.weight(.semibold))
+                        Text("粘贴并解析")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(SdColors.primary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(SdColors.primarySoft, in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SdPressScaleButtonStyle())
                 .disabled(isParsing)
                 .opacity(isParsing ? 0.55 : 1)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
             .animation(.easeOut(duration: 0.18), value: detectedPlatform)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        .background(
-            SdColors.card,
-            in: RoundedRectangle(cornerRadius: SdMetrics.heroCardRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SdMetrics.heroCardRadius, style: .continuous)
-                .strokeBorder(SdColors.border, lineWidth: 1)
-        )
-        .shadow(
-            color: colorScheme == .dark ? .clear : Color.black.opacity(0.045),
-            radius: 6,
-            x: 0,
-            y: 2
-        )
+        .sdSurface(radius: SdMetrics.heroCardRadius, elevated: true)
     }
 }
 
-// MARK: - Remote Thumbnail (with Referer support for XHS/CDN)
+// MARK: - Remote Thumbnail (with Referer support)
 
 struct RemoteThumbnailView: View {
     let urlString: String?
@@ -260,25 +348,20 @@ struct RemoteThumbnailView: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    Circle()
-                        .fill(SdColors.primarySoft)
-                        .frame(width: 34, height: 34)
-                        .overlay {
-                            Image(systemName: isVideo ? "play.fill" : "photo")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(SdColors.primary)
-                        }
+                    Image(systemName: isVideo ? "play.fill" : "photo")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(SdColors.mutedForeground.opacity(0.6))
                 }
             }
             .clipped()
             .overlay {
                 if isVideo && loadedImage != nil {
                     Circle()
-                        .fill(Color.black.opacity(0.55))
-                        .frame(width: 30, height: 30)
+                        .fill(Color.black.opacity(0.48))
+                        .frame(width: 28, height: 28)
                         .overlay {
                             Image(systemName: "play.fill")
-                                .font(.caption.weight(.bold))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(.white)
                                 .offset(x: 1)
                         }
@@ -288,28 +371,43 @@ struct RemoteThumbnailView: View {
                 if itemCount > 1 {
                     Text("\(itemCount) 项")
                         .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
                         .background(
-                            Color.black.opacity(0.65),
+                            Color.black.opacity(0.62),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                         .padding(5)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
-                    .strokeBorder(SdColors.border, lineWidth: 1)
-            )
             .task(id: urlString) {
                 loadedImage = nil
                 guard let raw = urlString, !raw.isEmpty, let url = URL(string: raw) else { return }
                 var request = URLRequest(url: url, timeoutInterval: 8)
-                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-                if raw.contains("xhscdn") {
+                request.setValue(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    forHTTPHeaderField: "User-Agent"
+                )
+                let lowerRaw = raw.lowercased()
+                if lowerRaw.contains("xhscdn") {
                     request.setValue("https://www.xiaohongshu.com/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("hdslb.com") || lowerRaw.contains("bilivideo") {
+                    request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("douyinpic") || lowerRaw.contains("byteimg") {
+                    request.setValue("https://www.douyin.com/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("cdninstagram") || lowerRaw.contains("fbcdn") {
+                    request.setValue("https://www.instagram.com/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("sinaimg") || lowerRaw.contains("weibocdn") {
+                    request.setValue("https://m.weibo.cn/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("kwimgs") {
+                    request.setValue("https://www.kuaishou.com/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("tiktokcdn") {
+                    request.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
+                } else if lowerRaw.contains("zhimg") {
+                    request.setValue("https://www.zhihu.com/", forHTTPHeaderField: "Referer")
                 }
                 if let (data, _) = try? await URLSession.shared.data(for: request),
                    let image = UIImage(data: data) {
@@ -321,11 +419,8 @@ struct RemoteThumbnailView: View {
 
 // MARK: - Media Preview Card
 
-/// Editorial media preview card with thumbnail, platform pill, bold terracotta CTA,
-/// and collapsible quality/item picker. Shared between Main App and Share Extension.
 struct MediaCollectionCard: View {
     @EnvironmentObject private var coordinator: DownloadCoordinator
-    @Environment(\.colorScheme) private var colorScheme
     let collection: FfiMediaCollection
 
     @State private var isExpanded = false
@@ -337,11 +432,7 @@ struct MediaCollectionCard: View {
 
     private var platformMeta: PlatformMeta {
         PlatformMeta.detect(from: collection.platform)
-            ?? PlatformMeta(
-                label: collection.platform.uppercased(),
-                badgeBg: SdColors.secondary,
-                badgeFg: SdColors.foreground
-            )
+            ?? PlatformMeta(label: collection.platform.uppercased(), accent: SdColors.mutedForeground)
     }
 
     private var subtitleText: String {
@@ -359,10 +450,13 @@ struct MediaCollectionCard: View {
 
     private var primaryCtaTitle: String {
         if isMulti {
-            return "下载全部 (\(collection.items.count) 项) 到相册"
+            return "下载全部 (\(collection.items.count) 项)"
         }
         if firstItem?.kind == .video {
-            return "下载最高画质到相册"
+            return "下载最高画质"
+        }
+        if firstItem?.kind == .audio {
+            return "保存音频"
         }
         return "保存原图到相册"
     }
@@ -375,7 +469,7 @@ struct MediaCollectionCard: View {
                     isVideo: firstItem?.kind == .video,
                     itemCount: collection.items.count
                 )
-                .frame(width: 96, height: 74)
+                .frame(width: 104, height: 78)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -386,7 +480,7 @@ struct MediaCollectionCard: View {
                     }
 
                     Text(collection.title)
-                        .font(.callout.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SdColors.foreground)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -409,74 +503,70 @@ struct MediaCollectionCard: View {
                     coordinator.downloadItem(firstItem, stream: firstStream, collection: collection)
                 }
             } label: {
-                Text(primaryCtaTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SdColors.primaryForeground)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(
-                        SdColors.primary,
-                        in: RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
-                    )
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.subheadline.weight(.semibold))
+                    Text(primaryCtaTitle)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(SdColors.primaryForeground)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 46)
+                .background(
+                    SdColors.primary,
+                    in: RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
+                )
             }
             .buttonStyle(SdPressScaleButtonStyle())
 
             if isMulti || totalStreams > 1 {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
-                        withAnimation(.easeOut(duration: 0.22)) {
+                        withAnimation(.easeOut(duration: 0.2)) {
                             isExpanded.toggle()
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Text(isMulti ? "选择单项媒体 (\(collection.items.count))" : "更多画质选项 (\(totalStreams))")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(SdColors.mutedForeground)
+                            Spacer()
                             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(SdColors.mutedForeground)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
                     if isExpanded {
-                        VStack(spacing: 8) {
-                            Rectangle()
-                                .fill(SdColors.border)
-                                .frame(height: 1)
-                                .padding(.top, 8)
-                                .padding(.bottom, 2)
-
-                            ForEach(collection.items, id: \.index) { item in
-                                ForEach(item.streams, id: \.id) { stream in
-                                    streamOptionRow(item: item, stream: stream)
-                                }
+                        VStack(spacing: 0) {
+                            let pairs = flattenedStreamPairs
+                            ForEach(Array(pairs.enumerated()), id: \.offset) { idx, pair in
+                                Rectangle()
+                                    .fill(SdColors.hairline)
+                                    .frame(height: 0.5)
+                                streamOptionRow(item: pair.0, stream: pair.1)
+                                    .id("\(pair.0.index)-\(pair.1.id)-\(idx)")
                             }
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .padding(.top, 2)
+                        .transition(.opacity)
                     }
                 }
             }
         }
         .padding(16)
-        .background(
-            SdColors.card,
-            in: RoundedRectangle(cornerRadius: SdMetrics.heroCardRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SdMetrics.heroCardRadius, style: .continuous)
-                .strokeBorder(SdColors.border, lineWidth: 1)
-        )
-        .shadow(
-            color: colorScheme == .dark ? .clear : Color.black.opacity(0.03),
-            radius: 4,
-            x: 0,
-            y: 1
-        )
+        .sdSurface(radius: SdMetrics.cardRadius, elevated: true)
         .onChange(of: collection.id) { _ in
             isExpanded = false
+        }
+    }
+
+    private var flattenedStreamPairs: [(FfiMediaItem, FfiMediaStream)] {
+        collection.items.flatMap { item in
+            item.streams.map { (item, $0) }
         }
     }
 
@@ -491,28 +581,23 @@ struct MediaCollectionCard: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rowTitle)
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(SdColors.foreground)
                         .lineLimit(1)
                     Text(SdFormatters.streamSummary(stream))
-                        .font(.caption2)
+                        .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(SdColors.mutedForeground)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                StatusPill(text: "下载", bg: SdColors.primarySoft, fg: SdColors.primary)
+                Image(systemName: "arrow.down.circle")
+                    .font(.body)
+                    .foregroundStyle(SdColors.primary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                SdColors.muted,
-                in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-                    .strokeBorder(SdColors.border, lineWidth: 1)
-            )
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -522,6 +607,7 @@ struct MediaCollectionCard: View {
         case .video: return "视频"
         case .image: return "图片"
         case .livePhoto: return "实况图"
+        case .audio: return "音频"
         }
     }
 }
@@ -551,12 +637,12 @@ struct TaskRowCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 leadingIndicator
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(task.title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(SdColors.foreground)
                         .lineLimit(1)
                     Text(detailText)
@@ -579,15 +665,9 @@ struct TaskRowCard: View {
                     .lineLimit(2)
             }
         }
-        .padding(14)
-        .background(
-            SdColors.card,
-            in: RoundedRectangle(cornerRadius: SdMetrics.taskCardRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SdMetrics.taskCardRadius, style: .continuous)
-                .strokeBorder(SdColors.border, lineWidth: 1)
-        )
+        .padding(.horizontal, 15)
+        .padding(.vertical, 13)
+        .sdSurface(radius: SdMetrics.taskCardRadius, elevated: false)
     }
 
     @ViewBuilder
@@ -597,22 +677,22 @@ struct TaskRowCard: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.body)
                 .foregroundStyle(SdColors.success)
-                .frame(width: 20, height: 20)
+                .frame(width: 22, height: 22)
         case .downloading, .savingToPhotos:
             ProgressView()
                 .tint(SdColors.primary)
-                .scaleEffect(0.8)
-                .frame(width: 20, height: 20)
+                .scaleEffect(0.82)
+                .frame(width: 22, height: 22)
         case .failed:
-            Circle()
-                .fill(SdColors.destructive)
-                .frame(width: 10, height: 10)
-                .frame(width: 20, height: 20)
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.body)
+                .foregroundStyle(SdColors.destructive)
+                .frame(width: 22, height: 22)
         case .cancelled:
-            Circle()
-                .fill(SdColors.mutedForeground)
-                .frame(width: 10, height: 10)
-                .frame(width: 20, height: 20)
+            Image(systemName: "minus.circle")
+                .font(.body)
+                .foregroundStyle(SdColors.mutedForeground)
+                .frame(width: 22, height: 22)
         }
     }
 
@@ -621,16 +701,15 @@ struct TaskRowCard: View {
         switch task.state {
         case .downloading:
             HStack(spacing: 4) {
-                StatusPill(
-                    text: task.totalBytes > 0 ? "\(Int(task.progressFraction * 100))%" : "下载中",
-                    bg: SdColors.primarySoft,
-                    fg: SdColors.primary
-                )
+                Text(task.totalBytes > 0 ? "\(Int(task.progressFraction * 100))%" : "下载中")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(SdColors.primary)
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(SdColors.mutedForeground)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -639,11 +718,17 @@ struct TaskRowCard: View {
         case .savingToPhotos:
             StatusPill(text: "入相册…", bg: SdColors.warningSoft, fg: SdColors.warning)
         case .completed:
-            StatusPill(text: "已入相册", bg: SdColors.successSoft, fg: SdColors.success)
+            Text("已保存")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(SdColors.success)
         case .cancelled:
-            StatusPill(text: "已取消", bg: SdColors.muted, fg: SdColors.mutedForeground)
+            Text("已取消")
+                .font(.caption)
+                .foregroundStyle(SdColors.mutedForeground)
         case .failed:
-            StatusPill(text: "失败", bg: SdColors.destructiveSoft, fg: SdColors.destructive)
+            Text("失败")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(SdColors.destructive)
         }
     }
 }
@@ -677,7 +762,7 @@ struct EditorialProgressBar: View {
             }
             .clipShape(Capsule())
         }
-        .frame(height: 5)
+        .frame(height: 3.5)
     }
 }
 
@@ -687,7 +772,7 @@ struct SdPressScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .opacity(configuration.isPressed ? 0.9 : 1.0)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }

@@ -41,6 +41,7 @@ export function Subscriptions() {
   const [url, setUrl] = useState("");
   const [intervalMinutes, setIntervalMinutes] = useState(60);
   const [initialCount, setInitialCount] = useState(0);
+  const [isLiveMonitor, setIsLiveMonitor] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [checkingAll, setCheckingAll] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -71,11 +72,19 @@ export function Subscriptions() {
     setIsAdding(true);
     setFeedback(null);
     try {
-      const created = await addSubscription(trimmed, intervalMinutes, initialCount);
+      const created = await addSubscription(
+        trimmed,
+        intervalMinutes,
+        initialCount,
+        undefined,
+        isLiveMonitor
+      );
       setUrl("");
       setFeedback({
         kind: "info",
-        text: `已订阅「${created.title}」（已追踪 ${created.seen_ids.length} 条记录）`,
+        text: isLiveMonitor
+          ? `已添加直播蹲守「${created.title}」（开播后将自动录制并封装 MP4）`
+          : `已订阅「${created.title}」（已追踪 ${created.seen_ids.length} 条记录）`,
       });
     } catch (error) {
       setFeedback({
@@ -208,6 +217,16 @@ export function Subscriptions() {
               <option value={1}>{t("subs.initialLatest1")}</option>
               <option value={3}>{t("subs.initialLatest3")}</option>
             </select>
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={isLiveMonitor}
+              onChange={(event) => setIsLiveMonitor(event.target.checked)}
+              className="rounded border-input accent-primary"
+            />
+            <span>直播开播自动录播</span>
           </label>
         </div>
 

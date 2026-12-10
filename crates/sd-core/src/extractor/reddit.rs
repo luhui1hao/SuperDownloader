@@ -218,6 +218,13 @@ pub fn parse_reddit_post_json(
                     live_photo_video_url: None,
                     streams,
                 }],
+                description: post
+                    .get("selftext")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                ..Default::default()
             });
         }
     }
@@ -282,6 +289,13 @@ pub fn parse_reddit_post_json(
                 thumbnail,
                 current_index: None,
                 items,
+                description: post
+                    .get("selftext")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                ..Default::default()
             });
         }
     }
@@ -324,6 +338,13 @@ pub fn parse_reddit_post_json(
                         http_headers: HashMap::new(),
                     }],
                 }],
+                description: post
+                    .get("selftext")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                ..Default::default()
             });
         }
     }

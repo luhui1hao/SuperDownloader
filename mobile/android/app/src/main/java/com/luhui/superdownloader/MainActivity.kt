@@ -25,21 +25,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -47,17 +47,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,7 +75,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -82,18 +97,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.luhui.superdownloader.ui.BrandLogoMark
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.luhui.superdownloader.ui.MediaCollectionCard
+import com.luhui.superdownloader.ui.PlatformDot
 import com.luhui.superdownloader.ui.PlatformPill
+import com.luhui.superdownloader.ui.SdSurfaceCard
 import com.luhui.superdownloader.ui.SdTheme
-import com.luhui.superdownloader.ui.StatusPill
 import com.luhui.superdownloader.ui.SuperDownloaderTheme
 import com.luhui.superdownloader.ui.TaskRowCard
 import com.luhui.superdownloader.ui.UrlPillInputBar
@@ -111,6 +138,24 @@ enum class LoginSite(
     val authOrigins: List<String>,
     val cookieDomains: List<String>,
 ) {
+    BILIBILI(
+        displayName = "哔哩哔哩 (B站)",
+        shortName = "B站",
+        loginUrl = "https://passport.bilibili.com/login",
+        platformKey = "bilibili",
+        prefersDesktopWeb = true,
+        authOrigins = listOf("https://www.bilibili.com/", "https://api.bilibili.com/"),
+        cookieDomains = listOf("bilibili.com", "b23.tv"),
+    ),
+    YOUTUBE(
+        displayName = "YouTube",
+        shortName = "YouTube",
+        loginUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
+        platformKey = "youtube",
+        prefersDesktopWeb = false,
+        authOrigins = listOf("https://www.youtube.com/", "https://accounts.google.com/"),
+        cookieDomains = listOf("youtube.com", "google.com", "googleusercontent.com"),
+    ),
     DOUYIN(
         displayName = "抖音",
         shortName = "抖音",
@@ -147,6 +192,51 @@ enum class LoginSite(
         authOrigins = listOf("https://www.instagram.com/"),
         cookieDomains = listOf("instagram.com"),
     ),
+    THREADS(
+        displayName = "Threads",
+        shortName = "Threads",
+        loginUrl = "https://www.threads.net/login",
+        platformKey = "threads",
+        prefersDesktopWeb = false,
+        authOrigins = listOf("https://www.threads.net/", "https://www.threads.com/"),
+        cookieDomains = listOf("threads.net", "threads.com"),
+    ),
+    WEIBO(
+        displayName = "微博",
+        shortName = "微博",
+        loginUrl = "https://passport.weibo.cn/signin/login",
+        platformKey = "weibo",
+        prefersDesktopWeb = false,
+        authOrigins = listOf("https://m.weibo.cn/", "https://weibo.com/", "https://weibo.cn/"),
+        cookieDomains = listOf("weibo.cn", "weibo.com", "sina.com.cn"),
+    ),
+    TIKTOK(
+        displayName = "TikTok",
+        shortName = "TikTok",
+        loginUrl = "https://www.tiktok.com/login",
+        platformKey = "tiktok",
+        prefersDesktopWeb = false,
+        authOrigins = listOf("https://www.tiktok.com/"),
+        cookieDomains = listOf("tiktok.com"),
+    ),
+    KUAISHOU(
+        displayName = "快手",
+        shortName = "快手",
+        loginUrl = "https://www.kuaishou.com/",
+        platformKey = "kuaishou",
+        prefersDesktopWeb = true,
+        authOrigins = listOf("https://www.kuaishou.com/"),
+        cookieDomains = listOf("kuaishou.com", "gifshow.com", "chenzhongtech.com"),
+    ),
+    PINTEREST(
+        displayName = "Pinterest",
+        shortName = "Pinterest",
+        loginUrl = "https://www.pinterest.com/login/",
+        platformKey = "pinterest",
+        prefersDesktopWeb = false,
+        authOrigins = listOf("https://www.pinterest.com/"),
+        cookieDomains = listOf("pinterest.com", "pin.it"),
+    ),
     REDDIT(
         displayName = "Reddit",
         shortName = "Reddit",
@@ -160,12 +250,16 @@ enum class LoginSite(
     fun isAuthenticatedCookie(name: String, value: String): Boolean {
         if (value.isEmpty()) return false
         return when (this) {
+            BILIBILI -> name == "SESSDATA"
+            YOUTUBE -> name == "SAPISID" || name == "__Secure-1PSID" || name == "__Secure-3PSID" || name == "SID"
             DOUYIN -> name == "sessionid" || name == "sessionid_ss"
-            // Xiaohongshu sets a guest `web_session` prefixed with `0300` before login;
-            // authenticated sessions use non-guest tokens (e.g. `0400...`).
             XIAOHONGSHU -> name == "web_session" && !value.startsWith("0300")
             X -> name == "auth_token"
-            INSTAGRAM -> name == "sessionid"
+            INSTAGRAM, THREADS -> name == "sessionid"
+            WEIBO -> name == "SUB"
+            TIKTOK -> name == "sessionid" || name == "sessionid_ss" || name == "sid_tt"
+            KUAISHOU -> name == "kuaishou.server.web_st" || name == "passToken" || name == "userId"
+            PINTEREST -> name == "_auth" && value == "1"
             REDDIT -> name == "reddit_session" || (name == "token_v2" && isAuthenticatedRedditToken(value))
         }
     }
@@ -191,9 +285,16 @@ enum class LoginSite(
         fun detect(input: String, error: String): LoginSite? {
             val combined = "$input $error".lowercase()
             return when {
+                combined.contains("bilibili") || combined.contains("b23.tv") || combined.contains("b站") || combined.contains("哔哩哔哩") -> BILIBILI
+                combined.contains("youtube") || combined.contains("youtu.be") -> YOUTUBE
                 combined.contains("douyin") || combined.contains("抖音") -> DOUYIN
                 combined.contains("xiaohongshu") || combined.contains("xhslink") || combined.contains("小红书") -> XIAOHONGSHU
                 combined.contains("x.com") || combined.contains("twitter.com") || combined.contains("登录 x") -> X
+                combined.contains("threads.net") || combined.contains("threads.com") || combined.contains("threads") -> THREADS
+                combined.contains("weibo") || combined.contains("微博") -> WEIBO
+                combined.contains("tiktok") -> TIKTOK
+                combined.contains("kuaishou") || combined.contains("gifshow") || combined.contains("chenzhongtech") || combined.contains("快手") -> KUAISHOU
+                combined.contains("pinterest") || combined.contains("pin.it") -> PINTEREST
                 combined.contains("reddit") -> REDDIT
                 combined.contains("instagram") || combined.contains("instagr.am") -> INSTAGRAM
                 else -> null
@@ -258,7 +359,6 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?, repository: DownloadRepository) {
         if (intent == null) return
 
-        // Handle `superdownloader://cookie-sync?...` and `superdownloader://...?url=...` deep links.
         val data = intent.data
         if (data != null && data.scheme.equals("superdownloader", ignoreCase = true)) {
             if (data.host.equals("cookie-sync", ignoreCase = true)) {
@@ -271,7 +371,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Handle verification hand-off from ShareReceiverActivity.
         val loginKey = intent.getStringExtra(EXTRA_LOGIN_SITE_KEY)
         val site = LoginSite.fromPlatformKey(loginKey)
         if (site != null) {
@@ -321,7 +420,10 @@ private fun MainScreen(
     onConsumeExternalSync: () -> Unit,
 ) {
     val c = SdTheme.colors
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showAccountsPage by remember { mutableStateOf(false) }
     var loginTarget by remember { mutableStateOf<LoginSite?>(null) }
     var pendingRetryUrl by remember { mutableStateOf<String?>(null) }
     var cookieRefreshTick by remember { mutableIntStateOf(0) }
@@ -334,6 +436,7 @@ private fun MainScreen(
     LaunchedEffect(externalLoginRequest) {
         if (externalLoginRequest != null) {
             selectedTab = 0
+            showAccountsPage = false
             pendingRetryUrl = externalLoginRequest.second
             loginTarget = externalLoginRequest.first
             onConsumeExternalLogin()
@@ -343,6 +446,7 @@ private fun MainScreen(
     LaunchedEffect(externalSyncUri) {
         if (!externalSyncUri.isNullOrBlank()) {
             loginTarget = null
+            showAccountsPage = false
             selectedTab = 1
             activeSyncUriForSettings = externalSyncUri
             onConsumeExternalSync()
@@ -367,64 +471,103 @@ private fun MainScreen(
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-    ) {
-        // Minimal editorial header with desktop-inspired segmented pill switcher
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BrandLogoMark(size = 30.dp)
-                Text(
-                    text = "SuperDownloader",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = c.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    if (showAccountsPage) {
+        BackHandler { showAccountsPage = false }
+        PlatformAccountsScreen(
+            refreshTick = cookieRefreshTick,
+            onBack = { showAccountsPage = false },
+            onSessionsMutated = { cookieRefreshTick += 1 },
+            onOpenLogin = { site ->
+                pendingRetryUrl = null
+                loginTarget = site
+            },
+        )
+        return
+    }
 
-            Surface(
-                color = c.secondary,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, c.border),
-            ) {
-                Row(
-                    modifier = Modifier.padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+    Scaffold(
+        containerColor = c.background,
+        bottomBar = {
+            Column {
+                HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+                NavigationBar(
+                    containerColor = c.background,
+                    tonalElevation = 0.dp,
                 ) {
-                    HeaderSegmentChip(
-                        label = "下载",
+                    NavigationBarItem(
                         selected = selectedTab == 0,
-                        showBadgeDot = activeDownloadCount > 0,
-                        onClick = { selectedTab = 0 },
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            selectedTab = 0
+                        },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (activeDownloadCount > 0) {
+                                        Badge(
+                                            containerColor = c.primary,
+                                            contentColor = c.primaryForeground,
+                                        ) {
+                                            Text(activeDownloadCount.toString())
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Home,
+                                    contentDescription = "下载",
+                                )
+                            }
+                        },
+                        label = { Text("下载") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = c.primary,
+                            selectedTextColor = c.primary,
+                            indicatorColor = c.primarySoft,
+                            unselectedIconColor = c.mutedForeground,
+                            unselectedTextColor = c.mutedForeground,
+                        ),
                     )
-                    HeaderSegmentChip(
-                        label = "设置",
+                    NavigationBarItem(
                         selected = selectedTab == 1,
-                        showBadgeDot = false,
-                        onClick = { selectedTab = 1 },
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            selectedTab = 1
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "设置",
+                            )
+                        },
+                        label = { Text("设置") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = c.primary,
+                            selectedTextColor = c.primary,
+                            indicatorColor = c.primarySoft,
+                            unselectedIconColor = c.mutedForeground,
+                            unselectedTextColor = c.mutedForeground,
+                        ),
                     )
                 }
             }
-        }
-
-        HorizontalDivider(color = c.border)
-
-        Box(modifier = Modifier.weight(1f)) {
+        },
+        modifier = Modifier.imePadding(),
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+        ) {
             if (selectedTab == 0) {
                 DownloadsWorkspace(
                     repository = repository,
@@ -440,49 +583,7 @@ private fun MainScreen(
                     incomingSyncUri = activeSyncUriForSettings,
                     onConsumeIncomingSyncUri = { activeSyncUriForSettings = null },
                     onSessionsMutated = { cookieRefreshTick += 1 },
-                    onOpenLogin = { site ->
-                        pendingRetryUrl = null
-                        loginTarget = site
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeaderSegmentChip(
-    label: String,
-    selected: Boolean,
-    showBadgeDot: Boolean,
-    onClick: () -> Unit,
-) {
-    val c = SdTheme.colors
-    Surface(
-        color = if (selected) c.card else c.secondary,
-        shape = RoundedCornerShape(10.dp),
-        shadowElevation = if (selected) 1.dp else 0.dp,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() },
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) c.foreground else c.mutedForeground,
-            )
-            if (showBadgeDot) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(c.primary),
+                    onOpenAccounts = { showAccountsPage = true },
                 )
             }
         }
@@ -496,6 +597,19 @@ private fun DownloadsWorkspace(
 ) {
     val c = SdTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissOnScroll = remember(focusManager, keyboardController) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+                return Offset.Zero
+            }
+        }
+    }
     val inputUrl by repository.inputUrl.collectAsState()
     val isParsing by repository.isParsing.collectAsState()
     val error by repository.parseError.collectAsState()
@@ -507,10 +621,21 @@ private fun DownloadsWorkspace(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(dismissOnScroll),
     ) {
+        item(key = "screen_title") {
+            Text(
+                text = "SuperDownloader",
+                style = MaterialTheme.typography.headlineMedium,
+                color = c.foreground,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+        }
+
         item(key = "url_bar") {
             UrlPillInputBar(
                 value = inputUrl,
@@ -531,19 +656,31 @@ private fun DownloadsWorkspace(
             item(key = "parse_error") {
                 Surface(
                     color = c.destructiveSoft,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.25f)),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            text = error!!,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = c.destructive,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = c.destructive,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(18.dp),
+                            )
+                            Text(
+                                text = error!!,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.destructive,
+                            )
+                        }
                         val verifySite = LoginSite.detect(inputUrl, error!!)
                         if (verifySite != null) {
                             Button(
@@ -552,9 +689,11 @@ private fun DownloadsWorkspace(
                                     containerColor = c.primary,
                                     contentColor = c.primaryForeground,
                                 ),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(vertical = 10.dp, horizontal = 14.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 42.dp),
                             ) {
                                 Text(
                                     text = "打开内置浏览器完成 ${verifySite.shortName} 验证并重试",
@@ -581,16 +720,20 @@ private fun DownloadsWorkspace(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(horizontal = 4.dp),
                 ) {
                     Text(
-                        text = "下载任务 (${tasks.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = c.foreground,
+                        text = "下载任务",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.mutedForeground,
                     )
-                    if (activeCount > 0) {
-                        StatusPill("$activeCount 个进行中", c.primarySoft, c.primary)
-                    }
+                    Text(
+                        text = if (activeCount > 0) "$activeCount 个进行中" else "${tasks.size} 项",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (activeCount > 0) c.primary else c.mutedForeground,
+                    )
                 }
             }
 
@@ -602,51 +745,110 @@ private fun DownloadsWorkspace(
             }
         } else if (collection == null && error == null) {
             item(key = "empty_guide") {
-                EmptyGuideCard()
+                EditorialEmptyGuide(supportedPlatforms = repository.supportedPlatforms)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorialEmptyGuide(supportedPlatforms: List<String>) {
+    val c = SdTheme.colors
+    val displayPlatforms = remember(supportedPlatforms) {
+        if (supportedPlatforms.isNotEmpty()) {
+            supportedPlatforms
+        } else {
+            listOf(
+                "bilibili", "youtube", "douyin", "xiaohongshu", "twitter",
+                "instagram", "threads", "weibo", "tiktok", "kuaishou",
+                "pinterest", "reddit", "zhihu", "direct",
+            )
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            GuideStepRow(
+                icon = Icons.Default.Share,
+                title = "系统分享菜单直下",
+                detail = "在其他 App 中点「分享 → SuperDownloader」，半屏解析保存",
+            )
+            GuideStepRow(
+                icon = Icons.Default.Add,
+                title = "分享口令一键识别",
+                detail = "复制整段口令或链接，点上方「粘贴并解析」自动提取",
+            )
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "支持平台 (${displayPlatforms.size})",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = c.mutedForeground,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                displayPlatforms.forEach { key ->
+                    platformMetaFor(key)?.let { PlatformPill(it) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun EmptyGuideCard() {
+private fun GuideStepRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+) {
     val c = SdTheme.colors
-    val supportedPlatforms = listOf("douyin", "xiaohongshu", "twitter", "instagram", "reddit", "zhihu")
-
-    Surface(
-        color = c.card,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, c.border),
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(c.primarySoft),
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = c.primary,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "两种极速下载方式",
+                text = title,
                 style = MaterialTheme.typography.titleSmall,
                 color = c.foreground,
             )
             Text(
-                text = "1. 在抖音、小红书、X 或浏览器中点「分享 → SuperDownloader」，不离开当前 App 即可半屏直下。\n2. 直接复制整段分享口令，点击上方「粘贴并解析」，自动提取链接并保存到系统相册。",
+                text = detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = c.mutedForeground,
-                lineHeight = MaterialTheme.typography.bodyMedium.lineHeight,
             )
-
-            HorizontalDivider(color = c.border)
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            ) {
-                supportedPlatforms.forEach { key ->
-                    platformMetaFor(key)?.let { PlatformPill(it) }
-                }
-            }
         }
     }
 }
@@ -658,14 +860,26 @@ private fun SettingsWorkspace(
     incomingSyncUri: String?,
     onConsumeIncomingSyncUri: () -> Unit,
     onSessionsMutated: () -> Unit,
-    onOpenLogin: (LoginSite) -> Unit,
+    onOpenAccounts: () -> Unit,
 ) {
     val c = SdTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissOnScroll = remember(focusManager, keyboardController) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+                return Offset.Zero
+            }
+        }
+    }
     val proxy by repository.proxy.collectAsState()
+    val cnDirectEnabled by repository.cnDirectEnabled.collectAsState()
     val coroutineScope = rememberCoroutineScope()
-    var sitePendingClear by remember { mutableStateOf<LoginSite?>(null) }
-    var showClearAllConfirm by remember { mutableStateOf(false) }
     var isSyncingDesktop by remember { mutableStateOf(false) }
     var syncNotice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showPasteSyncDialog by remember { mutableStateOf(false) }
@@ -704,164 +918,472 @@ private fun SettingsWorkspace(
         }
     }
 
-    val sessionStates = remember(refreshTick) {
-        LoginSite.entries.associateWith { it.hasAuthenticatedSession() }
+    val loggedInCount = remember(refreshTick) {
+        LoginSite.entries.count { it.hasAuthenticatedSession() }
     }
-    val hasAnySession = sessionStates.values.any { it }
 
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(dismissOnScroll),
     ) {
-        item(key = "desktop_sync_section") {
+        item(key = "settings_title") {
+            Text(
+                text = "设置",
+                style = MaterialTheme.typography.headlineMedium,
+                color = c.foreground,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+        }
+
+        item(key = "accounts_and_sync") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "桌面端一键同步",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "账号与同步",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = c.mutedForeground,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                Surface(
-                    color = c.card,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, c.border),
+
+                SdSurfaceCard(
+                    radius = 16.dp,
+                    elevated = false,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "扫码同步桌面登录态",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = c.foreground,
-                        )
-                        Text(
-                            text = "在电脑端打开「设置 → 网络与登录 → 手机端同步」生成二维码，手机扫码即可通过局域网端到端加密同步全部已登录平台会话，免重复登录。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.mutedForeground,
-                            lineHeight = MaterialTheme.typography.bodyMedium.lineHeight,
-                        )
-
+                    Column {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenAccounts() }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                         ) {
-                            Button(
-                                onClick = {
-                                    val options = ScanOptions().apply {
-                                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                        setPrompt("扫描桌面端 SuperDownloader 同步二维码")
-                                        setBeepEnabled(false)
-                                        setOrientationLocked(false)
-                                    }
-                                    qrScannerLauncher.launch(options)
-                                },
-                                enabled = !isSyncingDesktop,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = c.primary,
-                                    contentColor = c.primaryForeground,
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(vertical = 10.dp, horizontal = 14.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                if (isSyncingDesktop) {
-                                    CircularProgressIndicator(
-                                        color = c.primaryForeground,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                } else {
-                                    Text(
-                                        text = "扫码同步",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                color = c.muted,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, c.border),
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !isSyncingDesktop) {
-                                        val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val text = clip?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-                                        if (CookieSyncClient.isCookieSyncUri(text)) {
-                                            runDesktopSync(text!!)
-                                        } else {
-                                            manualSyncUriInput = text.orEmpty()
-                                            showPasteSyncDialog = true
-                                        }
-                                    },
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(c.primarySoft),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                                ) {
-                                    Text(
-                                        text = "粘贴链接",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = c.foreground,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = c.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
-                        }
 
-                        syncNotice?.let { (isSuccess, message) ->
-                            Surface(
-                                color = if (isSuccess) c.successSoft else c.destructiveSoft,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSuccess) c.success else c.destructive,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    text = "平台登录态",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = c.foreground,
                                 )
+                                Text(
+                                    text = if (loggedInCount > 0) {
+                                        "已登录 $loggedInCount / ${LoginSite.entries.size} 个平台"
+                                    } else {
+                                        "支持 ${LoginSite.entries.size} 个平台内置浏览器登录"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.mutedForeground,
+                                )
+                            }
+
+                            if (loggedInCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(c.success),
+                                )
+                            }
+
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = c.mutedForeground.copy(alpha = 0.7f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = c.hairline,
+                            modifier = Modifier.padding(start = 60.dp),
+                        )
+
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "扫码同步桌面登录态",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = c.foreground,
+                                )
+                                Text(
+                                    text = "同一 Wi-Fi 下加密同步电脑端已登录会话",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.mutedForeground,
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val options = ScanOptions().apply {
+                                            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                            setPrompt("扫描桌面端 SuperDownloader 同步二维码")
+                                            setBeepEnabled(false)
+                                            setOrientationLocked(false)
+                                        }
+                                        qrScannerLauncher.launch(options)
+                                    },
+                                    enabled = !isSyncingDesktop,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = c.primary,
+                                        contentColor = c.primaryForeground,
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp),
+                                ) {
+                                    if (isSyncingDesktop) {
+                                        CircularProgressIndicator(
+                                            color = c.primaryForeground,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "扫码同步",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    color = c.muted,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !isSyncingDesktop) {
+                                            val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val text = clip?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                            if (CookieSyncClient.isCookieSyncUri(text)) {
+                                                runDesktopSync(text!!)
+                                            } else {
+                                                manualSyncUriInput = text.orEmpty()
+                                                showPasteSyncDialog = true
+                                            }
+                                        },
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    ) {
+                                        Text(
+                                            text = "粘贴链接",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = c.foreground,
+                                        )
+                                    }
+                                }
+                            }
+
+                            syncNotice?.let { (isSuccess, message) ->
+                                Surface(
+                                    color = if (isSuccess) c.successSoft else c.destructiveSoft,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSuccess) c.success else c.destructive,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        item(key = "accounts_section") {
+
+        item(key = "network_section") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                Text(
+                    text = "网络与路由",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.mutedForeground,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+
+                SdSurfaceCard(
+                    radius = 16.dp,
+                    elevated = false,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = "平台会话与登录",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = c.mutedForeground,
-                    )
-                    if (hasAnySession) {
-                        Text(
-                            text = "清除全部",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = c.destructive,
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { showClearAllConfirm = true }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "国内平台直连",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = c.foreground,
+                                )
+                                Text(
+                                    text = "B站、抖音、小红书、微博、快手自动绕过代理",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.mutedForeground,
+                                )
+                            }
+                            Switch(
+                                checked = cnDirectEnabled,
+                                onCheckedChange = { repository.setCnDirectEnabled(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = c.primaryForeground,
+                                    checkedTrackColor = c.primary,
+                                ),
+                            )
+                        }
+
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = c.hairline,
+                            modifier = Modifier.padding(start = 16.dp),
                         )
+
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Text(
+                                text = "HTTP / SOCKS5 代理地址",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = c.foreground,
+                            )
+                            Surface(
+                                color = c.muted,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (proxy.isEmpty()) {
+                                            Text(
+                                                text = "留空则直连，如 http://127.0.0.1:7890",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = c.mutedForeground.copy(alpha = 0.75f),
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = proxy,
+                                            onValueChange = { repository.setProxy(it) },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.foreground),
+                                            cursorBrush = SolidColor(c.primary),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Uri,
+                                                imeAction = ImeAction.Done,
+                                            ),
+                                            keyboardActions = KeyboardActions(
+                                                onDone = {
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                },
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    if (proxy.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.Default.Clear,
+                                            contentDescription = "清空",
+                                            tint = c.mutedForeground,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clickable { repository.setProxy("") },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                Surface(
-                    color = c.card,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, c.border),
+            }
+        }
+
+        item(key = "engine_footer") {
+            Text(
+                text = "Rust sd-core 本地解析引擎 · 零外部服务器依赖",
+                style = MaterialTheme.typography.labelSmall,
+                color = c.mutedForeground.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (showPasteSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasteSyncDialog = false },
+            title = { Text("粘贴桌面端同步链接") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "请粘贴从桌面端复制的 superdownloader://cookie-sync?... 链接：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.mutedForeground,
+                    )
+                    Surface(
+                        color = c.muted,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                            if (manualSyncUriInput.isEmpty()) {
+                                Text(
+                                    text = "superdownloader://cookie-sync?...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.mutedForeground,
+                                )
+                            }
+                            BasicTextField(
+                                value = manualSyncUriInput,
+                                onValueChange = { manualSyncUriInput = it },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(color = c.foreground),
+                                cursorBrush = SolidColor(c.primary),
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = manualSyncUriInput.trim()
+                        showPasteSyncDialog = false
+                        if (trimmed.isNotEmpty()) {
+                            runDesktopSync(trimmed)
+                        }
+                    },
+                ) {
+                    Text("立即同步", color = c.primary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteSyncDialog = false }) {
+                    Text("取消", color = c.mutedForeground)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PlatformAccountsScreen(
+    refreshTick: Int,
+    onBack: () -> Unit,
+    onSessionsMutated: () -> Unit,
+    onOpenLogin: (LoginSite) -> Unit,
+) {
+    val c = SdTheme.colors
+    val coroutineScope = rememberCoroutineScope()
+    var sitePendingClear by remember { mutableStateOf<LoginSite?>(null) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+
+    val sessionStates = remember(refreshTick) {
+        LoginSite.entries.associateWith { it.hasAuthenticatedSession() }
+    }
+    val hasAnySession = sessionStates.values.any { it }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(c.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = c.foreground,
+                    )
+                }
+                Text(
+                    text = "平台登录态",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.foreground,
+                )
+            }
+
+            if (hasAnySession) {
+                TextButton(onClick = { showClearAllConfirm = true }) {
+                    Text(
+                        text = "清除全部",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.destructive,
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "accounts_list") {
+                SdSurfaceCard(
+                    radius = 16.dp,
+                    elevated = false,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {
@@ -869,36 +1391,52 @@ private fun SettingsWorkspace(
                             val hasSession = sessionStates[site] == true
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .clickable { onOpenLogin(site) }
-                                        .padding(vertical = 14.dp),
+                                        .padding(vertical = 15.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        platformMetaFor(site.platformKey)?.let { PlatformPill(it) }
-                                        Text(
-                                            text = site.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = c.foreground,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    platformMetaFor(site.platformKey)?.let { PlatformDot(it, size = 8.dp) }
+                                    Text(
+                                        text = site.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = c.foreground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     if (hasSession) {
-                                        StatusPill("已有会话", c.successSoft, c.success)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(c.success),
+                                            )
+                                            Text(
+                                                text = "已登录",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = c.success,
+                                            )
+                                        }
                                     } else {
-                                        StatusPill("登录 / 验证", c.muted, c.mutedForeground)
+                                        Text(
+                                            text = "登录",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = c.mutedForeground,
+                                        )
                                     }
                                 }
 
@@ -915,95 +1453,37 @@ private fun SettingsWorkspace(
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Medium,
                                             color = c.destructive,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                         )
                                     }
                                 } else {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                         contentDescription = null,
-                                        tint = c.mutedForeground,
+                                        tint = c.mutedForeground.copy(alpha = 0.65f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
                             if (index < LoginSite.entries.lastIndex) {
                                 HorizontalDivider(
-                                    color = c.border,
-                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = c.hairline,
+                                    modifier = Modifier.padding(start = 36.dp),
                                 )
                             }
                         }
                     }
                 }
             }
-        }
 
-        item(key = "proxy_section") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "accounts_hint") {
                 Text(
-                    text = "网络代理",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "点击任意平台可打开内置浏览器登录或完成人机验证，Cookie 仅保存在本机。",
+                    style = MaterialTheme.typography.bodySmall,
                     color = c.mutedForeground,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                Surface(
-                    color = c.card,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, c.border),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = null,
-                                tint = c.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "HTTP / SOCKS5 代理地址",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = c.foreground,
-                            )
-                        }
-                        Surface(
-                            color = c.muted,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, c.border),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
-                                if (proxy.isEmpty()) {
-                                    Text(
-                                        text = "留空则直连，例如 http://127.0.0.1:7890",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.mutedForeground,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = proxy,
-                                    onValueChange = { repository.setProxy(it) },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.foreground),
-                                    cursorBrush = SolidColor(c.primary),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                        Text(
-                            text = "核心引擎由 Rust sd-core 驱动 · 100% 本地解析 · 零外部依赖",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.mutedForeground,
-                        )
-                    }
-                }
             }
         }
     }
@@ -1054,64 +1534,6 @@ private fun SettingsWorkspace(
             },
             dismissButton = {
                 TextButton(onClick = { showClearAllConfirm = false }) {
-                    Text("取消", color = c.mutedForeground)
-                }
-            },
-        )
-    }
-
-    if (showPasteSyncDialog) {
-        AlertDialog(
-            onDismissRequest = { showPasteSyncDialog = false },
-            title = { Text("粘贴桌面端同步链接") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "请粘贴从桌面端复制的 superdownloader://cookie-sync?... 链接：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.mutedForeground,
-                    )
-                    Surface(
-                        color = c.muted,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, c.border),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
-                            if (manualSyncUriInput.isEmpty()) {
-                                Text(
-                                    text = "superdownloader://cookie-sync?...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = c.mutedForeground,
-                                )
-                            }
-                            BasicTextField(
-                                value = manualSyncUriInput,
-                                onValueChange = { manualSyncUriInput = it },
-                                textStyle = MaterialTheme.typography.bodySmall.copy(color = c.foreground),
-                                cursorBrush = SolidColor(c.primary),
-                                maxLines = 3,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = manualSyncUriInput.trim()
-                        showPasteSyncDialog = false
-                        if (trimmed.isNotEmpty()) {
-                            runDesktopSync(trimmed)
-                        }
-                    },
-                ) {
-                    Text("立即同步", color = c.primary, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPasteSyncDialog = false }) {
                     Text("取消", color = c.mutedForeground)
                 }
             },
@@ -1301,7 +1723,7 @@ private fun WebLoginScreen(site: LoginSite, onDone: () -> Unit) {
         }
 
         Box(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = c.border)
+            HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
             if (isLoading) {
                 LinearProgressIndicator(
                     color = c.primary,
@@ -1328,8 +1750,6 @@ private fun WebLoginScreen(site: LoginSite, onDone: () -> Unit) {
                     ): Boolean {
                         val scheme = request?.url?.scheme?.lowercase() ?: return false
                         if (scheme !in AndroidPlatformBridge.ALLOWED_WEB_SCHEMES) {
-                            // If a freshly opened OAuth/blank popup immediately tries to launch an
-                            // external app scheme, close it so it does not leave a blank overlay.
                             if (view != null && view !== primaryWebViewRef && view.url.isNullOrBlank()) {
                                 closePopup(view)
                             }

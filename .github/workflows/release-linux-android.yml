@@ -1,0 +1,172 @@
+name: Release Linux, Android & Extensions
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux:
+    name: Build Linux desktop (.deb & AppImage)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Tauri Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: desktop-release-linux
+          save-if: false
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Linux bundles
+        run: npx tauri build --bundles deb,appimage
+
+      - name: Upload Linux release assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          assets=(
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+          )
+          if [[ "${#assets[@]}" -gt 0 ]]; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber || true
+          fi
+
+  release-android:
+    name: Build Android APK (16KB page-aligned arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 27
+        run: |
+          yes | sdkmanager --install "ndk;27.2.12479018" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Build 16KB page-aligned sd-ffi Android core
+        run: TARGETS="arm64-v8a" PROFILE="release" bash scripts/build-android-core.sh
+
+      - name: Build Android APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$PWD/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
+
+      - name: Upload Android APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p release-assets/android
+          if [[ -f mobile/android/app/build/outputs/apk/release/app-release.apk ]]; then
+            cp mobile/android/app/build/outputs/apk/release/app-release.apk \
+              "release-assets/android/SuperDownloader_${version}_android-arm64.apk"
+          elif [[ -f mobile/android/app/build/outputs/apk/debug/app-debug.apk ]]; then
+            cp mobile/android/app/build/outputs/apk/debug/app-debug.apk \
+              "release-assets/android/SuperDownloader_${version}_android-arm64-debug.apk"
+          fi
+          shopt -s nullglob
+          assets=(release-assets/android/*.apk)
+          if [[ "${#assets[@]}" -gt 0 ]]; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber || true
+          fi
+
+  release-extensions:
+    name: Package Browser Extensions (Chrome / Edge / Firefox / Safari)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build multi-browser extension bundles
+        run: node scripts/build-extensions.mjs --store
+
+      - name: Upload extension bundles to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          assets=(dist/extensions/*.zip)
+          if [[ "${#assets[@]}" -gt 0 ]]; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber || true
+          fi

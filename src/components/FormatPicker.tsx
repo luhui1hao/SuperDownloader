@@ -37,6 +37,7 @@ import {
 } from "@/lib/mediaOptions";
 import { formatBytes, cn } from "@/lib/utils";
 import { PlaylistItemPicker } from "./PlaylistItemPicker";
+import { VisualClipBar } from "./VisualClipBar";
 
 type OutputMode = "video" | "mp4" | "audio";
 
@@ -636,10 +637,61 @@ export function FormatPicker() {
               <Sparkles size={11} />
               跳过广告 (SponsorBlock)
             </button>
+
+            <button
+              type="button"
+              aria-pressed={Boolean(downloadOptions.archive_markdown)}
+              title="下载完成后自动生成包含标题、来源链接与本地媒体引用的 Markdown 归档文件"
+              onClick={() =>
+                setDownloadOptions({
+                  archive_markdown: !downloadOptions.archive_markdown,
+                })
+              }
+              className={cn(
+                "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+                downloadOptions.archive_markdown
+                  ? "border-primary bg-primary/10 font-medium text-primary"
+                  : "border-border/80 bg-card text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Markdown 归档
+            </button>
+
+            {/bilibili\.com|b23\.tv/i.test(videoInfo.webpage_url) && (
+              <button
+                type="button"
+                aria-pressed={Boolean(downloadOptions.download_danmaku)}
+                title="同步拉取 B 站弹幕并转换为同目录 .ass 字幕文件"
+                onClick={() =>
+                  setDownloadOptions({
+                    download_danmaku: !downloadOptions.download_danmaku,
+                  })
+                }
+                className={cn(
+                  "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+                  downloadOptions.download_danmaku
+                    ? "border-primary bg-primary/10 font-medium text-primary"
+                    : "border-border/80 bg-card text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Subtitles size={11} />
+                弹幕转 ASS
+              </button>
+            )}
           </div>
 
           {showClipInputs && (
             <div className="space-y-1.5">
+              {videoInfo.duration != null && videoInfo.duration > 1 && (
+                <VisualClipBar
+                  duration={videoInfo.duration}
+                  clipStart={clipStart}
+                  clipEnd={clipEnd}
+                  onChange={(start, end) =>
+                    setDownloadOptions({ clip_start: start, clip_end: end })
+                  }
+                />
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] text-muted-foreground">时间段</span>
                 <input

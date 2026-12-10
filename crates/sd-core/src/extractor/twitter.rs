@@ -496,6 +496,7 @@ fn parse_webview_fallback(
         thumbnail,
         current_index: parsed.selected_index,
         items,
+        ..Default::default()
     })
 }
 
@@ -696,6 +697,7 @@ fn build_collection_from_media(
         thumbnail,
         current_index: selected_index.filter(|&idx| (idx as usize) <= items.len()),
         items,
+        ..Default::default()
     })
 }
 

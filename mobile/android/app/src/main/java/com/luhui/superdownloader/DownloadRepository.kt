@@ -49,6 +49,7 @@ class DownloadRepository private constructor(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = appContext.getSharedPreferences("super_downloader", Context.MODE_PRIVATE)
     private val client = SdClient(AndroidPlatformBridge(appContext))
+    val supportedPlatforms: List<String> = client.supportedPlatforms()
     private val lastNotificationAtMs = AtomicLong(0L)
 
     private val _inputUrl = MutableStateFlow("")
@@ -69,10 +70,136 @@ class DownloadRepository private constructor(private val appContext: Context) {
     private val _proxy = MutableStateFlow(prefs.getString("proxy", "") ?: "")
     val proxy: StateFlow<String> = _proxy.asStateFlow()
 
+    private val _cnDirectEnabled = MutableStateFlow(prefs.getBoolean("cn_direct_proxy", true))
+    val cnDirectEnabled: StateFlow<Boolean> = _cnDirectEnabled.asStateFlow()
+
+    private val _pairedDesktop = MutableStateFlow<RemoteDesktopEndpoint?>(loadSavedDesktop())
+    val pairedDesktop: StateFlow<RemoteDesktopEndpoint?> = _pairedDesktop.asStateFlow()
+
+    private val historyFile = File(appContext.filesDir, "download_history.json")
+
     init {
+        loadPersistedHistory()
         val initialProxy = _proxy.value
-        if (initialProxy.isNotBlank()) {
-            scope.launch { client.setProxy(initialProxy.trim()) }
+        scope.launch {
+            if (initialProxy.isNotBlank()) {
+                client.setProxy(initialProxy.trim())
+            }
+            if (_cnDirectEnabled.value) {
+                client.setProxyRules(client.builtinCnDirectRules())
+            }
+        }
+    }
+
+    fun setCnDirectEnabled(enabled: Boolean) {
+        _cnDirectEnabled.value = enabled
+        prefs.edit().putBoolean("cn_direct_proxy", enabled).apply()
+        scope.launch {
+            if (enabled) {
+                client.setProxyRules(client.builtinCnDirectRules())
+            } else {
+                client.setProxyRules(emptyList())
+            }
+        }
+    }
+
+    fun pairDesktopEndpoint(uri: String): Boolean {
+        val endpoint = LanCollabClient.parseRemotePushUri(uri) ?: return false
+        _pairedDesktop.value = endpoint
+        prefs.edit()
+            .putString("desktop_host", endpoint.host)
+            .putInt("desktop_port", endpoint.port)
+            .putString("desktop_token", endpoint.token)
+            .apply()
+        return true
+    }
+
+    suspend fun pushToPairedDesktop(url: String, mode: String = "media"): Result<Unit> {
+        val endpoint = _pairedDesktop.value
+            ?: return Result.failure(IllegalStateException("尚未扫码配对桌面端"))
+        return LanCollabClient.pushUrlToDesktop(endpoint, url, mode)
+    }
+
+    fun removeTask(taskId: String) {
+        _tasks.update { list -> list.filterNot { it.id == taskId } }
+        persistHistory()
+    }
+
+    fun clearCompletedHistory() {
+        _tasks.update { list ->
+            list.filter { it.state is TaskUiState.Downloading || it.state is TaskUiState.Saving }
+        }
+        persistHistory()
+    }
+
+    private fun loadSavedDesktop(): RemoteDesktopEndpoint? {
+        val host = prefs.getString("desktop_host", null) ?: return null
+        val port = prefs.getInt("desktop_port", 0)
+        val token = prefs.getString("desktop_token", null) ?: return null
+        if (host.isBlank() || port <= 0 || token.isBlank()) return null
+        return RemoteDesktopEndpoint(host, port, token)
+    }
+
+    private fun loadPersistedHistory() {
+        runCatching {
+            if (!historyFile.isFile) return
+            val arr = org.json.JSONArray(historyFile.readText())
+            val restored = mutableListOf<AndroidDownloadTask>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val kind = runCatching {
+                    FfiMediaKind.valueOf(obj.optString("kind", "VIDEO"))
+                }.getOrDefault(FfiMediaKind.VIDEO)
+                val stateStr = obj.optString("state", "completed")
+                val state = when (stateStr) {
+                    "completed" -> TaskUiState.Completed
+                    "cancelled" -> TaskUiState.Cancelled
+                    else -> TaskUiState.Failed(obj.optString("error", "已中断"))
+                }
+                restored += AndroidDownloadTask(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    title = obj.optString("title", "未命名"),
+                    platform = obj.optString("platform", "direct"),
+                    kind = kind,
+                    downloadedBytes = obj.optLong("downloadedBytes", 0),
+                    totalBytes = obj.optLong("totalBytes", 0),
+                    state = state,
+                )
+            }
+            if (restored.isNotEmpty()) {
+                _tasks.value = restored
+            }
+        }
+    }
+
+    private fun persistHistory() {
+        scope.launch {
+            runCatching {
+                val arr = org.json.JSONArray()
+                _tasks.value
+                    .filter { it.state !is TaskUiState.Downloading && it.state !is TaskUiState.Saving }
+                    .take(200)
+                    .forEach { task ->
+                        val (stateStr, err) = when (val s = task.state) {
+                            TaskUiState.Completed -> "completed" to ""
+                            TaskUiState.Cancelled -> "cancelled" to ""
+                            is TaskUiState.Failed -> "failed" to s.reason
+                            else -> "cancelled" to ""
+                        }
+                        arr.put(
+                            org.json.JSONObject()
+                                .put("id", task.id)
+                                .put("title", task.title)
+                                .put("platform", task.platform)
+                                .put("kind", task.kind.name)
+                                .put("downloadedBytes", task.downloadedBytes)
+                                .put("totalBytes", task.totalBytes)
+                                .put("state", stateStr)
+                                .put("error", err)
+                        )
+                    }
+                historyFile.writeText(arr.toString())
+            }
         }
     }
 
@@ -167,16 +294,25 @@ class DownloadRepository private constructor(private val appContext: Context) {
             }
 
             try {
-                client.downloadStream(taskId, stream, tempFile.absolutePath, listener)
+                client.downloadStreamResumable(taskId, stream, tempFile.absolutePath, listener)
                 updateTaskState(taskId, TaskUiState.Saving)
 
-                MediaStoreSaver.saveToGallery(
-                    context = appContext,
-                    sourceFile = tempFile,
-                    displayName = safeTitle,
-                    ext = stream.ext,
-                    isVideo = item.kind == FfiMediaKind.VIDEO,
-                )
+                if (item.kind == FfiMediaKind.AUDIO) {
+                    MediaStoreSaver.saveAudioToMusic(
+                        context = appContext,
+                        sourceFile = tempFile,
+                        displayName = safeTitle,
+                        ext = stream.ext,
+                    )
+                } else {
+                    MediaStoreSaver.saveToGallery(
+                        context = appContext,
+                        sourceFile = tempFile,
+                        displayName = safeTitle,
+                        ext = stream.ext,
+                        isVideo = item.kind == FfiMediaKind.VIDEO,
+                    )
+                }
 
                 // If Live Photo includes a companion motion video, save it alongside as MP4.
                 val liveVideoUrl = item.livePhotoVideoUrl
@@ -255,6 +391,9 @@ class DownloadRepository private constructor(private val appContext: Context) {
     private fun updateTaskState(taskId: String, state: TaskUiState) {
         _tasks.update { list ->
             list.map { if (it.id == taskId) it.copy(state = state) else it }
+        }
+        if (state !is TaskUiState.Downloading && state !is TaskUiState.Saving) {
+            persistHistory()
         }
     }
 

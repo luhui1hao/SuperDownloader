@@ -9,6 +9,11 @@ const REDDIT_COOKIE_FILE_NAME: &str = "reddit-browser-cookies.txt";
 const BILIBILI_COOKIE_FILE_NAME: &str = "bilibili-browser-cookies.txt";
 const DOUYIN_COOKIE_FILE_NAME: &str = "douyin-browser-cookies.txt";
 const XIAOHONGSHU_COOKIE_FILE_NAME: &str = "xiaohongshu-browser-cookies.txt";
+const THREADS_COOKIE_FILE_NAME: &str = "threads-browser-cookies.txt";
+const WEIBO_COOKIE_FILE_NAME: &str = "weibo-browser-cookies.txt";
+const TIKTOK_COOKIE_FILE_NAME: &str = "tiktok-browser-cookies.txt";
+const KUAISHOU_COOKIE_FILE_NAME: &str = "kuaishou-browser-cookies.txt";
+const PINTEREST_COOKIE_FILE_NAME: &str = "pinterest-browser-cookies.txt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CookieSite {
@@ -19,6 +24,11 @@ pub enum CookieSite {
     Bilibili,
     Douyin,
     Xiaohongshu,
+    Threads,
+    Weibo,
+    TikTok,
+    Kuaishou,
+    Pinterest,
 }
 
 impl CookieSite {
@@ -31,6 +41,11 @@ impl CookieSite {
             "bilibiliCookies" => Some(Self::Bilibili),
             "douyinCookies" => Some(Self::Douyin),
             "xiaohongshuCookies" => Some(Self::Xiaohongshu),
+            "threadsCookies" => Some(Self::Threads),
+            "weiboCookies" => Some(Self::Weibo),
+            "tiktokCookies" => Some(Self::TikTok),
+            "kuaishouCookies" => Some(Self::Kuaishou),
+            "pinterestCookies" => Some(Self::Pinterest),
             _ => None,
         }
     }
@@ -57,6 +72,16 @@ impl CookieSite {
             Some(Self::Douyin)
         } else if matches_any(&["xiaohongshu.com", "xhslink.com", "xhslink.cn"]) {
             Some(Self::Xiaohongshu)
+        } else if matches_any(&["threads.net", "threads.com"]) {
+            Some(Self::Threads)
+        } else if matches_any(&["weibo.com", "weibo.cn"]) {
+            Some(Self::Weibo)
+        } else if matches_any(&["tiktok.com"]) {
+            Some(Self::TikTok)
+        } else if matches_any(&["kuaishou.com", "gifshow.com", "chenzhongtech.com"]) {
+            Some(Self::Kuaishou)
+        } else if matches_any(&["pinterest.com", "pin.it"]) {
+            Some(Self::Pinterest)
         } else {
             None
         }
@@ -71,6 +96,11 @@ impl CookieSite {
             Self::Bilibili => BILIBILI_COOKIE_FILE_NAME,
             Self::Douyin => DOUYIN_COOKIE_FILE_NAME,
             Self::Xiaohongshu => XIAOHONGSHU_COOKIE_FILE_NAME,
+            Self::Threads => THREADS_COOKIE_FILE_NAME,
+            Self::Weibo => WEIBO_COOKIE_FILE_NAME,
+            Self::TikTok => TIKTOK_COOKIE_FILE_NAME,
+            Self::Kuaishou => KUAISHOU_COOKIE_FILE_NAME,
+            Self::Pinterest => PINTEREST_COOKIE_FILE_NAME,
         }
     }
 
@@ -84,6 +114,11 @@ impl CookieSite {
             Self::Bilibili => &["bilibili.com"],
             Self::Douyin => &["douyin.com", "iesdouyin.com"],
             Self::Xiaohongshu => &["xiaohongshu.com"],
+            Self::Threads => &["threads.net", "threads.com"],
+            Self::Weibo => &["weibo.com", "weibo.cn", "sina.com.cn"],
+            Self::TikTok => &["tiktok.com"],
+            Self::Kuaishou => &["kuaishou.com", "gifshow.com", "chenzhongtech.com"],
+            Self::Pinterest => &["pinterest.com"],
         };
         bases
             .iter()
@@ -142,6 +177,54 @@ impl CookieSite {
                     | "webBuild"
                     | "abRequestId"
                     | "unread"
+            ),
+            Self::Threads => matches!(
+                name,
+                "sessionid" | "ds_user_id" | "csrftoken" | "ig_did" | "mid" | "rur" | "datr"
+            ),
+            Self::Weibo => matches!(
+                name,
+                "SUB"
+                    | "SUBP"
+                    | "SSOLoginState"
+                    | "ALF"
+                    | "SCF"
+                    | "XSRF-TOKEN"
+                    | "WBPSESS"
+                    | "MLOGIN"
+                    | "_T_WM"
+                    | "M_WEIBOCN_PARAMS"
+            ),
+            Self::TikTok => matches!(
+                name,
+                "sessionid"
+                    | "sessionid_ss"
+                    | "sid_tt"
+                    | "sid_guard"
+                    | "uid_tt"
+                    | "uid_tt_ss"
+                    | "tt_csrf_token"
+                    | "ttwid"
+                    | "msToken"
+                    | "odin_tt"
+                    | "passport_csrf_token"
+                    | "s_v_web_id"
+            ),
+            Self::Kuaishou => matches!(
+                name,
+                "kuaishou.server.web_st"
+                    | "kuaishou.server.web_ph"
+                    | "passToken"
+                    | "userId"
+                    | "did"
+                    | "didv"
+                    | "kpf"
+                    | "kpn"
+                    | "clientid"
+            ),
+            Self::Pinterest => matches!(
+                name,
+                "_pinterest_sess" | "_auth" | "csrftoken" | "_routing_id"
             ),
             Self::YouTube => matches!(
                 name,
@@ -228,6 +311,27 @@ fn has_active_cookie(site: CookieSite, content: &str, now: u64, cookie_name: &st
     })
 }
 
+fn has_active_cookie_value(
+    site: CookieSite,
+    content: &str,
+    now: u64,
+    cookie_name: &str,
+    expected_value: &str,
+) -> bool {
+    content.lines().any(|line| {
+        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        let fields: Vec<_> = line.split('\t').collect();
+        !line.starts_with('#')
+            && fields.len() == 7
+            && site.accepts_domain(fields[0])
+            && fields[5] == cookie_name
+            && fields[6].trim() == expected_value
+            && fields[4]
+                .parse::<u64>()
+                .is_ok_and(|expiration| expiration == 0 || expiration > now)
+    })
+}
+
 fn cookie_text_is_usable(site: CookieSite, content: &str, now: u64) -> bool {
     if !content.starts_with("# Netscape HTTP Cookie File") {
         return false;
@@ -239,7 +343,9 @@ fn cookie_text_is_usable(site: CookieSite, content: &str, now: u64) -> bool {
             has_active_cookie(site, content, now, "auth_token")
                 && has_active_cookie(site, content, now, "ct0")
         }
-        CookieSite::Instagram => has_active_cookie(site, content, now, "sessionid"),
+        CookieSite::Instagram | CookieSite::Threads => {
+            has_active_cookie(site, content, now, "sessionid")
+        }
         CookieSite::Bilibili => has_active_cookie(site, content, now, "SESSDATA"),
         CookieSite::Douyin => {
             has_active_cookie(site, content, now, "sessionid")
@@ -251,6 +357,21 @@ fn cookie_text_is_usable(site: CookieSite, content: &str, now: u64) -> bool {
             has_active_cookie(site, content, now, "web_session")
                 || (has_active_cookie(site, content, now, "a1")
                     && has_active_cookie(site, content, now, "webId"))
+        }
+        CookieSite::Weibo => has_active_cookie(site, content, now, "SUB"),
+        CookieSite::TikTok => {
+            has_active_cookie(site, content, now, "sessionid")
+                || has_active_cookie(site, content, now, "sessionid_ss")
+                || has_active_cookie(site, content, now, "sid_tt")
+        }
+        CookieSite::Kuaishou => {
+            has_active_cookie(site, content, now, "kuaishou.server.web_st")
+                || has_active_cookie(site, content, now, "passToken")
+                || has_active_cookie(site, content, now, "userId")
+        }
+        CookieSite::Pinterest => {
+            has_active_cookie_value(site, content, now, "_auth", "1")
+                && has_active_cookie(site, content, now, "_pinterest_sess")
         }
         CookieSite::YouTube | CookieSite::Reddit => content.lines().any(|line| {
             let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
@@ -479,6 +600,133 @@ mod tests {
         assert!(!cookie_text_is_usable(
             xhs,
             &format!("{header}.xiaohongshu.com\tTRUE\t/\tTRUE\t200\ta1\tval\n"),
+            100
+        ));
+    }
+
+    #[test]
+    fn extended_social_sites_validate_domains_and_required_session_cookies() {
+        let header = "# Netscape HTTP Cookie File\n";
+
+        let threads = CookieSite::from_request_kind("threadsCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.threads.net/@user/post/abc"),
+            Some(threads)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://www.threads.com/@user/post/abc"),
+            Some(threads)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://threads.net.evil.example/post/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            threads,
+            &format!("{header}#HttpOnly_.threads.net\tTRUE\t/\tTRUE\t200\tsessionid\tval\n"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            threads,
+            &format!("{header}.threads.net\tTRUE\t/\tTRUE\t200\tcsrftoken\tval\n"),
+            100
+        ));
+
+        let weibo = CookieSite::from_request_kind("weiboCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://weibo.com/123456/AbCdEf"),
+            Some(weibo)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://m.weibo.cn/detail/123456"),
+            Some(weibo)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://weibo.com.evil.example/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            weibo,
+            &format!("{header}#HttpOnly_.weibo.com\tTRUE\t/\tTRUE\t200\tSUB\tsub_val\n"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            weibo,
+            &format!("{header}.weibo.com\tTRUE\t/\tTRUE\t200\tSUBP\tsubp_val\n"),
+            100
+        ));
+
+        let tiktok = CookieSite::from_request_kind("tiktokCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.tiktok.com/@user/video/123"),
+            Some(tiktok)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://tiktok.com.evil.example/video/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            tiktok,
+            &format!("{header}#HttpOnly_.tiktok.com\tTRUE\t/\tTRUE\t200\tsessionid\tval\n"),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            tiktok,
+            &format!("{header}.tiktok.com\tTRUE\t/\tTRUE\t200\tttwid\tval\n"),
+            100
+        ));
+
+        let kuaishou = CookieSite::from_request_kind("kuaishouCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.kuaishou.com/short-video/abc"),
+            Some(kuaishou)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://v.kuaishou.com/abc"),
+            Some(kuaishou)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://kuaishou.com.evil.example/abc"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            kuaishou,
+            &format!(
+                "{header}#HttpOnly_.kuaishou.com\tTRUE\t/\tTRUE\t200\tkuaishou.server.web_st\tval\n"
+            ),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            kuaishou,
+            &format!("{header}.kuaishou.com\tTRUE\t/\tTRUE\t200\tdid\tval\n"),
+            100
+        ));
+
+        let pinterest = CookieSite::from_request_kind("pinterestCookies").unwrap();
+        assert_eq!(
+            CookieSite::from_url("https://www.pinterest.com/pin/123456/"),
+            Some(pinterest)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://pin.it/abc123"),
+            Some(pinterest)
+        );
+        assert_eq!(
+            CookieSite::from_url("https://pinterest.com.evil.example/pin/1"),
+            None
+        );
+        assert!(cookie_text_is_usable(
+            pinterest,
+            &format!(
+                "{header}.pinterest.com\tTRUE\t/\tTRUE\t200\t_auth\t1\n#HttpOnly_.pinterest.com\tTRUE\t/\tTRUE\t200\t_pinterest_sess\tsess\n"
+            ),
+            100
+        ));
+        assert!(!cookie_text_is_usable(
+            pinterest,
+            &format!(
+                "{header}.pinterest.com\tTRUE\t/\tTRUE\t200\t_auth\t0\n#HttpOnly_.pinterest.com\tTRUE\t/\tTRUE\t200\t_pinterest_sess\tsess\n"
+            ),
             100
         ));
     }

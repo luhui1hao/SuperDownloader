@@ -30,6 +30,8 @@ pub struct Subscription {
     pub total_downloaded: u32,
     #[serde(default)]
     pub created_at: u64,
+    #[serde(default)]
+    pub is_live_monitor: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +111,7 @@ mod tests {
             last_error: None,
             total_downloaded: 1,
             created_at: 10000,
+            is_live_monitor: false,
         };
 
         persist_subscriptions_to_path(&path, &[sub]).unwrap();

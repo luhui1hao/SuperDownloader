@@ -1,9 +1,16 @@
+pub mod bilibili;
 pub mod direct_media;
 pub mod douyin;
 pub mod instagram;
+pub mod kuaishou;
+pub mod pinterest;
 pub mod reddit;
+pub mod threads;
+pub mod tiktok;
 pub mod twitter;
+pub mod weibo;
 pub mod xiaohongshu;
+pub mod youtube;
 pub mod zhihu;
 
 use crate::bridge::{NoopPlatformBridge, PlatformBridge};
@@ -79,10 +86,17 @@ impl ExtractorRegistry {
     pub fn new() -> Self {
         Self {
             extractors: vec![
+                Box::new(bilibili::BilibiliExtractor),
+                Box::new(youtube::YoutubeExtractor),
                 Box::new(twitter::TwitterExtractor),
                 Box::new(instagram::InstagramExtractor),
+                Box::new(threads::ThreadsExtractor),
                 Box::new(xiaohongshu::XiaohongshuExtractor),
                 Box::new(douyin::DouyinExtractor),
+                Box::new(weibo::WeiboExtractor),
+                Box::new(tiktok::TikTokExtractor),
+                Box::new(kuaishou::KuaishouExtractor),
+                Box::new(pinterest::PinterestExtractor),
                 Box::new(reddit::RedditExtractor),
                 Box::new(zhihu::ZhihuExtractor),
                 Box::new(direct_media::DirectMediaExtractor),
@@ -92,6 +106,10 @@ impl ExtractorRegistry {
 
     pub fn register(&mut self, extractor: Box<dyn SiteExtractor>) {
         self.extractors.push(extractor);
+    }
+
+    pub fn supported_names(&self) -> Vec<&'static str> {
+        self.extractors.iter().map(|e| e.name()).collect()
     }
 
     pub fn supports(&self, url: &str) -> bool {

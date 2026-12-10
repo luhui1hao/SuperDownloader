@@ -355,6 +355,13 @@ pub fn parse_initial_state(
                 live_photo_video_url: None,
                 streams: video_streams,
             }],
+            description: note_info
+                .get("desc")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            ..Default::default()
         });
     }
 
@@ -422,6 +429,13 @@ pub fn parse_initial_state(
         thumbnail,
         current_index: None,
         items,
+        description: note_info
+            .get("desc")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        ..Default::default()
     })
 }
 

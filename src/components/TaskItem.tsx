@@ -3,10 +3,12 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Eye,
   FilePlay,
   FolderOpen,
   Loader2,
   RotateCcw,
+  Smartphone,
   Trash2,
   X,
   XCircle,
@@ -18,6 +20,8 @@ import { cn } from "@/lib/utils";
 import { useTaskLinkContextMenu } from "./TaskLinkContextMenu";
 import { DownloadDetails, DownloadDetailsButton } from "./DownloadDetails";
 import { TaskDiagnosticsButton, TaskDiagnosticsPanel } from "./TaskDiagnostics";
+import { MediaLightbox } from "./MediaLightbox";
+import { LanShareModal } from "./LanShareModal";
 import { useConfirmation } from "./ConfirmationDialog";
 
 type ActionName = "open" | "reveal" | "retry" | "remove" | "cancel";
@@ -116,6 +120,8 @@ export function TaskItem({ task }: { task: DownloadTask }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [diagExpanded, setDiagExpanded] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lanShareOpen, setLanShareOpen] = useState(false);
   const detailsId = useId();
   const diagId = useId();
   const { confirmAction, confirmationDialog } = useConfirmation();
@@ -266,6 +272,24 @@ export function TaskItem({ task }: { task: DownloadTask }) {
           <div className="flex items-center justify-end gap-1">
             {task.status === "Completed" && (
               <>
+                {task.filepath && !task.file_missing && (
+                  <>
+                    <ActionButton
+                      label="内置预览 / FFmpeg 工具箱"
+                      disabled={pendingAction !== null}
+                      onClick={() => setLightboxOpen(true)}
+                    >
+                      <Eye size={14} />
+                    </ActionButton>
+                    <ActionButton
+                      label="扫码传到手机相册"
+                      disabled={pendingAction !== null}
+                      onClick={() => setLanShareOpen(true)}
+                    >
+                      <Smartphone size={14} />
+                    </ActionButton>
+                  </>
+                )}
                 <DownloadDetailsButton
                   controls={detailsId}
                   expanded={detailsExpanded}
@@ -373,6 +397,16 @@ export function TaskItem({ task }: { task: DownloadTask }) {
       )}
       {task.status === "Failed" && (
         <TaskDiagnosticsPanel taskId={task.id} id={diagId} expanded={diagExpanded} />
+      )}
+      {lightboxOpen && (
+        <MediaLightbox task={task} onClose={() => setLightboxOpen(false)} />
+      )}
+      {lanShareOpen && task.filepath && (
+        <LanShareModal
+          filepath={task.filepath}
+          title={task.title}
+          onClose={() => setLanShareOpen(false)}
+        />
       )}
       {contextMenu}
       {confirmationDialog}

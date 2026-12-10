@@ -302,6 +302,7 @@ pub fn parse_aweme_detail(
                 thumbnail,
                 current_index: None,
                 items,
+                ..Default::default()
             });
         }
     }
@@ -420,6 +421,7 @@ pub fn parse_aweme_detail(
             live_photo_video_url: None,
             streams,
         }],
+        ..Default::default()
     })
 }
 
@@ -473,6 +475,7 @@ fn parse_webview_fallback(
                     http_headers: headers,
                 }],
             }],
+            ..Default::default()
         });
     }
 
@@ -521,6 +524,7 @@ fn parse_webview_fallback(
                 thumbnail,
                 current_index: None,
                 items,
+                ..Default::default()
             });
         }
     }

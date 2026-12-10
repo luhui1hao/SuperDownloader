@@ -28,6 +28,30 @@ export interface MediaDownloadOptions {
   clip_start?: string;
   clip_end?: string;
   sponsorblock_remove?: boolean;
+  archive_markdown?: boolean;
+  download_danmaku?: boolean;
+  live_from_start?: boolean;
+}
+
+export type ProxyAction = "direct" | "global" | "custom";
+
+export interface ProxyRule {
+  pattern: string;
+  action: ProxyAction;
+  custom_proxy: string;
+  enabled: boolean;
+}
+
+export type MediaToolAction =
+  | "compatible_mp4"
+  | "to_gif"
+  | "extract_cover"
+  | "compress_video";
+
+export interface MediaToolResult {
+  output_path: string;
+  action: MediaToolAction;
+  size_bytes: number;
 }
 
 export interface PlaylistItemPreview {
@@ -143,6 +167,7 @@ export interface AppConfig {
   default_format: string;
   filename_template: string;
   proxy: string;
+  proxy_rules?: ProxyRule[];
   preferred_browser: string;
   auto_update_ytdlp: boolean;
   speed_limit_kbps?: number;
@@ -153,6 +178,15 @@ export interface AppConfig {
   language?: Locale;
   clipboard_watch?: boolean;
   torrent_engine_preference?: "auto" | "aria2" | "qbittorrent";
+  max_auto_retries?: number;
+  post_queue_action?: "" | "none" | "sleep" | "shutdown";
+  schedule_enabled?: boolean;
+  schedule_start_hour?: number;
+  schedule_end_hour?: number;
+  local_api_enabled?: boolean;
+  local_api_port?: number;
+  local_api_token?: string;
+  webhook_url?: string;
 }
 
 export interface Subscription {
@@ -168,6 +202,7 @@ export interface Subscription {
   last_checked_at: number | null;
   last_error: string | null;
   total_downloaded: number;
+  is_live_monitor?: boolean;
   created_at: number;
 }
 
@@ -299,8 +334,21 @@ interface DownloadState {
     url: string,
     checkIntervalMinutes: number,
     downloadLatestCount: number,
-    options?: MediaDownloadOptions
+    options?: MediaDownloadOptions,
+    isLiveMonitor?: boolean
   ) => Promise<Subscription>;
+  getBuiltinCnDirectRules: () => Promise<ProxyRule[]>;
+  runMediaTool: (
+    inputPath: string,
+    action: MediaToolAction,
+    opts?: {
+      gif_fps?: number;
+      gif_width?: number;
+      cover_timestamp_secs?: number;
+      compress_crf?: number;
+    }
+  ) => Promise<MediaToolResult>;
+  downloadBilibiliDanmaku: (url: string, videoPath: string) => Promise<string>;
   removeSubscription: (id: string) => Promise<void>;
   toggleSubscription: (id: string, enabled: boolean) => Promise<void>;
   checkSubscription: (id: string) => Promise<SubscriptionCheckResult>;
@@ -925,19 +973,42 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     url: string,
     checkIntervalMinutes: number,
     downloadLatestCount: number,
-    options?: MediaDownloadOptions
+    options?: MediaDownloadOptions,
+    isLiveMonitor?: boolean
   ) => {
     const created = await invoke<Subscription>("add_subscription", {
       url,
       checkIntervalMinutes,
       downloadLatestCount,
       options: options ?? DEFAULT_MEDIA_DOWNLOAD_OPTIONS,
+      isLiveMonitor: Boolean(isLiveMonitor),
     });
     await get().loadSubscriptions();
     if (downloadLatestCount > 0) {
       await get().refreshTasks();
     }
     return created;
+  },
+
+  getBuiltinCnDirectRules: async () => {
+    return invoke<ProxyRule[]>("get_builtin_cn_direct_rules");
+  },
+
+  runMediaTool: async (inputPath, action, opts) => {
+    return invoke<MediaToolResult>("run_media_tool", {
+      request: {
+        input_path: inputPath,
+        action,
+        ...opts,
+      },
+    });
+  },
+
+  downloadBilibiliDanmaku: async (url, videoPath) => {
+    return invoke<string>("download_bilibili_danmaku", {
+      url,
+      videoPath,
+    });
   },
 
   removeSubscription: async (id: string) => {

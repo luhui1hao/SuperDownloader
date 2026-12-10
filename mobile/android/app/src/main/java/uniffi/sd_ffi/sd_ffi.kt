@@ -801,6 +801,20 @@ internal open class UniffiVTableCallbackInterfaceFfiProgressListener(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -848,11 +862,21 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_sd_ffi_fn_constructor_sdclient_new(`bridge`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
+    fun uniffi_sd_ffi_fn_method_sdclient_builtin_cn_direct_rules(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_sd_ffi_fn_method_sdclient_cancel_task(`ptr`: Pointer,`taskId`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_sd_ffi_fn_method_sdclient_clear_partial_download(`ptr`: Pointer,`outputPath`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_sd_ffi_fn_method_sdclient_download_audio_only(`ptr`: Pointer,`taskId`: RustBuffer.ByValue,`stream`: RustBuffer.ByValue,`outputPath`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
     ): Long
     fun uniffi_sd_ffi_fn_method_sdclient_download_stream(`ptr`: Pointer,`taskId`: RustBuffer.ByValue,`stream`: RustBuffer.ByValue,`outputPath`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
     ): Long
+    fun uniffi_sd_ffi_fn_method_sdclient_download_stream_resumable(`ptr`: Pointer,`taskId`: RustBuffer.ByValue,`stream`: RustBuffer.ByValue,`outputPath`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
+    ): Long
     fun uniffi_sd_ffi_fn_method_sdclient_get_proxy(`ptr`: Pointer,
+    ): Long
+    fun uniffi_sd_ffi_fn_method_sdclient_get_proxy_rules(`ptr`: Pointer,
     ): Long
     fun uniffi_sd_ffi_fn_method_sdclient_is_supported_url(`ptr`: Pointer,`url`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
@@ -862,6 +886,10 @@ internal interface UniffiLib : Library {
     ): Long
     fun uniffi_sd_ffi_fn_method_sdclient_set_proxy(`ptr`: Pointer,`proxy`: RustBuffer.ByValue,
     ): Long
+    fun uniffi_sd_ffi_fn_method_sdclient_set_proxy_rules(`ptr`: Pointer,`rules`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_sd_ffi_fn_method_sdclient_supported_platforms(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun ffi_sd_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun ffi_sd_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -982,11 +1010,21 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_sd_ffi_checksum_method_ffiprogresslistener_on_progress(
     ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_builtin_cn_direct_rules(
+    ): Short
     fun uniffi_sd_ffi_checksum_method_sdclient_cancel_task(
+    ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_clear_partial_download(
+    ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_download_audio_only(
     ): Short
     fun uniffi_sd_ffi_checksum_method_sdclient_download_stream(
     ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_download_stream_resumable(
+    ): Short
     fun uniffi_sd_ffi_checksum_method_sdclient_get_proxy(
+    ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_get_proxy_rules(
     ): Short
     fun uniffi_sd_ffi_checksum_method_sdclient_is_supported_url(
     ): Short
@@ -995,6 +1033,10 @@ internal interface UniffiLib : Library {
     fun uniffi_sd_ffi_checksum_method_sdclient_set_max_connections(
     ): Short
     fun uniffi_sd_ffi_checksum_method_sdclient_set_proxy(
+    ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_set_proxy_rules(
+    ): Short
+    fun uniffi_sd_ffi_checksum_method_sdclient_supported_platforms(
     ): Short
     fun uniffi_sd_ffi_checksum_constructor_sdclient_new(
     ): Short
@@ -1027,13 +1069,28 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_sd_ffi_checksum_method_ffiprogresslistener_on_progress() != 22714.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_builtin_cn_direct_rules() != 42317.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_sd_ffi_checksum_method_sdclient_cancel_task() != 5225.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_clear_partial_download() != 49681.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_download_audio_only() != 47462.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_sd_ffi_checksum_method_sdclient_download_stream() != 40582.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_download_stream_resumable() != 24824.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_sd_ffi_checksum_method_sdclient_get_proxy() != 36124.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_get_proxy_rules() != 15537.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_sd_ffi_checksum_method_sdclient_is_supported_url() != 8825.toShort()) {
@@ -1046,6 +1103,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_sd_ffi_checksum_method_sdclient_set_proxy() != 62317.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_set_proxy_rules() != 46722.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_sd_ffi_checksum_method_sdclient_supported_platforms() != 44793.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_sd_ffi_checksum_constructor_sdclient_new() != 46838.toShort()) {
@@ -2247,11 +2310,21 @@ public object FfiConverterTypeFfiProgressListener: FfiConverter<FfiProgressListe
 
 public interface SdClientInterface {
     
+    fun `builtinCnDirectRules`(): List<FfiProxyRule>
+    
     suspend fun `cancelTask`(`taskId`: kotlin.String): kotlin.Boolean
+    
+    suspend fun `clearPartialDownload`(`outputPath`: kotlin.String)
+    
+    suspend fun `downloadAudioOnly`(`taskId`: kotlin.String, `stream`: FfiMediaStream, `outputPath`: kotlin.String, `listener`: FfiProgressListener?): kotlin.String
     
     suspend fun `downloadStream`(`taskId`: kotlin.String, `stream`: FfiMediaStream, `outputPath`: kotlin.String, `listener`: FfiProgressListener?): kotlin.String
     
+    suspend fun `downloadStreamResumable`(`taskId`: kotlin.String, `stream`: FfiMediaStream, `outputPath`: kotlin.String, `listener`: FfiProgressListener?): kotlin.String
+    
     suspend fun `getProxy`(): kotlin.String
+    
+    suspend fun `getProxyRules`(): List<FfiProxyRule>
     
     fun `isSupportedUrl`(`url`: kotlin.String): kotlin.Boolean
     
@@ -2260,6 +2333,10 @@ public interface SdClientInterface {
     suspend fun `setMaxConnections`(`maxConnections`: kotlin.ULong)
     
     suspend fun `setProxy`(`proxy`: kotlin.String)
+    
+    suspend fun `setProxyRules`(`rules`: List<FfiProxyRule>)
+    
+    fun `supportedPlatforms`(): List<kotlin.String>
     
     companion object
 }
@@ -2352,6 +2429,18 @@ open class SdClient: Disposable, AutoCloseable, SdClientInterface {
         }
     }
 
+    override fun `builtinCnDirectRules`(): List<FfiProxyRule> {
+            return FfiConverterSequenceTypeFfiProxyRule.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_builtin_cn_direct_rules(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
     
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `cancelTask`(`taskId`: kotlin.String) : kotlin.Boolean {
@@ -2373,12 +2462,75 @@ open class SdClient: Disposable, AutoCloseable, SdClientInterface {
     }
 
     
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearPartialDownload`(`outputPath`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_clear_partial_download(
+                thisPtr,
+                FfiConverterString.lower(`outputPath`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `downloadAudioOnly`(`taskId`: kotlin.String, `stream`: FfiMediaStream, `outputPath`: kotlin.String, `listener`: FfiProgressListener?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_download_audio_only(
+                thisPtr,
+                FfiConverterString.lower(`taskId`),FfiConverterTypeFfiMediaStream.lower(`stream`),FfiConverterString.lower(`outputPath`),FfiConverterOptionalTypeFfiProgressListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
     @Throws(FfiException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `downloadStream`(`taskId`: kotlin.String, `stream`: FfiMediaStream, `outputPath`: kotlin.String, `listener`: FfiProgressListener?) : kotlin.String {
         return uniffiRustCallAsync(
         callWithPointer { thisPtr ->
             UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_download_stream(
+                thisPtr,
+                FfiConverterString.lower(`taskId`),FfiConverterTypeFfiMediaStream.lower(`stream`),FfiConverterString.lower(`outputPath`),FfiConverterOptionalTypeFfiProgressListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `downloadStreamResumable`(`taskId`: kotlin.String, `stream`: FfiMediaStream, `outputPath`: kotlin.String, `listener`: FfiProgressListener?) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_download_stream_resumable(
                 thisPtr,
                 FfiConverterString.lower(`taskId`),FfiConverterTypeFfiMediaStream.lower(`stream`),FfiConverterString.lower(`outputPath`),FfiConverterOptionalTypeFfiProgressListener.lower(`listener`),
             )
@@ -2408,6 +2560,26 @@ open class SdClient: Disposable, AutoCloseable, SdClientInterface {
         { future -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `getProxyRules`() : List<FfiProxyRule> {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_get_proxy_rules(
+                thisPtr,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeFfiProxyRule.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -2487,6 +2659,39 @@ open class SdClient: Disposable, AutoCloseable, SdClientInterface {
         UniffiNullRustCallStatusErrorHandler,
     )
     }
+
+    
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setProxyRules`(`rules`: List<FfiProxyRule>) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_set_proxy_rules(
+                thisPtr,
+                FfiConverterSequenceTypeFfiProxyRule.lower(`rules`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_sd_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    override fun `supportedPlatforms`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_sd_ffi_fn_method_sdclient_supported_platforms(
+        it, _status)
+}
+    }
+    )
+    }
+    
 
     
 
@@ -2574,7 +2779,11 @@ data class FfiMediaCollection (
     var `webpageUrl`: kotlin.String, 
     var `thumbnail`: kotlin.String?, 
     var `currentIndex`: kotlin.UInt?, 
-    var `items`: List<FfiMediaItem>
+    var `items`: List<FfiMediaItem>, 
+    var `description`: kotlin.String?, 
+    var `publishedAt`: kotlin.String?, 
+    var `authorUrl`: kotlin.String?, 
+    var `subtitles`: List<FfiSubtitleTrack>
 ) {
     
     companion object
@@ -2594,6 +2803,10 @@ public object FfiConverterTypeFfiMediaCollection: FfiConverterRustBuffer<FfiMedi
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterSequenceTypeFfiMediaItem.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeFfiSubtitleTrack.read(buf),
         )
     }
 
@@ -2605,7 +2818,11 @@ public object FfiConverterTypeFfiMediaCollection: FfiConverterRustBuffer<FfiMedi
             FfiConverterString.allocationSize(value.`webpageUrl`) +
             FfiConverterOptionalString.allocationSize(value.`thumbnail`) +
             FfiConverterOptionalUInt.allocationSize(value.`currentIndex`) +
-            FfiConverterSequenceTypeFfiMediaItem.allocationSize(value.`items`)
+            FfiConverterSequenceTypeFfiMediaItem.allocationSize(value.`items`) +
+            FfiConverterOptionalString.allocationSize(value.`description`) +
+            FfiConverterOptionalString.allocationSize(value.`publishedAt`) +
+            FfiConverterOptionalString.allocationSize(value.`authorUrl`) +
+            FfiConverterSequenceTypeFfiSubtitleTrack.allocationSize(value.`subtitles`)
     )
 
     override fun write(value: FfiMediaCollection, buf: ByteBuffer) {
@@ -2617,6 +2834,10 @@ public object FfiConverterTypeFfiMediaCollection: FfiConverterRustBuffer<FfiMedi
             FfiConverterOptionalString.write(value.`thumbnail`, buf)
             FfiConverterOptionalUInt.write(value.`currentIndex`, buf)
             FfiConverterSequenceTypeFfiMediaItem.write(value.`items`, buf)
+            FfiConverterOptionalString.write(value.`description`, buf)
+            FfiConverterOptionalString.write(value.`publishedAt`, buf)
+            FfiConverterOptionalString.write(value.`authorUrl`, buf)
+            FfiConverterSequenceTypeFfiSubtitleTrack.write(value.`subtitles`, buf)
     }
 }
 
@@ -2745,6 +2966,86 @@ public object FfiConverterTypeFfiMediaStream: FfiConverterRustBuffer<FfiMediaStr
             FfiConverterOptionalString.write(value.`acodec`, buf)
             FfiConverterBoolean.write(value.`isHls`, buf)
             FfiConverterMapStringString.write(value.`httpHeaders`, buf)
+    }
+}
+
+
+
+data class FfiProxyRule (
+    var `pattern`: kotlin.String, 
+    var `action`: FfiProxyAction, 
+    var `customProxy`: kotlin.String, 
+    var `enabled`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiProxyRule: FfiConverterRustBuffer<FfiProxyRule> {
+    override fun read(buf: ByteBuffer): FfiProxyRule {
+        return FfiProxyRule(
+            FfiConverterString.read(buf),
+            FfiConverterTypeFfiProxyAction.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiProxyRule) = (
+            FfiConverterString.allocationSize(value.`pattern`) +
+            FfiConverterTypeFfiProxyAction.allocationSize(value.`action`) +
+            FfiConverterString.allocationSize(value.`customProxy`) +
+            FfiConverterBoolean.allocationSize(value.`enabled`)
+    )
+
+    override fun write(value: FfiProxyRule, buf: ByteBuffer) {
+            FfiConverterString.write(value.`pattern`, buf)
+            FfiConverterTypeFfiProxyAction.write(value.`action`, buf)
+            FfiConverterString.write(value.`customProxy`, buf)
+            FfiConverterBoolean.write(value.`enabled`, buf)
+    }
+}
+
+
+
+data class FfiSubtitleTrack (
+    var `lang`: kotlin.String, 
+    var `label`: kotlin.String?, 
+    var `url`: kotlin.String, 
+    var `ext`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSubtitleTrack: FfiConverterRustBuffer<FfiSubtitleTrack> {
+    override fun read(buf: ByteBuffer): FfiSubtitleTrack {
+        return FfiSubtitleTrack(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSubtitleTrack) = (
+            FfiConverterString.allocationSize(value.`lang`) +
+            FfiConverterOptionalString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`ext`)
+    )
+
+    override fun write(value: FfiSubtitleTrack, buf: ByteBuffer) {
+            FfiConverterString.write(value.`lang`, buf)
+            FfiConverterOptionalString.write(value.`label`, buf)
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`ext`, buf)
     }
 }
 
@@ -2934,7 +3235,8 @@ enum class FfiMediaKind {
     
     VIDEO,
     IMAGE,
-    LIVE_PHOTO;
+    LIVE_PHOTO,
+    AUDIO;
     companion object
 }
 
@@ -2952,6 +3254,37 @@ public object FfiConverterTypeFfiMediaKind: FfiConverterRustBuffer<FfiMediaKind>
     override fun allocationSize(value: FfiMediaKind) = 4UL
 
     override fun write(value: FfiMediaKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FfiProxyAction {
+    
+    DIRECT,
+    GLOBAL,
+    CUSTOM;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiProxyAction: FfiConverterRustBuffer<FfiProxyAction> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiProxyAction.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiProxyAction) = 4UL
+
+    override fun write(value: FfiProxyAction, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -3124,6 +3457,34 @@ public object FfiConverterOptionalTypeFfiProgressListener: FfiConverterRustBuffe
 /**
  * @suppress
  */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiMediaItem: FfiConverterRustBuffer<List<FfiMediaItem>> {
     override fun read(buf: ByteBuffer): List<FfiMediaItem> {
         val len = buf.getInt()
@@ -3170,6 +3531,62 @@ public object FfiConverterSequenceTypeFfiMediaStream: FfiConverterRustBuffer<Lis
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiMediaStream.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiProxyRule: FfiConverterRustBuffer<List<FfiProxyRule>> {
+    override fun read(buf: ByteBuffer): List<FfiProxyRule> {
+        val len = buf.getInt()
+        return List<FfiProxyRule>(len) {
+            FfiConverterTypeFfiProxyRule.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiProxyRule>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiProxyRule.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiProxyRule>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiProxyRule.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiSubtitleTrack: FfiConverterRustBuffer<List<FfiSubtitleTrack>> {
+    override fun read(buf: ByteBuffer): List<FfiSubtitleTrack> {
+        val len = buf.getInt()
+        return List<FfiSubtitleTrack>(len) {
+            FfiConverterTypeFfiSubtitleTrack.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiSubtitleTrack>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiSubtitleTrack.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiSubtitleTrack>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiSubtitleTrack.write(it, buf)
         }
     }
 }

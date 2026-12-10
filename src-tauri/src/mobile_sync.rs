@@ -27,41 +27,98 @@ struct MobileSiteDef {
     platform: &'static str,
     display_name: &'static str,
     cookie_site: CookieSite,
+    login_url: &'static str,
 }
 
 const MOBILE_SITES: &[MobileSiteDef] = &[
     MobileSiteDef {
+        platform: "bilibili",
+        display_name: "B站",
+        cookie_site: CookieSite::Bilibili,
+        login_url: "https://passport.bilibili.com/login",
+    },
+    MobileSiteDef {
+        platform: "youtube",
+        display_name: "YouTube",
+        cookie_site: CookieSite::YouTube,
+        login_url: "https://www.youtube.com/",
+    },
+    MobileSiteDef {
         platform: "douyin",
         display_name: "抖音",
         cookie_site: CookieSite::Douyin,
+        login_url: "https://www.douyin.com/",
     },
     MobileSiteDef {
         platform: "xiaohongshu",
         display_name: "小红书",
         cookie_site: CookieSite::Xiaohongshu,
+        login_url: "https://www.xiaohongshu.com/",
     },
     MobileSiteDef {
         platform: "twitter",
         display_name: "X (Twitter)",
         cookie_site: CookieSite::Twitter,
+        login_url: "https://x.com/i/flow/login",
     },
     MobileSiteDef {
         platform: "instagram",
         display_name: "Instagram",
         cookie_site: CookieSite::Instagram,
+        login_url: "https://www.instagram.com/accounts/login/",
+    },
+    MobileSiteDef {
+        platform: "threads",
+        display_name: "Threads",
+        cookie_site: CookieSite::Threads,
+        login_url: "https://www.threads.net/login",
+    },
+    MobileSiteDef {
+        platform: "weibo",
+        display_name: "微博",
+        cookie_site: CookieSite::Weibo,
+        login_url: "https://weibo.com/newlogin",
+    },
+    MobileSiteDef {
+        platform: "tiktok",
+        display_name: "TikTok",
+        cookie_site: CookieSite::TikTok,
+        login_url: "https://www.tiktok.com/login",
+    },
+    MobileSiteDef {
+        platform: "kuaishou",
+        display_name: "快手",
+        cookie_site: CookieSite::Kuaishou,
+        login_url: "https://www.kuaishou.com/",
+    },
+    MobileSiteDef {
+        platform: "pinterest",
+        display_name: "Pinterest",
+        cookie_site: CookieSite::Pinterest,
+        login_url: "https://www.pinterest.com/login/",
     },
     MobileSiteDef {
         platform: "reddit",
         display_name: "Reddit",
         cookie_site: CookieSite::Reddit,
+        login_url: "https://www.reddit.com/login/",
     },
 ];
+
+pub fn login_url_for_platform(platform: &str) -> Option<&'static str> {
+    let key = platform.trim().to_ascii_lowercase();
+    MOBILE_SITES
+        .iter()
+        .find(|def| def.platform == key)
+        .map(|def| def.login_url)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileSyncSiteStatus {
     pub platform: String,
     pub display_name: String,
+    pub login_url: String,
     pub ready: bool,
     pub cookie_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,7 +274,7 @@ impl MobileSyncState {
         let sites = collect_sync_payloads(requested_platforms.as_deref())?;
         if sites.is_empty() {
             return Err(
-                "未检测到可同步的桌面端登录会话。请先连接浏览器扩展，并在浏览器中登录抖音、小红书、X、Instagram 或 Reddit 后重试。"
+                "未检测到可同步的桌面端登录会话。请先连接浏览器扩展，并在浏览器中登录对应平台后点击刷新重试。"
                     .to_string(),
             );
         }
@@ -336,6 +393,7 @@ pub fn get_sync_overview() -> MobileSyncOverview {
                     MobileSyncSiteStatus {
                         platform: def.platform.to_string(),
                         display_name: def.display_name.to_string(),
+                        login_url: def.login_url.to_string(),
                         ready,
                         cookie_count: cookies.len(),
                         updated_at,
@@ -344,6 +402,7 @@ pub fn get_sync_overview() -> MobileSyncOverview {
                 _ => MobileSyncSiteStatus {
                     platform: def.platform.to_string(),
                     display_name: def.display_name.to_string(),
+                    login_url: def.login_url.to_string(),
                     ready: false,
                     cookie_count: 0,
                     updated_at: None,
@@ -866,5 +925,29 @@ mod tests {
         assert!(constant_time_eq(b"token123", b"token123"));
         assert!(!constant_time_eq(b"token123", b"token124"));
         assert!(!constant_time_eq(b"token123", b"token12"));
+    }
+
+    #[test]
+    fn mobile_sites_cover_all_twelve_login_platforms_with_https_urls() {
+        let expected = [
+            "bilibili",
+            "youtube",
+            "douyin",
+            "xiaohongshu",
+            "twitter",
+            "instagram",
+            "threads",
+            "weibo",
+            "tiktok",
+            "kuaishou",
+            "pinterest",
+            "reddit",
+        ];
+        assert_eq!(MOBILE_SITES.len(), expected.len());
+        for key in expected {
+            let url = login_url_for_platform(key).expect("platform login URL must exist");
+            assert!(url.starts_with("https://"), "non-https login URL for {key}: {url}");
+        }
+        assert_eq!(login_url_for_platform("unknown"), None);
     }
 }

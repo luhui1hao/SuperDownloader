@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,9 +61,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -90,31 +93,59 @@ import java.net.URL
 
 data class PlatformMeta(
     val label: String,
-    val badgeBg: Color,
-    val badgeFg: Color,
-    val needsDarkBorder: Boolean = false,
+    val accent: Color,
+    val adaptiveInkAccent: Boolean = false,
 )
 
 fun platformMetaFor(platformOrUrl: String): PlatformMeta? {
     val lower = platformOrUrl.lowercase()
     return when {
-        lower.contains("douyin") -> PlatformMeta("抖音", Color(0xFF1F1D1A), Color.White, needsDarkBorder = true)
+        lower.contains("bilibili") || lower.contains("b23.tv") ->
+            PlatformMeta("B站", Color(0xFF00A1D6))
+        lower.contains("youtube") || lower.contains("youtu.be") ->
+            PlatformMeta("YouTube", Color(0xFFE03131))
+        lower.contains("douyin") ->
+            PlatformMeta("抖音", Color(0xFF1E1B18), adaptiveInkAccent = true)
         lower.contains("xiaohongshu") || lower.contains("xhslink") ->
-            PlatformMeta("小红书", Color(0xFFFF2442), Color.White)
+            PlatformMeta("小红书", Color(0xFFE8344E))
         lower.contains("twitter") || lower.contains("x.com") || lower == "x" ->
-            PlatformMeta("X", Color(0xFF18181B), Color.White, needsDarkBorder = true)
+            PlatformMeta("X", Color(0xFF1E1B18), adaptiveInkAccent = true)
         lower.contains("instagram") || lower.contains("instagr.am") ->
-            PlatformMeta("Instagram", Color(0xFFE1306C), Color.White)
+            PlatformMeta("Instagram", Color(0xFFD6336C))
+        lower.contains("threads.net") || lower.contains("threads.com") || lower == "threads" ->
+            PlatformMeta("Threads", Color(0xFF1E1B18), adaptiveInkAccent = true)
+        lower.contains("weibo") ->
+            PlatformMeta("微博", Color(0xFFD93829))
+        lower.contains("tiktok") ->
+            PlatformMeta("TikTok", Color(0xFF1E1B18), adaptiveInkAccent = true)
+        lower.contains("kuaishou") || lower.contains("gifshow") || lower.contains("chenzhongtech") ->
+            PlatformMeta("快手", Color(0xFFEA580C))
+        lower.contains("pinterest") || lower.contains("pin.it") ->
+            PlatformMeta("Pinterest", Color(0xFFC92A2A))
         lower.contains("reddit") || lower.contains("redd.it") ->
-            PlatformMeta("Reddit", Color(0xFFFF4500), Color.White)
-        lower.contains("zhihu") -> PlatformMeta("知乎", Color(0xFF0066FF), Color.White)
-        lower == "direct" -> PlatformMeta("直链媒体", Color(0xFF2F7A52), Color.White)
+            PlatformMeta("Reddit", Color(0xFFE8590C))
+        lower.contains("zhihu") ->
+            PlatformMeta("知乎", Color(0xFF1971C2))
+        lower == "direct" ->
+            PlatformMeta("直链媒体", Color(0xFF2D7A50))
         else -> null
     }
 }
 
 @Composable
-fun BrandLogoMark(size: Dp = 30.dp) {
+fun PlatformDot(meta: PlatformMeta, size: Dp = 8.dp) {
+    val c = SdTheme.colors
+    val dotColor = if (meta.adaptiveInkAccent) c.foreground else meta.accent
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(dotColor),
+    )
+}
+
+@Composable
+fun BrandLogoMark(size: Dp = 28.dp) {
     Image(
         painter = painterResource(id = R.mipmap.ic_launcher),
         contentDescription = "SuperDownloader",
@@ -125,23 +156,30 @@ fun BrandLogoMark(size: Dp = 30.dp) {
     )
 }
 
+/**
+ * Restrained warm-paper tonal badge with a single 6.5dp brand color dot.
+ */
 @Composable
 fun PlatformPill(meta: PlatformMeta) {
-    val dark = isSystemInDarkTheme()
     val c = SdTheme.colors
     Surface(
-        color = meta.badgeBg,
+        color = c.muted,
         shape = RoundedCornerShape(999.dp),
-        border = if (meta.needsDarkBorder && dark) BorderStroke(1.dp, c.border) else null,
     ) {
-        Text(
-            text = meta.label,
-            color = meta.badgeFg,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            PlatformDot(meta = meta, size = 6.5.dp)
+            Text(
+                text = meta.label,
+                color = c.foreground,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -156,7 +194,7 @@ fun StatusPill(text: String, bg: Color, fg: Color) {
             color = fg,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.5.dp, vertical = 3.5.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -164,7 +202,29 @@ fun StatusPill(text: String, bg: Color, fg: Color) {
 }
 
 /**
- * Desktop-inspired floating pill URL bar with auto-detected platform tag, paste chip, and terracotta CTA.
+ * Clean single-elevation warm-paper editorial card surface.
+ */
+@Composable
+fun SdSurfaceCard(
+    modifier: Modifier = Modifier,
+    radius: Dp = 16.dp,
+    elevated: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val c = SdTheme.colors
+    val dark = isSystemInDarkTheme()
+    Surface(
+        color = c.card,
+        shape = RoundedCornerShape(radius),
+        border = if (dark || !elevated) BorderStroke(0.6.dp, c.hairline) else null,
+        shadowElevation = if (!dark && elevated) 3.dp else 0.dp,
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/**
+ * Refined warm-paper URL input card with calm detected-platform indicator and terracotta CTA.
  */
 @Composable
 fun UrlPillInputBar(
@@ -175,26 +235,38 @@ fun UrlPillInputBar(
     onSubmit: () -> Unit,
 ) {
     val c = SdTheme.colors
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val detected = remember(value) { platformMetaFor(value) }
 
-    Surface(
-        color = c.card,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, c.border),
-        shadowElevation = 2.dp,
+    fun dismissKeyboard() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    SdSurfaceCard(
+        radius = 18.dp,
+        elevated = true,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 10.dp)) {
+        Column {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) {
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp),
+                ) {
                     if (value.isEmpty()) {
                         Text(
-                            text = "粘贴链接或抖音 / 小红书分享口令…",
+                            text = "粘贴链接或分享口令…",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = c.mutedForeground.copy(alpha = 0.78f),
+                            color = c.mutedForeground.copy(alpha = 0.75f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -211,6 +283,7 @@ fun UrlPillInputBar(
                         ),
                         keyboardActions = KeyboardActions(
                             onGo = {
+                                dismissKeyboard()
                                 if (value.isNotBlank() && !isParsing) {
                                     onSubmit()
                                 }
@@ -225,7 +298,7 @@ fun UrlPillInputBar(
                 if (value.isNotEmpty() && !isParsing) {
                     IconButton(
                         onClick = { onValueChange("") },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
@@ -237,50 +310,55 @@ fun UrlPillInputBar(
                 }
 
                 Surface(
-                    color = if (value.isNotBlank() && !isParsing) c.primary else c.secondary,
-                    shape = RoundedCornerShape(14.dp),
+                    color = if (value.isNotBlank() && !isParsing) c.primary else c.muted,
+                    shape = CircleShape,
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = value.isNotBlank() && !isParsing) { onSubmit() },
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = value.isNotBlank() && !isParsing) {
+                            dismissKeyboard()
+                            onSubmit()
+                        },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (isParsing) {
                             CircularProgressIndicator(
                                 color = c.primary,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "解析",
                                 tint = if (value.isNotBlank()) c.primaryForeground else c.mutedForeground,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = c.hairline,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
+                Box(modifier = Modifier.weight(1f)) {
                     if (detected != null) {
                         PlatformPill(detected)
                     } else {
                         Text(
-                            text = "支持 抖音 · 小红书 · X · Instagram · Reddit · 知乎",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "自动识别 13+ 平台与媒体直链",
+                            style = MaterialTheme.typography.bodySmall,
                             color = c.mutedForeground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -291,18 +369,21 @@ fun UrlPillInputBar(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Surface(
-                    color = c.muted,
+                    color = c.primarySoft,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable(enabled = !isParsing) { onPasteClick() },
+                        .clickable(enabled = !isParsing) {
+                            dismissKeyboard()
+                            onPasteClick()
+                        },
                 ) {
                     Text(
                         text = "粘贴并解析",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.foreground,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.primary,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -361,9 +442,8 @@ fun RemoteThumbnail(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(c.muted)
-            .border(1.dp, c.border, RoundedCornerShape(14.dp)),
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.muted),
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null) {
@@ -374,49 +454,41 @@ fun RemoteThumbnail(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(c.primarySoft),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isVideo) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = c.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else {
-                    PhotoPlaceholderGlyph(
-                        tint = c.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+            if (isVideo) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = c.mutedForeground.copy(alpha = 0.6f),
+                    modifier = Modifier.size(26.dp),
+                )
+            } else {
+                PhotoPlaceholderGlyph(
+                    tint = c.mutedForeground.copy(alpha = 0.6f),
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
 
         if (isVideo && bitmap != null) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f)),
+                    .background(Color.Black.copy(alpha = 0.48f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
 
         if (itemCount > 1) {
             Surface(
-                color = Color.Black.copy(alpha = 0.65f),
+                color = Color.Black.copy(alpha = 0.62f),
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -427,7 +499,7 @@ fun RemoteThumbnail(
                     color = Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }
@@ -471,10 +543,18 @@ private fun loadDownsampledThumbnail(url: String, proxyRaw: String, maxDimension
                 val lower = currentUrl.lowercase()
                 when {
                     lower.contains("xhscdn") -> nextConn.setRequestProperty("Referer", "https://www.xiaohongshu.com/")
+                    lower.contains("hdslb.com") || lower.contains("bilivideo") ->
+                        nextConn.setRequestProperty("Referer", "https://www.bilibili.com/")
                     lower.contains("douyinpic") || lower.contains("byteimg") ->
                         nextConn.setRequestProperty("Referer", "https://www.douyin.com/")
                     lower.contains("cdninstagram") || lower.contains("fbcdn") ->
                         nextConn.setRequestProperty("Referer", "https://www.instagram.com/")
+                    lower.contains("sinaimg") || lower.contains("weibocdn") ->
+                        nextConn.setRequestProperty("Referer", "https://m.weibo.cn/")
+                    lower.contains("kwimgs") ->
+                        nextConn.setRequestProperty("Referer", "https://www.kuaishou.com/")
+                    lower.contains("tiktokcdn") ->
+                        nextConn.setRequestProperty("Referer", "https://www.tiktok.com/")
                     lower.contains("zhimg") -> nextConn.setRequestProperty("Referer", "https://www.zhihu.com/")
                 }
                 val status = nextConn.responseCode
@@ -524,7 +604,7 @@ private fun loadDownsampledThumbnail(url: String, proxyRaw: String, maxDimension
     }.getOrNull()
 
 /**
- * Desktop-faithful Media Preview Card: Thumbnail + Platform Pill + Primary Terracotta CTA + Expandable stream picker.
+ * Refined Media Preview Card: clean single elevation, hairline stream rows (zero nested boxes).
  */
 @Composable
 fun MediaCollectionCard(
@@ -538,18 +618,15 @@ fun MediaCollectionCard(
     val firstItem = collection.items.firstOrNull()
     val firstStream = firstItem?.streams?.firstOrNull()
     val meta = platformMetaFor(collection.platform) ?: PlatformMeta(
-        collection.platform.uppercase(),
-        c.secondary,
-        c.foreground,
+        label = collection.platform.uppercase(),
+        accent = c.mutedForeground,
     )
     val isMulti = collection.items.size > 1
     val totalStreams = collection.items.sumOf { it.streams.size }
 
-    Surface(
-        color = c.card,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, c.border),
-        shadowElevation = 1.dp,
+    SdSurfaceCard(
+        radius = 16.dp,
+        elevated = true,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -565,7 +642,7 @@ fun MediaCollectionCard(
                     isVideo = firstItem?.kind == FfiMediaKind.VIDEO,
                     itemCount = collection.items.size,
                     proxy = proxy,
-                    modifier = Modifier.size(width = 96.dp, height = 74.dp),
+                    modifier = Modifier.size(width = 104.dp, height = 78.dp),
                 )
 
                 Column(
@@ -584,7 +661,7 @@ fun MediaCollectionCard(
 
                     Text(
                         text = collection.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = c.foreground,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -611,7 +688,6 @@ fun MediaCollectionCard(
                 }
             }
 
-            // Primary terracotta CTA button matching Desktop's bold full-width action
             Button(
                 onClick = {
                     if (isMulti) {
@@ -626,15 +702,19 @@ fun MediaCollectionCard(
                     containerColor = c.primary,
                     contentColor = c.primaryForeground,
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(vertical = 13.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp),
             ) {
                 Text(
                     text = if (isMulti) {
-                        "下载全部 (${collection.items.size} 项) 到相册"
+                        "下载全部 (${collection.items.size} 项)"
                     } else if (firstItem?.kind == FfiMediaKind.VIDEO) {
-                        "下载最高画质到相册"
+                        "下载最高画质"
+                    } else if (firstItem?.kind == FfiMediaKind.AUDIO) {
+                        "保存音频"
                     } else {
                         "保存原图到相册"
                     },
@@ -647,17 +727,18 @@ fun MediaCollectionCard(
                 Column {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { expanded = !expanded }
-                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
                     ) {
                         Text(
                             text = if (isMulti) "选择单项媒体 (${collection.items.size})" else "更多画质选项 ($totalStreams)",
                             style = MaterialTheme.typography.labelMedium,
                             color = c.mutedForeground,
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                             contentDescription = null,
@@ -667,54 +748,50 @@ fun MediaCollectionCard(
                     }
 
                     AnimatedVisibility(visible = expanded) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 8.dp),
-                        ) {
-                            HorizontalDivider(color = c.border)
+                        Column(modifier = Modifier.padding(top = 2.dp)) {
                             collection.items.forEach { item ->
                                 item.streams.forEach { stream ->
                                     val kindLabel = when (item.kind) {
                                         FfiMediaKind.VIDEO -> "视频"
                                         FfiMediaKind.IMAGE -> "图片"
                                         FfiMediaKind.LIVE_PHOTO -> "实况图"
+                                        FfiMediaKind.AUDIO -> "音频"
                                     }
-                                    Surface(
-                                        color = c.muted,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, c.border),
+                                    HorizontalDivider(thickness = 0.5.dp, color = c.hairline)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
                                             .clickable {
                                                 val id = repository.downloadItem(item, stream, collection)
                                                 onTasksStarted(listOf(id))
-                                            },
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = if (isMulti) {
-                                                        "$kindLabel #${item.index}"
-                                                    } else {
-                                                        stream.label?.takeIf { it.isNotBlank() } ?: kindLabel
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = c.foreground,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                )
-                                                Text(
-                                                    text = streamSummary(stream),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = c.mutedForeground,
-                                                )
                                             }
-                                            StatusPill("下载", c.primarySoft, c.primary)
+                                            .padding(vertical = 11.dp, horizontal = 2.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isMulti) {
+                                                    "$kindLabel #${item.index}"
+                                                } else {
+                                                    stream.label?.takeIf { it.isNotBlank() } ?: kindLabel
+                                                },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = c.foreground,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = streamSummary(stream),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = c.mutedForeground,
+                                            )
                                         }
+                                        Text(
+                                            text = "下载",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.primary,
+                                        )
                                     }
                                 }
                             }
@@ -732,19 +809,18 @@ fun TaskRowCard(
     onCancel: () -> Unit,
 ) {
     val c = SdTheme.colors
-    Surface(
-        color = c.card,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, c.border),
+    SdSurfaceCard(
+        radius = 14.dp,
+        elevated = false,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (task.state) {
                     TaskUiState.Completed -> Icon(
@@ -758,18 +834,25 @@ fun TaskRowCard(
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(18.dp),
                     )
+                    is TaskUiState.Failed -> Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = c.destructive,
+                        modifier = Modifier.size(20.dp),
+                    )
                     else -> Box(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (task.state is TaskUiState.Failed) c.destructive else c.mutedForeground),
+                            .background(c.mutedForeground),
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = task.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
                         color = c.foreground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -806,8 +889,13 @@ fun TaskRowCard(
                         } else {
                             "下载中"
                         }
-                        StatusPill(badgeLabel, c.primarySoft, c.primary)
-                        IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.primary,
+                        )
+                        IconButton(onClick = onCancel, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 imageVector = Icons.Default.Clear,
                                 contentDescription = "取消",
@@ -817,16 +905,30 @@ fun TaskRowCard(
                         }
                     }
                     TaskUiState.Saving -> StatusPill("入相册…", c.warningSoft, c.warning)
-                    TaskUiState.Completed -> StatusPill("已入相册", c.successSoft, c.success)
-                    TaskUiState.Cancelled -> StatusPill("已取消", c.muted, c.mutedForeground)
-                    is TaskUiState.Failed -> StatusPill("失败", c.destructiveSoft, c.destructive)
+                    TaskUiState.Completed -> Text(
+                        text = "已保存",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = c.success,
+                    )
+                    TaskUiState.Cancelled -> Text(
+                        text = "已取消",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.mutedForeground,
+                    )
+                    is TaskUiState.Failed -> Text(
+                        text = "失败",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = c.destructive,
+                    )
                 }
             }
 
             if (task.state is TaskUiState.Downloading) {
                 val barModifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(3.5.dp)
                     .clip(RoundedCornerShape(999.dp))
                 if (task.totalBytes > 0) {
                     LinearProgressIndicator(

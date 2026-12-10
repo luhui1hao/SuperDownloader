@@ -39,16 +39,37 @@ final class DownloadCoordinator: ObservableObject {
             Task { await client.setProxy(proxy: proxy) }
         }
     }
+    @Published var cnDirectEnabled: Bool {
+        didSet {
+            IosPlatformBridge.sharedDefaults.set(cnDirectEnabled, forKey: "sd_cn_direct")
+            Task {
+                if cnDirectEnabled {
+                    await client.setProxyRules(rules: client.builtinCnDirectRules())
+                } else {
+                    await client.setProxyRules(rules: [])
+                }
+            }
+        }
+    }
 
     private let bridge = IosPlatformBridge()
     private let client: SdClient
+    let supportedPlatforms: [String]
 
     init() {
         let savedProxy = IosPlatformBridge.sharedDefaults.string(forKey: "sd_proxy") ?? ""
+        let savedCnDirect = IosPlatformBridge.sharedDefaults.object(forKey: "sd_cn_direct") as? Bool ?? true
         self.proxy = savedProxy
+        self.cnDirectEnabled = savedCnDirect
         self.client = SdClient(bridge: bridge)
-        if !savedProxy.isEmpty {
-            Task { await client.setProxy(proxy: savedProxy) }
+        self.supportedPlatforms = self.client.supportedPlatforms()
+        Task {
+            if !savedProxy.isEmpty {
+                await client.setProxy(proxy: savedProxy)
+            }
+            if savedCnDirect {
+                await client.setProxyRules(rules: client.builtinCnDirectRules())
+            }
         }
     }
 
@@ -85,6 +106,7 @@ final class DownloadCoordinator: ObservableObject {
             kind: item.kind
         )
         tasks.insert(entry, at: 0)
+        DownloadLiveActivityManager.shared.start(taskId: taskId, title: label, platform: collection.platform)
 
         Task {
             let tempDir = FileManager.default.temporaryDirectory
@@ -99,11 +121,22 @@ final class DownloadCoordinator: ObservableObject {
                     self.tasks[idx].downloadedBytes = progress.downloadedBytes
                     self.tasks[idx].totalBytes = progress.totalBytes
                     self.tasks[idx].speedBps = progress.bytesPerSecond
+                    let frac = progress.totalBytes > 0
+                        ? Double(progress.downloadedBytes) / Double(progress.totalBytes)
+                        : 0.0
+                    DownloadLiveActivityManager.shared.update(
+                        taskId: progress.taskId,
+                        progress: frac,
+                        statusText: "正在下载",
+                        speedText: progress.bytesPerSecond > 0
+                            ? String(format: "%.1f MB/s", progress.bytesPerSecond / (1024 * 1024))
+                            : ""
+                    )
                 }
             }
 
             do {
-                _ = try await client.downloadStream(
+                _ = try await client.downloadStreamResumable(
                     taskId: taskId,
                     stream: stream,
                     outputPath: primaryPath.path,
@@ -117,6 +150,14 @@ final class DownloadCoordinator: ObservableObject {
                     try await PhotoLibrarySaver.saveImage(at: primaryPath)
                 case .video:
                     try await PhotoLibrarySaver.saveVideo(at: primaryPath)
+                case .audio:
+                    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+                        ?? tempDir
+                    let audioDir = docs.appendingPathComponent("Audio", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+                    let dest = audioDir.appendingPathComponent("\(taskId).\(stream.ext)")
+                    try? FileManager.default.removeItem(at: dest)
+                    try FileManager.default.copyItem(at: primaryPath, to: dest)
                 case .livePhoto:
                     if let videoUrlString = item.livePhotoVideoUrl {
                         let companionStream = FfiMediaStream(
@@ -152,12 +193,15 @@ final class DownloadCoordinator: ObservableObject {
 
                 try? FileManager.default.removeItem(at: primaryPath)
                 updateTask(taskId) { $0.state = .completed }
+                DownloadLiveActivityManager.shared.finish(taskId: taskId, finalStatus: "下载完成")
             } catch FfiError.Cancelled {
                 try? FileManager.default.removeItem(at: primaryPath)
                 updateTask(taskId) { $0.state = .cancelled }
+                DownloadLiveActivityManager.shared.finish(taskId: taskId, finalStatus: "已取消")
             } catch {
                 try? FileManager.default.removeItem(at: primaryPath)
                 updateTask(taskId) { $0.state = .failed(Self.readableError(error)) }
+                DownloadLiveActivityManager.shared.finish(taskId: taskId, finalStatus: "下载失败")
             }
         }
     }

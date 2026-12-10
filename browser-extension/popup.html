@@ -46,8 +46,22 @@
           <button id="pickerBtn" class="secondary-btn" type="button" title="在桌面端打开并手动选择画质或单张图片" disabled>
             选画质
           </button>
+          <button id="scanBatchBtn" class="secondary-btn" type="button" title="扫描当前页面全部图片、视频与帖子链接并批量推送到桌面端">
+            批量采集
+          </button>
         </div>
         <p id="feedbackText" class="feedback" hidden></p>
+      </section>
+
+      <section id="batchCard" class="card sniffed-card" hidden>
+        <div class="section-header">
+          <span class="section-title">页面批量采集</span>
+          <div class="sniffed-header-actions">
+            <span id="batchCountLabel" class="section-meta">0 项</span>
+            <button id="batchSendBtn" type="button" class="link-btn">全部推送</button>
+          </div>
+        </div>
+        <div id="batchList" class="sniffed-list"></div>
       </section>
 
       <section id="sniffedCard" class="card sniffed-card" hidden>

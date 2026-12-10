@@ -424,6 +424,74 @@ test('syncs Bilibili, Douyin, and Xiaohongshu session cookies with strict allowl
   assert.deepEqual(Array.from(xhs.cookies, (c) => c.name).sort(), ['a1', 'web_session']);
 });
 
+test('syncs Threads, Weibo, TikTok, Kuaishou, and Pinterest session cookies with strict allowlists', async () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+  for (const perm of [
+    'https://*.threads.net/*',
+    'https://*.threads.com/*',
+    'https://*.weibo.com/*',
+    'https://*.weibo.cn/*',
+    'https://*.tiktok.com/*',
+    'https://*.kuaishou.com/*',
+    'https://*.pinterest.com/*',
+  ]) {
+    assert.ok(manifest.host_permissions.includes(perm), `missing host permission ${perm}`);
+  }
+
+  const instance = bridge((domain) => {
+    if (domain === 'threads.net') {
+      return [
+        cookie('.threads.net', 'sessionid'),
+        cookie('.threads.net', 'csrftoken'),
+        cookie('.threads.net', 'noise'),
+        cookie('.threads.net.evil.example', 'sessionid'),
+      ];
+    }
+    if (domain === 'weibo.com') {
+      return [
+        cookie('.weibo.com', 'SUB'),
+        cookie('.weibo.com', 'SUBP'),
+        cookie('.weibo.com', 'tracker'),
+      ];
+    }
+    if (domain === 'tiktok.com') {
+      return [
+        cookie('.tiktok.com', 'sessionid'),
+        cookie('.tiktok.com', 'ttwid'),
+        cookie('.tiktok.com', 'irrelevant'),
+      ];
+    }
+    if (domain === 'kuaishou.com') {
+      return [
+        cookie('.kuaishou.com', 'kuaishou.server.web_st'),
+        cookie('.kuaishou.com', 'did'),
+        cookie('.kuaishou.com', 'ignored'),
+      ];
+    }
+    if (domain === 'pinterest.com') {
+      return [
+        cookie('.pinterest.com', '_auth', '1'),
+        cookie('.pinterest.com', '_pinterest_sess'),
+        cookie('.pinterest.com', 'noise'),
+      ];
+    }
+    return [];
+  });
+
+  await instance.sync();
+  const threads = instance.messages.find((m) => m.kind === 'threadsCookies');
+  const weibo = instance.messages.find((m) => m.kind === 'weiboCookies');
+  const tiktok = instance.messages.find((m) => m.kind === 'tiktokCookies');
+  const kuaishou = instance.messages.find((m) => m.kind === 'kuaishouCookies');
+  const pinterest = instance.messages.find((m) => m.kind === 'pinterestCookies');
+
+  assert.deepEqual(Array.from(threads.cookies, (c) => c.name).sort(), ['csrftoken', 'sessionid']);
+  assert.deepEqual(Array.from(weibo.cookies, (c) => c.name).sort(), ['SUB', 'SUBP']);
+  assert.deepEqual(Array.from(tiktok.cookies, (c) => c.name).sort(), ['sessionid', 'ttwid']);
+  assert.deepEqual(Array.from(kuaishou.cookies, (c) => c.name).sort(), ['did', 'kuaishou.server.web_st']);
+  assert.deepEqual(Array.from(pinterest.cookies, (c) => c.name).sort(), ['_auth', '_pinterest_sess']);
+});
+
 test('takes over large browser downloads only when threshold met and desktop app accepts', async () => {
   const messages = [];
   const cancelledIds = [];

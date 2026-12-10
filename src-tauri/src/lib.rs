@@ -4,16 +4,22 @@ pub mod browser_cookies;
 mod browser_session_bridge;
 mod commands;
 mod config;
+pub mod danmaku;
 mod douyin_cookies;
 pub(crate) use sd_core::transfer::direct as direct_file;
 mod downloader;
 pub mod extension_ipc;
+pub mod lan_bridge;
+pub mod local_api;
+pub mod markdown_archive;
+pub mod media_tools;
 pub mod mobile_sync;
 mod notifications;
 pub(crate) use sd_core::proxy;
 mod qbittorrent;
 mod sidecar;
 mod subscriptions;
+pub mod sync_backup;
 mod task_store;
 mod tray;
 pub(crate) use sd_core::extractor::zhihu;
@@ -36,6 +42,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(DownloadManager::new())
         .manage(mobile_sync::MobileSyncState::new())
+        .manage(lan_bridge::LanBridgeState::new())
+        .manage(local_api::LocalApiState::new())
         .setup(move |app| {
             if let Err(error) = tray::setup_tray(app.handle(), tray_force_quit) {
                 eprintln!("Warning: {error}");
@@ -50,7 +58,16 @@ pub fn run() {
                     eprintln!("Warning: {error}");
                 }
             }
-            if crate::config::AppConfig::load().auto_update_ytdlp {
+            let boot_config = crate::config::AppConfig::load();
+            if boot_config.local_api_enabled {
+                if let Err(err) = app
+                    .state::<local_api::LocalApiState>()
+                    .sync_with_config(app.handle().clone(), &boot_config)
+                {
+                    eprintln!("Warning: {err}");
+                }
+            }
+            if boot_config.auto_update_ytdlp {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let manager = handle.state::<DownloadManager>();
@@ -134,6 +151,23 @@ pub fn run() {
             commands::start_mobile_cookie_sync,
             commands::switch_mobile_cookie_sync_host,
             commands::stop_mobile_cookie_sync,
+            commands::open_mobile_cookie_sync_login,
+            commands::get_builtin_cn_direct_rules,
+            commands::run_media_tool,
+            commands::download_bilibili_danmaku,
+            commands::create_markdown_archive,
+            commands::execute_post_queue_action,
+            commands::start_lan_file_share,
+            commands::get_lan_file_share_status,
+            commands::stop_lan_file_share,
+            commands::start_lan_remote_push,
+            commands::get_lan_remote_push_status,
+            commands::stop_lan_remote_push,
+            commands::export_encrypted_backup,
+            commands::import_encrypted_backup,
+            commands::webdav_push_backup,
+            commands::webdav_pull_backup,
+            commands::get_local_api_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -165,6 +199,12 @@ pub fn run() {
                 }
                 if let Some(sync_state) = app_handle.try_state::<mobile_sync::MobileSyncState>() {
                     sync_state.stop();
+                }
+                if let Some(lan_state) = app_handle.try_state::<lan_bridge::LanBridgeState>() {
+                    lan_state.stop_all();
+                }
+                if let Some(api_state) = app_handle.try_state::<local_api::LocalApiState>() {
+                    api_state.stop();
                 }
                 app_handle.state::<DownloadManager>().shutdown().await;
                 app_handle.exit(code.unwrap_or(0));

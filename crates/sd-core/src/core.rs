@@ -2,12 +2,22 @@ use crate::bridge::PlatformBridge;
 use crate::error::CoreError;
 use crate::extractor::{ExtractContext, ExtractorRegistry};
 use crate::model::{MediaCollection, MediaStream};
+use crate::proxy::{ProxyRoutingConfig, ProxyRule};
 use crate::transfer::direct::{self, TransferError};
 use crate::transfer::hls;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{watch, Mutex, RwLock};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeMetadata {
+    pub url: String,
+    pub validator: Option<String>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+}
 
 #[derive(Debug, Clone)]
 pub struct DownloadProgressEvent {
@@ -24,7 +34,7 @@ pub trait ProgressSink: Send + Sync {
 pub struct SuperDownloaderCore {
     bridge: Arc<dyn PlatformBridge>,
     registry: ExtractorRegistry,
-    proxy: RwLock<String>,
+    proxy_routing: RwLock<ProxyRoutingConfig>,
     max_connections: RwLock<u64>,
     cancel_senders: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
@@ -34,18 +44,38 @@ impl SuperDownloaderCore {
         Self {
             bridge,
             registry: ExtractorRegistry::new(),
-            proxy: RwLock::new(String::new()),
+            proxy_routing: RwLock::new(ProxyRoutingConfig::default()),
             max_connections: RwLock::new(4),
             cancel_senders: Mutex::new(HashMap::new()),
         }
     }
 
     pub async fn set_proxy(&self, proxy: String) {
-        *self.proxy.write().await = proxy;
+        self.proxy_routing.write().await.global_proxy = proxy;
     }
 
     pub async fn get_proxy(&self) -> String {
-        self.proxy.read().await.clone()
+        self.proxy_routing.read().await.global_proxy.clone()
+    }
+
+    pub async fn set_proxy_rules(&self, rules: Vec<ProxyRule>) {
+        self.proxy_routing.write().await.rules = rules;
+    }
+
+    pub async fn get_proxy_rules(&self) -> Vec<ProxyRule> {
+        self.proxy_routing.read().await.rules.clone()
+    }
+
+    pub async fn resolve_proxy_for_url(&self, url: &str) -> String {
+        self.proxy_routing.read().await.resolve_for_url(url)
+    }
+
+    pub fn supported_platforms(&self) -> Vec<String> {
+        self.registry
+            .supported_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
     }
 
     pub async fn set_max_connections(&self, max_connections: u64) {
@@ -63,7 +93,7 @@ impl SuperDownloaderCore {
         let extracted = extract_first_url(url).ok_or_else(|| {
             CoreError::InvalidUrl("输入内容中未找到有效的 http/https 链接".to_string())
         })?;
-        let proxy = self.proxy.read().await.clone();
+        let proxy = self.resolve_proxy_for_url(&extracted).await;
         let ctx = ExtractContext::with_bridge(self.bridge.clone(), proxy);
         self.registry.extract(&extracted, &ctx).await
     }
@@ -91,7 +121,62 @@ impl SuperDownloaderCore {
         output_path: &Path,
         progress: Option<Arc<dyn ProgressSink>>,
     ) -> Result<PathBuf, CoreError> {
-        let proxy = self.proxy.read().await.clone();
+        self.download_stream_inner(task_id, stream, output_path, progress, false)
+            .await
+    }
+
+    /// Downloads a `MediaStream` with persistent `.sdpart` + `.sdpart.json` checkpointing so
+    /// interrupted transfers can resume seamlessly from the last downloaded byte range.
+    pub async fn download_stream_resumable(
+        &self,
+        task_id: &str,
+        stream: &MediaStream,
+        output_path: &Path,
+        progress: Option<Arc<dyn ProgressSink>>,
+    ) -> Result<PathBuf, CoreError> {
+        self.download_stream_inner(task_id, stream, output_path, progress, true)
+            .await
+    }
+
+    /// Downloads only the audio track of a stream (preferring `stream.audio_url` if separated,
+    /// otherwise downloading `stream.url` directly).
+    pub async fn download_audio_only(
+        &self,
+        task_id: &str,
+        stream: &MediaStream,
+        output_path: &Path,
+        progress: Option<Arc<dyn ProgressSink>>,
+    ) -> Result<PathBuf, CoreError> {
+        let audio_stream = MediaStream {
+            url: stream
+                .audio_url
+                .clone()
+                .unwrap_or_else(|| stream.url.clone()),
+            audio_url: None,
+            is_hls: stream.audio_url.is_none() && stream.is_hls,
+            ..stream.clone()
+        };
+        self.download_stream_resumable(task_id, &audio_stream, output_path, progress)
+            .await
+    }
+
+    /// Removes any saved resumable partial file and metadata associated with `output_path`.
+    pub async fn clear_partial_download(&self, output_path: &Path) {
+        let part_path = resumable_part_path(output_path);
+        let meta_path = resumable_meta_path(output_path);
+        let _ = tokio::fs::remove_file(&part_path).await;
+        let _ = tokio::fs::remove_file(&meta_path).await;
+    }
+
+    async fn download_stream_inner(
+        &self,
+        task_id: &str,
+        stream: &MediaStream,
+        output_path: &Path,
+        progress: Option<Arc<dyn ProgressSink>>,
+        resumable: bool,
+    ) -> Result<PathBuf, CoreError> {
+        let proxy = self.resolve_proxy_for_url(&stream.url).await;
         let max_connections = *self.max_connections.read().await;
 
         let (tx, mut rx) = watch::channel(false);
@@ -132,6 +217,7 @@ impl SuperDownloaderCore {
                 max_connections,
                 &mut rx,
                 progress,
+                resumable,
             )
             .await
         } else {
@@ -144,6 +230,7 @@ impl SuperDownloaderCore {
                 max_connections,
                 &mut rx,
                 progress,
+                resumable,
             )
             .await
         };
@@ -167,28 +254,56 @@ impl SuperDownloaderCore {
         max_connections: u64,
         cancelled: &mut watch::Receiver<bool>,
         progress: Option<Arc<dyn ProgressSink>>,
+        resumable: bool,
     ) -> Result<(), CoreError> {
         if let Some(parent) = output_path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|e| CoreError::Io(format!("Failed to create output directory: {e}")))?;
         }
-        let part_path = sibling_temp_path(output_path, "part");
+        let part_path = if resumable {
+            resumable_part_path(output_path)
+        } else {
+            sibling_temp_path(output_path, "part")
+        };
+        let meta_path = resumable_meta_path(output_path);
+
+        let initial_validator = if resumable {
+            load_resume_metadata(&meta_path, url)
+                .await
+                .and_then(|m| m.validator)
+        } else {
+            None
+        };
+
         let task_id_owned = task_id.to_string();
+        let url_owned = url.to_string();
+        let meta_path_owned = meta_path.clone();
 
         let outcome = direct::download_with_headers(
             url,
             proxy,
             headers,
             &part_path,
-            None,
+            initial_validator,
             max_connections,
             0,
             cancelled,
             |p| {
                 let sink = progress.clone();
                 let id = task_id_owned.clone();
+                let url_for_meta = url_owned.clone();
+                let meta_for_write = meta_path_owned.clone();
                 async move {
+                    if resumable {
+                        let meta = ResumeMetadata {
+                            url: url_for_meta,
+                            validator: p.validator.clone(),
+                            downloaded_bytes: p.downloaded,
+                            total_bytes: p.total,
+                        };
+                        let _ = save_resume_metadata(&meta_for_write, &meta).await;
+                    }
                     if let Some(sink) = sink {
                         sink.on_progress(DownloadProgressEvent {
                             task_id: id,
@@ -204,14 +319,23 @@ impl SuperDownloaderCore {
         .await;
 
         match outcome {
-            Ok(()) => crate::atomic_file::replace(&part_path, output_path)
-                .map_err(|e| CoreError::Io(format!("Failed to finalize download file: {e}"))),
+            Ok(()) => {
+                if resumable {
+                    let _ = tokio::fs::remove_file(&meta_path).await;
+                }
+                crate::atomic_file::replace(&part_path, output_path)
+                    .map_err(|e| CoreError::Io(format!("Failed to finalize download file: {e}")))
+            }
             Err(TransferError::Interrupted) => {
-                let _ = tokio::fs::remove_file(&part_path).await;
+                if !resumable {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                }
                 Err(CoreError::Cancelled)
             }
             Err(TransferError::Failed(msg)) => {
-                let _ = tokio::fs::remove_file(&part_path).await;
+                if !resumable {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                }
                 Err(CoreError::Network(msg))
             }
         }
@@ -289,9 +413,18 @@ impl SuperDownloaderCore {
         max_connections: u64,
         cancelled: &mut watch::Receiver<bool>,
         progress: Option<Arc<dyn ProgressSink>>,
+        resumable: bool,
     ) -> Result<(), CoreError> {
-        let video_temp = sibling_temp_path(output_path, "video.mp4");
-        let audio_temp = sibling_temp_path(output_path, "audio.m4a");
+        let video_temp = if resumable {
+            deterministic_sibling(output_path, "video.mp4")
+        } else {
+            sibling_temp_path(output_path, "video.mp4")
+        };
+        let audio_temp = if resumable {
+            deterministic_sibling(output_path, "audio.m4a")
+        } else {
+            sibling_temp_path(output_path, "audio.m4a")
+        };
 
         let video_res = self
             .download_single_stream(
@@ -303,10 +436,13 @@ impl SuperDownloaderCore {
                 max_connections,
                 cancelled,
                 progress,
+                resumable,
             )
             .await;
         if let Err(err) = video_res {
-            let _ = tokio::fs::remove_file(&video_temp).await;
+            if !resumable {
+                let _ = tokio::fs::remove_file(&video_temp).await;
+            }
             return Err(err);
         }
 
@@ -320,11 +456,14 @@ impl SuperDownloaderCore {
                 max_connections.min(2),
                 cancelled,
                 None,
+                resumable,
             )
             .await;
         if let Err(err) = audio_res {
-            let _ = tokio::fs::remove_file(&video_temp).await;
-            let _ = tokio::fs::remove_file(&audio_temp).await;
+            if !resumable {
+                let _ = tokio::fs::remove_file(&video_temp).await;
+                let _ = tokio::fs::remove_file(&audio_temp).await;
+            }
             return Err(err);
         }
 
@@ -341,6 +480,41 @@ impl SuperDownloaderCore {
         let _ = tokio::fs::remove_file(&audio_temp).await;
         mux_res
     }
+}
+
+fn deterministic_sibling(target: &Path, suffix: &str) -> PathBuf {
+    let filename = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+    target.with_file_name(format!(".{filename}.{suffix}"))
+}
+
+fn resumable_part_path(target: &Path) -> PathBuf {
+    deterministic_sibling(target, "sdpart")
+}
+
+fn resumable_meta_path(target: &Path) -> PathBuf {
+    deterministic_sibling(target, "sdpart.json")
+}
+
+async fn load_resume_metadata(meta_path: &Path, expected_url: &str) -> Option<ResumeMetadata> {
+    let raw = tokio::fs::read_to_string(meta_path).await.ok()?;
+    let meta: ResumeMetadata = serde_json::from_str(&raw).ok()?;
+    if meta.url == expected_url {
+        Some(meta)
+    } else {
+        None
+    }
+}
+
+async fn save_resume_metadata(meta_path: &Path, meta: &ResumeMetadata) -> Result<(), String> {
+    let payload = serde_json::to_vec(meta).map_err(|e| e.to_string())?;
+    let path = meta_path.to_path_buf();
+    tokio::task::spawn_blocking(move || crate::atomic_file::write(&path, &payload))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 fn sibling_temp_path(target: &Path, suffix: &str) -> PathBuf {
@@ -412,5 +586,46 @@ mod tests {
         );
 
         assert_eq!(extract_first_url("没有链接的纯文本"), None);
+    }
+
+    #[tokio::test]
+    async fn core_lists_new_platforms_and_resolves_proxy_rules() {
+        use crate::bridge::NoopPlatformBridge;
+        use crate::proxy::builtin_cn_direct_preset;
+
+        let core = SuperDownloaderCore::new(Arc::new(NoopPlatformBridge));
+        let platforms = core.supported_platforms();
+        for expected in [
+            "bilibili",
+            "youtube",
+            "threads",
+            "weibo",
+            "tiktok",
+            "kuaishou",
+            "pinterest",
+            "instagram",
+            "twitter",
+            "xiaohongshu",
+            "douyin",
+        ] {
+            assert!(
+                platforms.iter().any(|p| p == expected),
+                "missing expected platform: {expected}"
+            );
+        }
+
+        core.set_proxy("http://127.0.0.1:7890".to_string()).await;
+        core.set_proxy_rules(builtin_cn_direct_preset()).await;
+
+        assert_eq!(
+            core.resolve_proxy_for_url("https://www.bilibili.com/video/BV1xx411c7mD")
+                .await,
+            ""
+        );
+        assert_eq!(
+            core.resolve_proxy_for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+                .await,
+            "http://127.0.0.1:7890"
+        );
     }
 }

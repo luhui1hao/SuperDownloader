@@ -52,12 +52,13 @@ pub async fn parse_url(
     let selected_browser = browser
         .as_deref()
         .or((!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str()));
+    let resolved_proxy = config.resolve_proxy_for_url(&url);
     let info = manager
         .parse_url(
             &app,
             &request_id,
             &url,
-            &config.proxy,
+            &resolved_proxy,
             selected_browser,
             cookie_file.as_deref().map(Path::new),
         )
@@ -99,10 +100,11 @@ pub async fn fetch_playlist_items(
     let selected_browser = browser
         .as_deref()
         .or((!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str()));
+    let resolved_proxy = config.resolve_proxy_for_url(&url);
     manager
         .fetch_playlist_items(
             &url,
-            &config.proxy,
+            &resolved_proxy,
             selected_browser,
             browser_cookie_file.as_deref(),
             fallback_title.as_deref(),
@@ -693,9 +695,12 @@ pub fn get_config() -> Result<AppConfig, String> {
 pub async fn set_config(
     config: AppConfig,
     manager: State<'_, DownloadManager>,
+    api_state: State<'_, crate::local_api::LocalApiState>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     config.save()?;
     manager.set_max_concurrent(config.max_concurrent).await;
+    let _ = api_state.sync_with_config(app, &config);
     Ok(())
 }
 
@@ -731,6 +736,7 @@ pub async fn add_subscription(
     check_interval_minutes: u32,
     download_latest_count: u32,
     options: Option<MediaDownloadOptions>,
+    is_live_monitor: Option<bool>,
     manager: State<'_, DownloadManager>,
     app: tauri::AppHandle,
 ) -> Result<Subscription, String> {
@@ -745,6 +751,7 @@ pub async fn add_subscription(
             check_interval_minutes,
             download_latest_count,
             options.unwrap_or_default(),
+            is_live_monitor.unwrap_or(false),
             &config,
         )
         .await
@@ -819,4 +826,137 @@ pub async fn stop_mobile_cookie_sync(
 ) -> Result<(), String> {
     state.stop();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_mobile_cookie_sync_login(
+    platform: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let url = crate::mobile_sync::login_url_for_platform(&platform)
+        .ok_or_else(|| format!("不支持的平台: {platform}"))?;
+    app.opener()
+        .open_url(url, None::<String>)
+        .map_err(|error| format!("无法打开浏览器登录页: {error}"))
+}
+
+#[tauri::command]
+pub fn get_builtin_cn_direct_rules() -> Vec<sd_core::proxy::ProxyRule> {
+    sd_core::proxy::builtin_cn_direct_preset()
+}
+
+#[tauri::command]
+pub async fn run_media_tool(
+    request: crate::media_tools::MediaToolRequest,
+) -> Result<crate::media_tools::MediaToolResult, String> {
+    crate::media_tools::run_media_tool(request).await
+}
+
+#[tauri::command]
+pub async fn download_bilibili_danmaku(
+    url: String,
+    video_path: String,
+) -> Result<String, String> {
+    let config = AppConfig::load();
+    let proxy = config.resolve_proxy_for_url(&url);
+    let ass = crate::danmaku::download_bilibili_danmaku_for_video(
+        &url,
+        Path::new(&video_path),
+        &proxy,
+    )
+    .await?;
+    Ok(ass.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn create_markdown_archive(
+    input: crate::markdown_archive::MarkdownArchiveInput,
+) -> Result<String, String> {
+    let path = crate::markdown_archive::write_markdown_archive(&input)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn execute_post_queue_action(action: String) -> Result<(), String> {
+    crate::media_tools::execute_post_queue_power_action(&action)
+}
+
+#[tauri::command]
+pub fn start_lan_file_share(
+    filepath: String,
+    host: Option<String>,
+    state: State<'_, crate::lan_bridge::LanBridgeState>,
+) -> Result<crate::lan_bridge::LanFileShareInfo, String> {
+    state.start_file_share(&filepath, host)
+}
+
+#[tauri::command]
+pub fn get_lan_file_share_status(
+    state: State<'_, crate::lan_bridge::LanBridgeState>,
+) -> Option<crate::lan_bridge::LanFileShareInfo> {
+    state.get_file_share_status()
+}
+
+#[tauri::command]
+pub fn stop_lan_file_share(
+    state: State<'_, crate::lan_bridge::LanBridgeState>,
+) -> Result<(), String> {
+    state.stop_file_share();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn start_lan_remote_push(
+    host: Option<String>,
+    state: State<'_, crate::lan_bridge::LanBridgeState>,
+    app: tauri::AppHandle,
+) -> Result<crate::lan_bridge::LanRemotePushInfo, String> {
+    state.start_remote_push(app, host)
+}
+
+#[tauri::command]
+pub fn get_lan_remote_push_status(
+    state: State<'_, crate::lan_bridge::LanBridgeState>,
+) -> Option<crate::lan_bridge::LanRemotePushInfo> {
+    state.get_remote_push_status()
+}
+
+#[tauri::command]
+pub fn stop_lan_remote_push(
+    state: State<'_, crate::lan_bridge::LanBridgeState>,
+) -> Result<(), String> {
+    state.stop_remote_push();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn export_encrypted_backup(path: String, passphrase: String) -> Result<(), String> {
+    crate::sync_backup::export_encrypted_backup_to_file(Path::new(&path), &passphrase)
+}
+
+#[tauri::command]
+pub fn import_encrypted_backup(
+    path: String,
+    passphrase: String,
+) -> Result<crate::sync_backup::BackupRestoreSummary, String> {
+    crate::sync_backup::import_encrypted_backup_from_file(Path::new(&path), &passphrase)
+}
+
+#[tauri::command]
+pub async fn webdav_push_backup(dav: crate::sync_backup::WebDavConfig) -> Result<(), String> {
+    crate::sync_backup::webdav_push_backup(&dav).await
+}
+
+#[tauri::command]
+pub async fn webdav_pull_backup(
+    dav: crate::sync_backup::WebDavConfig,
+) -> Result<crate::sync_backup::BackupRestoreSummary, String> {
+    crate::sync_backup::webdav_pull_backup(&dav).await
+}
+
+#[tauri::command]
+pub fn get_local_api_status(
+    state: State<'_, crate::local_api::LocalApiState>,
+) -> crate::local_api::LocalApiStatus {
+    state.status()
 }

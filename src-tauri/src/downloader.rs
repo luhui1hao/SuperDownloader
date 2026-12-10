@@ -100,6 +100,12 @@ pub struct MediaDownloadOptions {
     pub clip_end: String,
     #[serde(default)]
     pub sponsorblock_remove: bool,
+    #[serde(default)]
+    pub archive_markdown: bool,
+    #[serde(default)]
+    pub download_danmaku: bool,
+    #[serde(default)]
+    pub live_from_start: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referer: Option<String>,
 }
@@ -114,6 +120,9 @@ impl MediaDownloadOptions {
             && self.clip_start.trim().is_empty()
             && self.clip_end.trim().is_empty()
             && !self.sponsorblock_remove
+            && !self.archive_markdown
+            && !self.download_danmaku
+            && !self.live_from_start
             && self
                 .referer
                 .as_deref()
@@ -191,6 +200,9 @@ impl MediaDownloadOptions {
             clip_start,
             clip_end,
             sponsorblock_remove: self.sponsorblock_remove,
+            archive_markdown: self.archive_markdown,
+            download_danmaku: self.download_danmaku,
+            live_from_start: self.live_from_start,
             referer,
         })
     }
@@ -1082,12 +1094,13 @@ impl DownloadManager {
             .filter(|value| !value.is_empty())
             .map(str::to_string);
 
+        let resolved_proxy = config.resolve_proxy_for_url(url);
         let parsed = {
             let _gate = self.ytdlp_gate.read().await;
             self.parse_url_for_request_with_referer(
                 None,
                 url,
-                &config.proxy,
+                &resolved_proxy,
                 selected_browser,
                 None,
                 normalized_referer.as_deref(),
@@ -1564,7 +1577,7 @@ impl DownloadManager {
                     group: TaskGroupMeta::default(),
                     download_path,
                     filename_template: config.filename_template.clone(),
-                    proxy: config.proxy.clone(),
+                    proxy: config.resolve_proxy_for_url(&url),
                     video_fragment_concurrency: config.video_fragment_concurrency,
                     speed_limit_kbps: config.speed_limit_kbps,
                     options,
@@ -1686,10 +1699,11 @@ impl DownloadManager {
             .unwrap_or(&url)
             .to_string();
 
+        let resolved_playlist_proxy = config.resolve_proxy_for_url(&url);
         let flat_playlist = self
             .fetch_flat_playlist_cached(
                 &url,
-                &config.proxy,
+                &resolved_playlist_proxy,
                 browser.as_deref(),
                 browser_cookie_file.as_deref(),
                 Some(&fallback_title),
@@ -1767,7 +1781,7 @@ impl DownloadManager {
                         group: TaskGroupMeta::default(),
                         download_path: target_base_dir,
                         filename_template: config.filename_template.clone(),
-                        proxy: config.proxy.clone(),
+                        proxy: config.resolve_proxy_for_url(&url),
                         video_fragment_concurrency: if is_image {
                             1
                         } else {
@@ -1822,6 +1836,7 @@ impl DownloadManager {
                 } else {
                     entry.title
                 };
+                let item_proxy = config.resolve_proxy_for_url(&entry.url);
                 QueuedYtdlpItem {
                     url: entry.url,
                     title: Some(item_title),
@@ -1843,7 +1858,7 @@ impl DownloadManager {
                     },
                     download_path: group_dir_str.clone(),
                     filename_template: item_filename_template,
-                    proxy: config.proxy.clone(),
+                    proxy: item_proxy,
                     video_fragment_concurrency: if is_image {
                         1
                     } else {
@@ -4254,6 +4269,7 @@ impl DownloadManager {
         subs
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_subscription(
         &self,
         app: &AppHandle,
@@ -4261,18 +4277,90 @@ impl DownloadManager {
         check_interval_minutes: u32,
         download_latest_count: u32,
         options: MediaDownloadOptions,
+        is_live_monitor: bool,
         config: &AppConfig,
     ) -> Result<Subscription, String> {
         let normalized_url = normalize_media_url(url.trim());
         validate_media_url(&normalized_url)?;
-        let options = options.normalized()?;
+        let mut options = options.normalized()?;
+        if is_live_monitor {
+            options.live_from_start = true;
+            options.prefer_compatible_mp4 = true;
+        }
 
         let selected_browser =
             (!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str());
+        let resolved_proxy = config.resolve_proxy_for_url(&normalized_url);
+
+        if is_live_monitor {
+            let now = unix_timestamp_millis();
+            let parsed_live = self
+                .parse_url_for_request(None, &normalized_url, &resolved_proxy, selected_browser, None)
+                .await;
+            let (title, thumbnail, is_currently_live) = match parsed_live {
+                Ok(info) => (info.title, info.thumbnail, true),
+                Err(_) => (normalized_url.clone(), None, false),
+            };
+            {
+                let subs = self.subscriptions.lock().await;
+                let norm_target = normalize_url_for_comparison(&normalized_url);
+                if subs
+                    .iter()
+                    .any(|sub| normalize_url_for_comparison(&sub.url) == norm_target)
+                {
+                    return Err("该直播间已在订阅列表中".to_string());
+                }
+            }
+            let format_id =
+                effective_quick_format(&config.default_format, self.runtime.ffmpeg_path.is_some());
+            let mut downloaded_now = 0u32;
+            if is_currently_live && download_latest_count > 0 {
+                if self
+                    .start_download(
+                        app,
+                        &normalized_url,
+                        Some(title.clone()),
+                        None,
+                        thumbnail.clone(),
+                        selected_browser.map(ToString::to_string),
+                        None,
+                        &format_id,
+                        false,
+                        options.clone(),
+                        config,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    downloaded_now = 1;
+                }
+            }
+            let sub = Subscription {
+                id: uuid::Uuid::new_v4().to_string(),
+                url: normalized_url,
+                title,
+                thumbnail,
+                enabled: true,
+                check_interval_minutes: check_interval_minutes.clamp(1, 1440),
+                format_id,
+                options,
+                seen_ids: Vec::new(),
+                last_checked_at: Some(now),
+                last_error: None,
+                total_downloaded: downloaded_now,
+                created_at: now,
+                is_live_monitor: true,
+            };
+            let mut subs = self.subscriptions.lock().await;
+            subs.push(sub.clone());
+            persist_subscriptions_to_path(&self.subscriptions_path, &subs)?;
+            return Ok(sub);
+        }
+
         let flat = self
             .fetch_flat_playlist(
                 &normalized_url,
-                &config.proxy,
+                &resolved_proxy,
                 selected_browser,
                 None,
                 None,
@@ -4352,6 +4440,7 @@ impl DownloadManager {
             last_error: None,
             total_downloaded: downloaded_now,
             created_at: now,
+            is_live_monitor: false,
         };
 
         {
@@ -4401,10 +4490,78 @@ impl DownloadManager {
 
         let selected_browser =
             (!config.preferred_browser.is_empty()).then_some(config.preferred_browser.as_str());
+        let resolved_sub_proxy = config.resolve_proxy_for_url(&sub.url);
+
+        if sub.is_live_monitor {
+            let now = unix_timestamp_millis();
+            let already_recording = {
+                let tasks = self.tasks.lock().await;
+                let norm = normalize_url_for_comparison(&sub.url);
+                tasks.values().any(|t| {
+                    normalize_url_for_comparison(&t.url) == norm
+                        && matches!(t.status, TaskStatus::Pending | TaskStatus::Downloading)
+                })
+            };
+            if already_recording {
+                return Ok(SubscriptionCheckResult {
+                    subscription_id: sub.id,
+                    title: sub.title,
+                    new_items_queued: 0,
+                    error: None,
+                });
+            }
+            let live_check = self
+                .parse_url_for_request(None, &sub.url, &resolved_sub_proxy, selected_browser, None)
+                .await;
+            let mut queued = 0usize;
+            let mut err_msg = None;
+            match live_check {
+                Ok(info) => {
+                    if self
+                        .start_download(
+                            app,
+                            &sub.url,
+                            Some(info.title),
+                            info.uploader,
+                            info.thumbnail.or_else(|| sub.thumbnail.clone()),
+                            selected_browser.map(ToString::to_string),
+                            None,
+                            &sub.format_id,
+                            false,
+                            sub.options.clone(),
+                            config,
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        queued = 1;
+                    }
+                }
+                Err(_) => {
+                    err_msg = None;
+                }
+            }
+            {
+                let mut subs = self.subscriptions.lock().await;
+                if let Some(target) = subs.iter_mut().find(|item| item.id == sub.id) {
+                    target.last_checked_at = Some(now);
+                    target.last_error = err_msg.clone();
+                    target.total_downloaded = target.total_downloaded.saturating_add(queued as u32);
+                }
+                let _ = persist_subscriptions_to_path(&self.subscriptions_path, &subs);
+            }
+            return Ok(SubscriptionCheckResult {
+                subscription_id: sub.id,
+                title: sub.title,
+                new_items_queued: queued,
+                error: err_msg,
+            });
+        }
+
         let flat_res = self
             .fetch_flat_playlist(
                 &sub.url,
-                &config.proxy,
+                &resolved_sub_proxy,
                 selected_browser,
                 None,
                 Some(&sub.title),
@@ -5716,6 +5873,74 @@ async fn run_download(
         filepath
     };
 
+    if final_status == TaskStatus::Completed {
+        if let Some(saved_path) = final_filepath.as_deref() {
+            let saved_pb = PathBuf::from(saved_path);
+            if job.options.download_danmaku
+                && sd_core::extractor::bilibili::is_bilibili_url(&job.url)
+            {
+                let _ = crate::danmaku::download_bilibili_danmaku_for_video(
+                    &job.url,
+                    &saved_pb,
+                    &job.proxy,
+                )
+                .await;
+            }
+            if job.options.archive_markdown {
+                let target_dir = saved_pb
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| job.download_path.clone());
+                let task_title = {
+                    let guard = tasks.lock().await;
+                    guard.get(&job.task_id).map(|t| t.title.clone())
+                };
+                let archive_input = crate::markdown_archive::MarkdownArchiveInput {
+                    title: task_title
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| {
+                            saved_pb
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("archive")
+                                .to_string()
+                        }),
+                    source_url: job.url.clone(),
+                    platform: None,
+                    author: None,
+                    description: None,
+                    published_at: None,
+                    media_files: vec![saved_path.to_string()],
+                    target_dir,
+                };
+                let _ = crate::markdown_archive::write_markdown_archive(&archive_input);
+            }
+            let cfg = crate::config::AppConfig::load();
+            if !cfg.webhook_url.trim().is_empty() {
+                let hook_url = cfg.webhook_url.clone();
+                let title_for_hook = {
+                    let guard = tasks.lock().await;
+                    guard
+                        .get(&job.task_id)
+                        .map(|t| t.title.clone())
+                        .unwrap_or_default()
+                };
+                let url_for_hook = job.url.clone();
+                let path_for_hook = saved_path.to_string();
+                tokio::spawn(async move {
+                    crate::local_api::fire_webhook(
+                        &hook_url,
+                        "download.completed",
+                        &title_for_hook,
+                        &url_for_hook,
+                        Some(&path_for_hook),
+                    )
+                    .await;
+                });
+            }
+        }
+    }
+
     emit_progress(
         &app,
         &job.task_id,
@@ -6357,6 +6582,9 @@ fn append_media_option_args(
     if options.sponsorblock_remove {
         args.push("--sponsorblock-remove".to_string());
         args.push(SPONSORBLOCK_CATEGORIES.to_string());
+    }
+    if options.live_from_start {
+        args.push("--live-from-start".to_string());
     }
 
     if let Some(audio_format) = options.audio_format.as_ytdlp_format() {

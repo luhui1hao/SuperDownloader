@@ -15,6 +15,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub proxy: String,
     #[serde(default)]
+    pub proxy_rules: Vec<sd_core::proxy::ProxyRule>,
+    #[serde(default)]
     pub preferred_browser: String,
     #[serde(default = "default_true")]
     pub auto_update_ytdlp: bool,
@@ -34,6 +36,32 @@ pub struct AppConfig {
     pub clipboard_watch: bool,
     #[serde(default = "default_torrent_engine")]
     pub torrent_engine_preference: String,
+    #[serde(default)]
+    pub max_auto_retries: u32,
+    #[serde(default)]
+    pub post_queue_action: String,
+    #[serde(default)]
+    pub schedule_enabled: bool,
+    #[serde(default)]
+    pub schedule_start_hour: u8,
+    #[serde(default = "default_schedule_end_hour")]
+    pub schedule_end_hour: u8,
+    #[serde(default)]
+    pub local_api_enabled: bool,
+    #[serde(default = "default_local_api_port")]
+    pub local_api_port: u16,
+    #[serde(default)]
+    pub local_api_token: String,
+    #[serde(default)]
+    pub webhook_url: String,
+}
+
+fn default_schedule_end_hour() -> u8 {
+    7
+}
+
+fn default_local_api_port() -> u16 {
+    17890
 }
 
 fn default_true() -> bool {
@@ -76,6 +104,7 @@ impl Default for AppConfig {
             default_format: "best".to_string(),
             filename_template: "%(title)s.%(ext)s".to_string(),
             proxy: String::new(),
+            proxy_rules: Vec::new(),
             preferred_browser: String::new(),
             auto_update_ytdlp: true,
             speed_limit_kbps: 0,
@@ -86,11 +115,27 @@ impl Default for AppConfig {
             language: default_language(),
             clipboard_watch: false,
             torrent_engine_preference: default_torrent_engine(),
+            max_auto_retries: 0,
+            post_queue_action: String::new(),
+            schedule_enabled: false,
+            schedule_start_hour: 0,
+            schedule_end_hour: default_schedule_end_hour(),
+            local_api_enabled: false,
+            local_api_port: default_local_api_port(),
+            local_api_token: String::new(),
+            webhook_url: String::new(),
         }
     }
 }
 
 impl AppConfig {
+    pub fn resolve_proxy_for_url(&self, url: &str) -> String {
+        let routing = sd_core::proxy::ProxyRoutingConfig {
+            global_proxy: self.proxy.clone(),
+            rules: self.proxy_rules.clone(),
+        };
+        routing.resolve_for_url(url)
+    }
     pub fn config_path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -154,6 +199,18 @@ impl AppConfig {
             "" | "auto" | "aria2" | "qbittorrent"
         ) {
             return Err("不支持的 BT 引擎选项".to_string());
+        }
+        if self.max_auto_retries > 5 {
+            return Err("失败自动重试次数不能超过 5 次".to_string());
+        }
+        if !matches!(self.post_queue_action.as_str(), "" | "none" | "sleep" | "shutdown") {
+            return Err("不支持的队列完成动作".to_string());
+        }
+        if self.schedule_start_hour > 23 || self.schedule_end_hour > 23 {
+            return Err("定时下载时段小时必须在 0 到 23 之间".to_string());
+        }
+        if self.local_api_port < 1024 {
+            return Err("本地 HTTP API 端口必须大于等于 1024".to_string());
         }
         Ok(())
     }

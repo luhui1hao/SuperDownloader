@@ -88,6 +88,50 @@ object MediaStoreSaver {
         }
     }
 
+    suspend fun saveAudioToMusic(
+        context: Context,
+        sourceFile: File,
+        displayName: String,
+        ext: String,
+    ) = withContext(Dispatchers.IO) {
+        val normalizedExt = ext.trim().trimStart('.').lowercase().ifBlank { "m4a" }
+        val mimeType = when (normalizedExt) {
+            "mp3" -> "audio/mpeg"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "ogg", "opus" -> "audio/ogg"
+            else -> "audio/mp4"
+        }
+        val resolver = context.contentResolver
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, "$displayName.$normalizedExt")
+            put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/$ALBUM_FOLDER")
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(collection, values)
+            ?: throw IOException("Failed to create MediaStore audio entry")
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            } ?: throw IOException("Failed to open MediaStore audio output stream")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            }
+        } catch (err: Throwable) {
+            resolver.delete(uri, null, null)
+            throw err
+        }
+    }
+
     private fun writeToMediaStore(
         context: Context,
         sourceFile: File,

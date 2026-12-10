@@ -1,14 +1,13 @@
 import SwiftUI
 import UIKit
 
-private enum WorkspaceTab: String, CaseIterable {
-    case downloads = "下载"
-    case settings = "设置"
+private enum WorkspaceTab: Hashable {
+    case downloads
+    case settings
 }
 
 struct ContentView: View {
     @EnvironmentObject private var coordinator: DownloadCoordinator
-    @Namespace private var tabNamespace
 
     @State private var selectedTab: WorkspaceTab = .downloads
     @State private var loginTarget: LoginSite?
@@ -24,38 +23,46 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            editorialHeader
-
-            Rectangle()
-                .fill(SdColors.border)
-                .frame(height: 1)
-
-            Group {
-                switch selectedTab {
-                case .downloads:
-                    DownloadsWorkspaceView(
-                        onOpenVerify: { site, retryUrl in
-                            pendingRetryUrl = retryUrl
-                            loginTarget = site
-                        }
-                    )
-                case .settings:
-                    SettingsWorkspaceView(
-                        refreshTick: sessionRefreshTick,
-                        onSessionsMutated: {
-                            sessionRefreshTick += 1
-                        },
-                        onOpenLogin: { site in
-                            pendingRetryUrl = nil
-                            loginTarget = site
-                        }
-                    )
-                }
+        TabView(selection: $selectedTab) {
+            NavigationStack {
+                DownloadsWorkspaceView(
+                    onOpenVerify: { site, retryUrl in
+                        pendingRetryUrl = retryUrl
+                        loginTarget = site
+                    }
+                )
+                .navigationTitle("SuperDownloader")
+                .navigationBarTitleDisplayMode(.large)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .tabItem {
+                Label("下载", systemImage: "arrow.down.circle")
+            }
+            .badge(activeDownloadCount)
+            .tag(WorkspaceTab.downloads)
+
+            NavigationStack {
+                SettingsWorkspaceView(
+                    refreshTick: sessionRefreshTick,
+                    onSessionsMutated: {
+                        sessionRefreshTick += 1
+                    },
+                    onOpenLogin: { site in
+                        pendingRetryUrl = nil
+                        loginTarget = site
+                    }
+                )
+                .navigationTitle("设置")
+                .navigationBarTitleDisplayMode(.large)
+            }
+            .tabItem {
+                Label("设置", systemImage: "gearshape")
+            }
+            .tag(WorkspaceTab.settings)
         }
-        .background(SdColors.background.ignoresSafeArea())
+        .tint(SdColors.primary)
+        .onChange(of: selectedTab) { _ in
+            SdKeyboard.dismiss()
+        }
         .onChange(of: coordinator.pendingCookieSyncUri) { uri in
             if let uri, !uri.isEmpty {
                 loginTarget = nil
@@ -79,75 +86,6 @@ struct ContentView: View {
             }
         }
     }
-
-    private var editorialHeader: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 10) {
-                BrandLogoMark(size: 30)
-                Text("SuperDownloader")
-                    .font(.title3.weight(.semibold))
-                    .tracking(-0.3)
-                    .foregroundStyle(SdColors.foreground)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-
-            Spacer(minLength: 8)
-
-            headerSegmentSwitcher
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(SdColors.background)
-    }
-
-    private var headerSegmentSwitcher: some View {
-        HStack(spacing: 2) {
-            ForEach(WorkspaceTab.allCases, id: \.self) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    guard selectedTab != tab else { return }
-                    SdHaptics.selection()
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(tab.rawValue)
-                            .font(.caption.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? SdColors.foreground : SdColors.mutedForeground)
-
-                        if tab == .downloads && activeDownloadCount > 0 {
-                            Circle()
-                                .fill(SdColors.primary)
-                                .frame(width: 6, height: 6)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(SdColors.card)
-                                .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
-                                .matchedGeometryEffect(id: "ActiveSegment", in: tabNamespace)
-                        }
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(
-            SdColors.secondary,
-            in: RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SdMetrics.controlRadius, style: .continuous)
-                .strokeBorder(SdColors.border, lineWidth: 1)
-        )
-    }
 }
 
 // MARK: - Downloads Workspace
@@ -155,6 +93,7 @@ struct ContentView: View {
 private struct DownloadsWorkspaceView: View {
     @EnvironmentObject private var coordinator: DownloadCoordinator
     let onOpenVerify: (LoginSite, String) -> Void
+    @FocusState private var isUrlFocused: Bool
 
     private var activeCount: Int {
         coordinator.tasks.filter {
@@ -166,9 +105,10 @@ private struct DownloadsWorkspaceView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 UrlPillInputBar(
                     text: $coordinator.inputUrl,
+                    isFocused: $isUrlFocused,
                     isParsing: coordinator.isParsing,
                     onPasteAndParse: {
                         if let raw = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -192,45 +132,77 @@ private struct DownloadsWorkspaceView: View {
                 }
 
                 if !coordinator.tasks.isEmpty {
-                    HStack {
-                        Text("下载任务 (\(coordinator.tasks.count))")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(SdColors.foreground)
-                        Spacer()
-                        if activeCount > 0 {
-                            StatusPill(
-                                text: "\(activeCount) 个进行中",
-                                bg: SdColors.primarySoft,
-                                fg: SdColors.primary
-                            )
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("下载任务")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SdColors.mutedForeground)
+                            Spacer()
+                            if activeCount > 0 {
+                                Text("\(activeCount) 个进行中")
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(SdColors.primary)
+                            } else {
+                                Text("\(coordinator.tasks.count) 项")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(SdColors.mutedForeground)
+                            }
                         }
-                    }
-                    .padding(.top, 4)
+                        .padding(.horizontal, 4)
 
-                    ForEach(coordinator.tasks) { task in
-                        TaskRowCard(task: task) {
-                            coordinator.cancel(taskId: task.id)
+                        VStack(spacing: 10) {
+                            ForEach(coordinator.tasks) { task in
+                                TaskRowCard(task: task) {
+                                    coordinator.cancel(taskId: task.id)
+                                }
+                            }
                         }
                     }
                 } else if coordinator.parsedCollection == nil && coordinator.parseError == nil {
-                    EmptyGuideCard()
+                    EditorialEmptyGuide(supportedKeys: coordinator.supportedPlatforms)
+                        .padding(.top, 4)
                 }
             }
             .padding(.horizontal, SdMetrics.screenPadding)
-            .padding(.vertical, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(SdColors.background)
+        .background(SdColors.background.ignoresSafeArea())
+        .contentShape(Rectangle())
+        .onTapGesture {
+            isUrlFocused = false
+            SdKeyboard.dismiss()
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isUrlFocused {
+                SdKeyboardDoneBar {
+                    isUrlFocused = false
+                    SdKeyboard.dismiss()
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: isUrlFocused)
     }
 
     private func parseErrorCard(error: String) -> some View {
         let verifySite = LoginSite.detect(input: coordinator.inputUrl, error: error)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(error)
-                .font(.subheadline)
-                .foregroundStyle(SdColors.destructive)
-                .fixedSize(horizontal: false, vertical: true)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(SdColors.destructive)
+                    .padding(.top, 1)
+
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundStyle(SdColors.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let site = verifySite {
                 Button {
@@ -238,11 +210,10 @@ private struct DownloadsWorkspaceView: View {
                     onOpenVerify(site, coordinator.inputUrl)
                 } label: {
                     Text("打开内置浏览器完成 \(site.shortName) 验证并重试")
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SdColors.primaryForeground)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .padding(.horizontal, 14)
+                        .frame(minHeight: 42)
                         .background(
                             SdColors.primary,
                             in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
@@ -255,37 +226,53 @@ private struct DownloadsWorkspaceView: View {
         .padding(14)
         .background(
             SdColors.destructiveSoft,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(SdColors.destructive.opacity(0.25), lineWidth: 1)
+            in: RoundedRectangle(cornerRadius: SdMetrics.taskCardRadius, style: .continuous)
         )
     }
 }
 
-private struct EmptyGuideCard: View {
-    private let supportedKeys = ["douyin", "xiaohongshu", "twitter", "instagram", "reddit", "zhihu"]
+/// Airy, borderless-canvas editorial empty state — avoids card-in-card monotony and rainbow pills.
+private struct EditorialEmptyGuide: View {
+    let supportedKeys: [String]
+
+    private var displayKeys: [String] {
+        supportedKeys.isEmpty
+            ? [
+                "bilibili", "youtube", "douyin", "xiaohongshu", "twitter",
+                "instagram", "threads", "weibo", "tiktok", "kuaishou",
+                "pinterest", "reddit", "zhihu", "direct",
+            ]
+            : supportedKeys
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("两种极速下载方式")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(SdColors.foreground)
-
-            Text("1. 在抖音、小红书、X 或浏览器中点「分享 → SuperDownloader」，不离开当前 App 即可半屏直下。\n2. 直接复制整段分享口令，点击上方「粘贴并解析」，自动提取链接并保存到系统相册。")
-                .font(.caption)
-                .foregroundStyle(SdColors.mutedForeground)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 14) {
+                guideStepRow(
+                    icon: "square.and.arrow.up",
+                    title: "系统分享菜单直下",
+                    detail: "在其他 App 中点「分享 → SuperDownloader」，半屏解析保存"
+                )
+                guideStepRow(
+                    icon: "doc.on.clipboard",
+                    title: "分享口令一键识别",
+                    detail: "复制整段口令或链接，点上方「粘贴并解析」自动提取"
+                )
+            }
+            .padding(.horizontal, 4)
 
             Rectangle()
-                .fill(SdColors.border)
-                .frame(height: 1)
+                .fill(SdColors.hairline)
+                .frame(height: 0.5)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(supportedKeys, id: \.self) { key in
+            VStack(alignment: .leading, spacing: 10) {
+                Text("支持平台 (\(displayKeys.count))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SdColors.mutedForeground)
+                    .padding(.horizontal, 4)
+
+                FlowLayout(spacing: 7, lineSpacing: 7) {
+                    ForEach(displayKeys, id: \.self) { key in
                         if let meta = PlatformMeta.detect(from: key) {
                             PlatformPill(meta: meta)
                         }
@@ -293,16 +280,26 @@ private struct EmptyGuideCard: View {
                 }
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            SdColors.card,
-            in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                .strokeBorder(SdColors.border, lineWidth: 1)
-        )
+    }
+
+    private func guideStepRow(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(SdColors.primary)
+                .frame(width: 34, height: 34)
+                .background(SdColors.primarySoft, in: Circle())
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SdColors.foreground)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(SdColors.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -315,178 +312,267 @@ private struct SettingsWorkspaceView: View {
     let onOpenLogin: (LoginSite) -> Void
 
     @State private var sessionStates: [LoginSite: Bool] = [:]
-    @State private var sitePendingClear: LoginSite?
-    @State private var showClearAllConfirm = false
     @State private var showQrScanner = false
     @State private var showPasteSyncAlert = false
     @State private var manualSyncUri = ""
     @State private var isSyncingDesktop = false
     @State private var syncNotice: (isSuccess: Bool, message: String)?
+    @FocusState private var isProxyFocused: Bool
 
-    private var hasAnySession: Bool {
-        sessionStates.values.contains(true)
+    private var loggedInCount: Int {
+        sessionStates.values.filter { $0 }.count
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                desktopSyncSection
-
+            VStack(alignment: .leading, spacing: 24) {
+                // Section 1: Accounts & Desktop Sync
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("平台会话与登录")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(SdColors.mutedForeground)
-
-                        Spacer()
-
-                        if hasAnySession {
-                            Button {
-                                SdHaptics.light()
-                                showClearAllConfirm = true
-                            } label: {
-                                Text("清除全部")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(SdColors.destructive)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 4)
+                    sectionHeader("账号与同步")
 
                     VStack(spacing: 0) {
-                        ForEach(Array(LoginSite.allCases.enumerated()), id: \.element.id) { index, site in
-                            let hasSession = sessionStates[site] ?? false
-                            HStack(spacing: 8) {
-                                Button {
-                                    SdHaptics.selection()
-                                    onOpenLogin(site)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        if let meta = PlatformMeta.detect(from: site.platformKey) {
-                                            PlatformPill(meta: meta)
-                                        }
+                        NavigationLink {
+                            PlatformAccountsView(
+                                sessionStates: $sessionStates,
+                                onRefreshSessions: { await refreshSessions() },
+                                onSessionsMutated: onSessionsMutated,
+                                onOpenLogin: onOpenLogin
+                            )
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.crop.circle")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(SdColors.primary)
+                                    .frame(width: 32, height: 32)
+                                    .background(SdColors.primarySoft, in: Circle())
 
-                                        Text(site.displayName)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(SdColors.foreground)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.85)
-
-                                        Spacer(minLength: 4)
-
-                                        if hasSession {
-                                            StatusPill(text: "已有会话", bg: SdColors.successSoft, fg: SdColors.success)
-                                        } else {
-                                            StatusPill(text: "登录 / 验证", bg: SdColors.muted, fg: SdColors.mutedForeground)
-                                        }
-                                    }
-                                    .frame(minHeight: 52)
-                                    .contentShape(Rectangle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("平台登录态")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(SdColors.foreground)
+                                    Text(
+                                        loggedInCount > 0
+                                            ? "已登录 \(loggedInCount) / \(LoginSite.allCases.count) 个平台"
+                                            : "支持 \(LoginSite.allCases.count) 个平台内置浏览器登录"
+                                    )
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(SdColors.mutedForeground)
                                 }
-                                .buttonStyle(.plain)
 
-                                if hasSession {
-                                    Button {
-                                        SdHaptics.light()
-                                        sitePendingClear = site
-                                    } label: {
-                                        Text("清除")
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(SdColors.destructive)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 5)
-                                            .background(SdColors.destructiveSoft, in: Capsule())
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("清除\(site.displayName)登录态")
-                                } else {
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
+                                Spacer()
+
+                                if loggedInCount > 0 {
+                                    Circle()
+                                        .fill(SdColors.success)
+                                        .frame(width: 7, height: 7)
+                                }
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SdColors.mutedForeground.opacity(0.7))
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Rectangle()
+                            .fill(SdColors.hairline)
+                            .frame(height: 0.5)
+                            .padding(.leading, 60)
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "qrcode")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(SdColors.primary)
+                                    .frame(width: 32, height: 32)
+                                    .background(SdColors.primarySoft, in: Circle())
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("扫码同步桌面登录态")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(SdColors.foreground)
+                                    Text("同一 Wi-Fi 下加密同步电脑端已登录会话")
+                                        .font(.caption)
                                         .foregroundStyle(SdColors.mutedForeground)
                                 }
                             }
-                            .padding(.horizontal, 16)
 
-                            if index < LoginSite.allCases.count - 1 {
-                                Rectangle()
-                                    .fill(SdColors.border)
-                                    .frame(height: 1)
-                                    .padding(.horizontal, 16)
+                            HStack(spacing: 8) {
+                                Button {
+                                    SdHaptics.light()
+                                    showQrScanner = true
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if isSyncingDesktop {
+                                            ProgressView()
+                                                .tint(SdColors.primaryForeground)
+                                                .scaleEffect(0.8)
+                                        } else {
+                                            Image(systemName: "qrcode.viewfinder")
+                                                .font(.caption.weight(.semibold))
+                                            Text("扫码同步")
+                                                .font(.subheadline.weight(.medium))
+                                        }
+                                    }
+                                    .foregroundStyle(SdColors.primaryForeground)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(minHeight: 40)
+                                    .background(
+                                        SdColors.primary,
+                                        in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                                    )
+                                }
+                                .buttonStyle(SdPressScaleButtonStyle())
+                                .disabled(isSyncingDesktop)
+
+                                Button {
+                                    SdHaptics.light()
+                                    let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if let clip, CookieSyncClient.isCookieSyncUri(clip) {
+                                        Task { await runDesktopSync(rawUri: clip) }
+                                    } else {
+                                        manualSyncUri = clip ?? ""
+                                        showPasteSyncAlert = true
+                                    }
+                                } label: {
+                                    Text("粘贴链接")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(SdColors.foreground)
+                                        .padding(.horizontal, 16)
+                                        .frame(minHeight: 40)
+                                        .background(
+                                            SdColors.muted,
+                                            in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(SdPressScaleButtonStyle())
+                                .disabled(isSyncingDesktop)
+                            }
+
+                            if let syncNotice {
+                                Text(syncNotice.message)
+                                    .font(.caption)
+                                    .foregroundStyle(syncNotice.isSuccess ? SdColors.success : SdColors.destructive)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        syncNotice.isSuccess ? SdColors.successSoft : SdColors.destructiveSoft,
+                                        in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                                    )
                             }
                         }
+                        .padding(16)
                     }
-                    .background(
-                        SdColors.card,
-                        in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                            .strokeBorder(SdColors.border, lineWidth: 1)
-                    )
+                    .sdSurface(radius: SdMetrics.cardRadius, elevated: false)
                 }
 
+                // Section 2: Network & Proxy
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("网络代理")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SdColors.mutedForeground)
-                        .padding(.horizontal, 4)
+                    sectionHeader("网络与路由")
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "gearshape.fill")
-                                .font(.subheadline)
-                                .foregroundStyle(SdColors.primary)
-                            Text("HTTP / SOCKS5 代理地址")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(SdColors.foreground)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("国内平台直连")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(SdColors.foreground)
+                                Text("B站、抖音、小红书、微博、快手自动绕过代理")
+                                    .font(.caption)
+                                    .foregroundStyle(SdColors.mutedForeground)
+                            }
+                            Spacer(minLength: 8)
+                            Toggle("", isOn: $coordinator.cnDirectEnabled)
+                                .labelsHidden()
+                                .tint(SdColors.primary)
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
 
-                        TextField(
-                            "",
-                            text: $coordinator.proxy,
-                            prompt: Text("留空则直连，例如 http://127.0.0.1:7890")
-                                .foregroundColor(SdColors.mutedForeground.opacity(0.8))
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(SdColors.foreground)
-                        .tint(SdColors.primary)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .background(
-                            SdColors.muted,
-                            in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-                                .strokeBorder(SdColors.border, lineWidth: 1)
-                        )
+                        Rectangle()
+                            .fill(SdColors.hairline)
+                            .frame(height: 0.5)
+                            .padding(.leading, 16)
 
-                        Text("核心引擎由 Rust sd-core 驱动 · 100% 本地解析 · 零外部依赖")
-                            .font(.caption2)
-                            .foregroundStyle(SdColors.mutedForeground)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("HTTP / SOCKS5 代理地址")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(SdColors.foreground)
+
+                            HStack(spacing: 8) {
+                                TextField(
+                                    "",
+                                    text: $coordinator.proxy,
+                                    prompt: Text("留空则直连，如 http://127.0.0.1:7890")
+                                        .foregroundColor(SdColors.mutedForeground.opacity(0.75))
+                                )
+                                .font(.subheadline)
+                                .foregroundStyle(SdColors.foreground)
+                                .tint(SdColors.primary)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .submitLabel(.done)
+                                .focused($isProxyFocused)
+                                .onSubmit {
+                                    isProxyFocused = false
+                                    SdKeyboard.dismiss()
+                                }
+
+                                if !coordinator.proxy.isEmpty {
+                                    Button {
+                                        coordinator.proxy = ""
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.subheadline)
+                                            .foregroundStyle(SdColors.mutedForeground.opacity(0.65))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .background(
+                                SdColors.muted,
+                                in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
+                            )
+                        }
+                        .padding(16)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        SdColors.card,
-                        in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                            .strokeBorder(SdColors.border, lineWidth: 1)
-                    )
+                    .sdSurface(radius: SdMetrics.cardRadius, elevated: false)
                 }
+
+                Text("Rust sd-core 本地解析引擎 · 零外部服务器依赖")
+                    .font(.caption2)
+                    .foregroundStyle(SdColors.mutedForeground.opacity(0.85))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 4)
             }
             .padding(.horizontal, SdMetrics.screenPadding)
-            .padding(.vertical, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(SdColors.background)
+        .background(SdColors.background.ignoresSafeArea())
+        .contentShape(Rectangle())
+        .onTapGesture {
+            isProxyFocused = false
+            SdKeyboard.dismiss()
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isProxyFocused {
+                SdKeyboardDoneBar {
+                    isProxyFocused = false
+                    SdKeyboard.dismiss()
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: isProxyFocused)
         .task(id: refreshTick) {
             await refreshSessions()
         }
@@ -496,7 +582,7 @@ private struct SettingsWorkspaceView: View {
                 await runDesktopSync(rawUri: uri)
             }
         }
-        .sheet(isPresented: $showQrScanner) {
+        .fullScreenCover(isPresented: $showQrScanner) {
             QrScannerSheet { scanned in
                 Task {
                     await runDesktopSync(rawUri: scanned)
@@ -517,143 +603,13 @@ private struct SettingsWorkspaceView: View {
         } message: {
             Text("请粘贴从桌面端复制的 superdownloader://cookie-sync?... 链接")
         }
-        .confirmationDialog(
-            "清除 \(sitePendingClear?.displayName ?? "") 的登录态？",
-            isPresented: Binding(
-                get: { sitePendingClear != nil },
-                set: { if !$0 { sitePendingClear = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("清除登录态", role: .destructive) {
-                guard let site = sitePendingClear else { return }
-                sitePendingClear = nil
-                Task {
-                    await IosPlatformBridge.clearSession(forDomains: site.cookieDomains)
-                    await refreshSessions()
-                }
-            }
-            Button("取消", role: .cancel) {
-                sitePendingClear = nil
-            }
-        } message: {
-            Text("将清除该平台的 Cookie 与网页缓存，之后需要重新登录或验证。")
-        }
-        .confirmationDialog(
-            "清除全部平台的登录态？",
-            isPresented: $showClearAllConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("清除全部", role: .destructive) {
-                Task {
-                    await IosPlatformBridge.clearAllSessions()
-                    await refreshSessions()
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将清空内置浏览器中的所有平台 Cookie 与本地存储数据。")
-        }
     }
 
-    private var desktopSyncSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("桌面端一键同步")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(SdColors.mutedForeground)
-                .padding(.horizontal, 4)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("扫码同步桌面登录态")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SdColors.foreground)
-
-                Text("在电脑端打开「设置 → 网络与登录 → 手机端同步」生成二维码，手机扫码即可通过局域网端到端加密同步全部已登录平台会话，免重复登录。")
-                    .font(.caption)
-                    .foregroundStyle(SdColors.mutedForeground)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                HStack(spacing: 8) {
-                    Button {
-                        SdHaptics.light()
-                        showQrScanner = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isSyncingDesktop {
-                                ProgressView()
-                                    .tint(SdColors.primaryForeground)
-                                    .scaleEffect(0.8)
-                            } else {
-                                Image(systemName: "qrcode.viewfinder")
-                                    .font(.caption.weight(.semibold))
-                                Text("扫码同步")
-                                    .font(.caption.weight(.semibold))
-                            }
-                        }
-                        .foregroundStyle(SdColors.primaryForeground)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            SdColors.primary,
-                            in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-                        )
-                    }
-                    .buttonStyle(SdPressScaleButtonStyle())
-                    .disabled(isSyncingDesktop)
-
-                    Button {
-                        SdHaptics.light()
-                        let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if let clip, CookieSyncClient.isCookieSyncUri(clip) {
-                            Task { await runDesktopSync(rawUri: clip) }
-                        } else {
-                            manualSyncUri = clip ?? ""
-                            showPasteSyncAlert = true
-                        }
-                    } label: {
-                        Text("粘贴链接")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(SdColors.foreground)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(
-                                SdColors.muted,
-                                in: RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: SdMetrics.insetRadius, style: .continuous)
-                                    .strokeBorder(SdColors.border, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSyncingDesktop)
-                }
-
-                if let syncNotice {
-                    Text(syncNotice.message)
-                        .font(.caption)
-                        .foregroundStyle(syncNotice.isSuccess ? SdColors.success : SdColors.destructive)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(
-                            syncNotice.isSuccess ? SdColors.successSoft : SdColors.destructiveSoft,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                SdColors.card,
-                in: RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: SdMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(SdColors.border, lineWidth: 1)
-            )
-        }
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(SdColors.mutedForeground)
+            .padding(.horizontal, 6)
     }
 
     private func runDesktopSync(rawUri: String) async {
@@ -683,5 +639,161 @@ private struct SettingsWorkspaceView: View {
             )
         }
         sessionStates = updated
+    }
+}
+
+// MARK: - Dedicated Platform Accounts Screen (Native Pushed Detail)
+
+private struct PlatformAccountsView: View {
+    @Binding var sessionStates: [LoginSite: Bool]
+    let onRefreshSessions: () async -> Void
+    let onSessionsMutated: () -> Void
+    let onOpenLogin: (LoginSite) -> Void
+
+    @State private var sitePendingClear: LoginSite?
+    @State private var showClearAllConfirm = false
+
+    private var hasAnySession: Bool {
+        sessionStates.values.contains(true)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(spacing: 0) {
+                    ForEach(Array(LoginSite.allCases.enumerated()), id: \.element.id) { index, site in
+                        let hasSession = sessionStates[site] ?? false
+                        HStack(spacing: 12) {
+                            Button {
+                                SdHaptics.selection()
+                                onOpenLogin(site)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    if let meta = PlatformMeta.detect(from: site.platformKey) {
+                                        PlatformDot(meta: meta, size: 8)
+                                    }
+
+                                    Text(site.displayName)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(SdColors.foreground)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 8)
+
+                                    if hasSession {
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(SdColors.success)
+                                                .frame(width: 6, height: 6)
+                                            Text("已登录")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(SdColors.success)
+                                        }
+                                    } else {
+                                        Text("登录")
+                                            .font(.caption)
+                                            .foregroundStyle(SdColors.mutedForeground)
+                                    }
+                                }
+                                .frame(minHeight: 50)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if hasSession {
+                                Button {
+                                    SdHaptics.light()
+                                    sitePendingClear = site
+                                } label: {
+                                    Text("清除")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(SdColors.destructive)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(SdColors.destructiveSoft, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("清除\(site.displayName)登录态")
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(SdColors.mutedForeground.opacity(0.65))
+                            }
+                        }
+                        .padding(.horizontal, 16)
+
+                        if index < LoginSite.allCases.count - 1 {
+                            Rectangle()
+                                .fill(SdColors.hairline)
+                                .frame(height: 0.5)
+                                .padding(.leading, 36)
+                        }
+                    }
+                }
+                .sdSurface(radius: SdMetrics.cardRadius, elevated: false)
+
+                Text("点击任意平台可打开内置浏览器登录或完成人机验证，Cookie 仅保存在本机。")
+                    .font(.caption)
+                    .foregroundStyle(SdColors.mutedForeground)
+                    .padding(.horizontal, 6)
+            }
+            .padding(.horizontal, SdMetrics.screenPadding)
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+        }
+        .background(SdColors.background.ignoresSafeArea())
+        .navigationTitle("平台登录态")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if hasAnySession {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("清除全部", role: .destructive) {
+                        SdHaptics.light()
+                        showClearAllConfirm = true
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(SdColors.destructive)
+                }
+            }
+        }
+        .confirmationDialog(
+            "清除 \(sitePendingClear?.displayName ?? "") 的登录态？",
+            isPresented: Binding(
+                get: { sitePendingClear != nil },
+                set: { if !$0 { sitePendingClear = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("清除登录态", role: .destructive) {
+                guard let site = sitePendingClear else { return }
+                sitePendingClear = nil
+                Task {
+                    await IosPlatformBridge.clearSession(forDomains: site.cookieDomains)
+                    await onRefreshSessions()
+                    onSessionsMutated()
+                }
+            }
+            Button("取消", role: .cancel) {
+                sitePendingClear = nil
+            }
+        } message: {
+            Text("将清除该平台的 Cookie 与网页缓存，之后需要重新登录或验证。")
+        }
+        .confirmationDialog(
+            "清除全部平台的登录态？",
+            isPresented: $showClearAllConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("清除全部", role: .destructive) {
+                Task {
+                    await IosPlatformBridge.clearAllSessions()
+                    await onRefreshSessions()
+                    onSessionsMutated()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空内置浏览器中的所有平台 Cookie 与本地存储数据。")
+        }
     }
 }

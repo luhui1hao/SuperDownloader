@@ -711,6 +711,7 @@ async fn extract_story(
         thumbnail,
         current_index: None,
         items: media_items,
+        ..Default::default()
     })
 }
 
@@ -1190,6 +1191,7 @@ fn parse_webview_payload(
         thumbnail: thumbnail.or_else(|| items.first().and_then(|i| i.thumbnail.clone())),
         current_index,
         items,
+        ..Default::default()
     })
 }
 
@@ -1273,6 +1275,13 @@ pub fn parse_product_info(
         thumbnail,
         current_index,
         items,
+        description: product
+            .pointer("/caption/text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        ..Default::default()
     })
 }
 

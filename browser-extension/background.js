@@ -145,6 +145,88 @@ const COOKIE_SITES = [
       "unread",
     ]),
   },
+  {
+    id: "threads",
+    label: "Threads",
+    kind: "threadsCookies",
+    domains: ["threads.net", "threads.com"],
+    names: new Set([
+      "sessionid",
+      "ds_user_id",
+      "csrftoken",
+      "ig_did",
+      "mid",
+      "rur",
+      "datr",
+    ]),
+  },
+  {
+    id: "weibo",
+    label: "微博",
+    kind: "weiboCookies",
+    domains: ["weibo.com", "weibo.cn", "sina.com.cn"],
+    names: new Set([
+      "SUB",
+      "SUBP",
+      "SSOLoginState",
+      "ALF",
+      "SCF",
+      "XSRF-TOKEN",
+      "WBPSESS",
+      "MLOGIN",
+      "_T_WM",
+      "M_WEIBOCN_PARAMS",
+    ]),
+  },
+  {
+    id: "tiktok",
+    label: "TikTok",
+    kind: "tiktokCookies",
+    domains: ["tiktok.com"],
+    names: new Set([
+      "sessionid",
+      "sessionid_ss",
+      "sid_tt",
+      "sid_guard",
+      "uid_tt",
+      "uid_tt_ss",
+      "tt_csrf_token",
+      "ttwid",
+      "msToken",
+      "odin_tt",
+      "passport_csrf_token",
+      "s_v_web_id",
+    ]),
+  },
+  {
+    id: "kuaishou",
+    label: "快手",
+    kind: "kuaishouCookies",
+    domains: ["kuaishou.com", "gifshow.com", "chenzhongtech.com"],
+    names: new Set([
+      "kuaishou.server.web_st",
+      "kuaishou.server.web_ph",
+      "passToken",
+      "userId",
+      "did",
+      "didv",
+      "kpf",
+      "kpn",
+      "clientid",
+    ]),
+  },
+  {
+    id: "pinterest",
+    label: "Pinterest",
+    kind: "pinterestCookies",
+    domains: ["pinterest.com"],
+    names: new Set([
+      "_pinterest_sess",
+      "_auth",
+      "csrftoken",
+      "_routing_id",
+    ]),
+  },
 ];
 
 let syncInFlight = null;
@@ -329,6 +411,9 @@ function findCookieSiteForUrl(rawUrl) {
     }
     if (host === "xhslink.com" || host.endsWith(".xhslink.com") || host === "xhslink.cn" || host.endsWith(".xhslink.cn")) {
       return COOKIE_SITES.find((site) => site.id === "xiaohongshu") || null;
+    }
+    if (host === "pin.it" || host.endsWith(".pin.it")) {
+      return COOKIE_SITES.find((site) => site.id === "pinterest") || null;
     }
     return COOKIE_SITES.find((site) => isAllowedDomain(site, host)) || null;
   } catch {

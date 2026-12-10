@@ -1,0 +1,41 @@
+{
+  "name": "superdownloader-raycast",
+  "title": "SuperDownloader",
+  "description": "Quickly send clipboard or typed URLs to SuperDownloader desktop via its Local HTTP API.",
+  "icon": "icon.png",
+  "author": "luhui1hao",
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "quick-download",
+      "title": "Quick Download URL",
+      "description": "Send a media, file, or magnet link to SuperDownloader",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "url",
+          "placeholder": "URL (leave empty to use clipboard)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "preferences": [
+    {
+      "name": "apiPort",
+      "title": "Local API Port",
+      "description": "Port configured in SuperDownloader Settings -> Network -> Local HTTP API",
+      "type": "textfield",
+      "default": "17890",
+      "required": true
+    },
+    {
+      "name": "apiToken",
+      "title": "Bearer Token (Optional)",
+      "description": "Matches Local API Token in SuperDownloader settings if set",
+      "type": "password",
+      "required": false
+    }
+  ]
+}

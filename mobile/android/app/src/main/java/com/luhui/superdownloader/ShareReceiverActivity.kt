@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.luhui.superdownloader.ui.BrandLogoMark
 import com.luhui.superdownloader.ui.MediaCollectionCard
+import com.luhui.superdownloader.ui.SdSurfaceCard
 import com.luhui.superdownloader.ui.SdTheme
 import com.luhui.superdownloader.ui.SuperDownloaderTheme
 import com.luhui.superdownloader.ui.TaskRowCard
@@ -113,10 +113,9 @@ class ShareReceiverActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.mutedForeground,
                             )
-                            isParsing -> Surface(
-                                color = c.card,
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, c.border),
+                            isParsing -> SdSurfaceCard(
+                                radius = 16.dp,
+                                elevated = false,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -138,8 +137,7 @@ class ShareReceiverActivity : ComponentActivity() {
                             }
                             parseError != null -> Surface(
                                 color = c.destructiveSoft,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.25f)),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(

@@ -359,9 +359,24 @@ void uniffi_sd_ffi_fn_free_sdclient(void*_Nonnull ptr, RustCallStatus *_Nonnull 
 void*_Nonnull uniffi_sd_ffi_fn_constructor_sdclient_new(void*_Nonnull bridge, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_BUILTIN_CN_DIRECT_RULES
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_BUILTIN_CN_DIRECT_RULES
+RustBuffer uniffi_sd_ffi_fn_method_sdclient_builtin_cn_direct_rules(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_CANCEL_TASK
 #define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_CANCEL_TASK
 uint64_t uniffi_sd_ffi_fn_method_sdclient_cancel_task(void*_Nonnull ptr, RustBuffer task_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_CLEAR_PARTIAL_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_CLEAR_PARTIAL_DOWNLOAD
+uint64_t uniffi_sd_ffi_fn_method_sdclient_clear_partial_download(void*_Nonnull ptr, RustBuffer output_path
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_DOWNLOAD_AUDIO_ONLY
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_DOWNLOAD_AUDIO_ONLY
+uint64_t uniffi_sd_ffi_fn_method_sdclient_download_audio_only(void*_Nonnull ptr, RustBuffer task_id, RustBuffer stream, RustBuffer output_path, RustBuffer listener
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_DOWNLOAD_STREAM
@@ -369,9 +384,19 @@ uint64_t uniffi_sd_ffi_fn_method_sdclient_cancel_task(void*_Nonnull ptr, RustBuf
 uint64_t uniffi_sd_ffi_fn_method_sdclient_download_stream(void*_Nonnull ptr, RustBuffer task_id, RustBuffer stream, RustBuffer output_path, RustBuffer listener
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_DOWNLOAD_STREAM_RESUMABLE
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_DOWNLOAD_STREAM_RESUMABLE
+uint64_t uniffi_sd_ffi_fn_method_sdclient_download_stream_resumable(void*_Nonnull ptr, RustBuffer task_id, RustBuffer stream, RustBuffer output_path, RustBuffer listener
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_GET_PROXY
 #define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_GET_PROXY
 uint64_t uniffi_sd_ffi_fn_method_sdclient_get_proxy(void*_Nonnull ptr
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_GET_PROXY_RULES
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_GET_PROXY_RULES
+uint64_t uniffi_sd_ffi_fn_method_sdclient_get_proxy_rules(void*_Nonnull ptr
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_IS_SUPPORTED_URL
@@ -392,6 +417,16 @@ uint64_t uniffi_sd_ffi_fn_method_sdclient_set_max_connections(void*_Nonnull ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_SET_PROXY
 #define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_SET_PROXY
 uint64_t uniffi_sd_ffi_fn_method_sdclient_set_proxy(void*_Nonnull ptr, RustBuffer proxy
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_SET_PROXY_RULES
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_SET_PROXY_RULES
+uint64_t uniffi_sd_ffi_fn_method_sdclient_set_proxy_rules(void*_Nonnull ptr, RustBuffer rules
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_SUPPORTED_PLATFORMS
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_FN_METHOD_SDCLIENT_SUPPORTED_PLATFORMS
+RustBuffer uniffi_sd_ffi_fn_method_sdclient_supported_platforms(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_SD_FFI_RUSTBUFFER_ALLOC
@@ -698,9 +733,27 @@ uint16_t uniffi_sd_ffi_checksum_method_ffiprogresslistener_on_progress(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_BUILTIN_CN_DIRECT_RULES
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_BUILTIN_CN_DIRECT_RULES
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_builtin_cn_direct_rules(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_CANCEL_TASK
 #define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_CANCEL_TASK
 uint16_t uniffi_sd_ffi_checksum_method_sdclient_cancel_task(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_CLEAR_PARTIAL_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_CLEAR_PARTIAL_DOWNLOAD
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_clear_partial_download(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_DOWNLOAD_AUDIO_ONLY
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_DOWNLOAD_AUDIO_ONLY
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_download_audio_only(void
     
 );
 #endif
@@ -710,9 +763,21 @@ uint16_t uniffi_sd_ffi_checksum_method_sdclient_download_stream(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_DOWNLOAD_STREAM_RESUMABLE
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_DOWNLOAD_STREAM_RESUMABLE
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_download_stream_resumable(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_GET_PROXY
 #define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_GET_PROXY
 uint16_t uniffi_sd_ffi_checksum_method_sdclient_get_proxy(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_GET_PROXY_RULES
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_GET_PROXY_RULES
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_get_proxy_rules(void
     
 );
 #endif
@@ -737,6 +802,18 @@ uint16_t uniffi_sd_ffi_checksum_method_sdclient_set_max_connections(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_SET_PROXY
 #define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_SET_PROXY
 uint16_t uniffi_sd_ffi_checksum_method_sdclient_set_proxy(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_SET_PROXY_RULES
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_SET_PROXY_RULES
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_set_proxy_rules(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_SUPPORTED_PLATFORMS
+#define UNIFFI_FFIDEF_UNIFFI_SD_FFI_CHECKSUM_METHOD_SDCLIENT_SUPPORTED_PLATFORMS
+uint16_t uniffi_sd_ffi_checksum_method_sdclient_supported_platforms(void
     
 );
 #endif

@@ -1531,6 +1531,22 @@
       setTimeout(scanAndInject, 900);
     });
 
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg && msg.type === "collectPageMedia" && globalThis.SdBatchCollector) {
+        try {
+          const items = globalThis.SdBatchCollector.collectPageMediaItems(
+            document,
+            window.location.href
+          );
+          sendResponse({ ok: true, items });
+        } catch (err) {
+          sendResponse({ ok: false, error: String(err) });
+        }
+        return true;
+      }
+      return false;
+    });
+
     if (Adapters.detectSite(location.href) === "twitter") {
       chrome.runtime.sendMessage({ type: "getTwitterDownloadedPosts" }, (response) => {
         if (!chrome.runtime.lastError && response?.ok && Array.isArray(response.postIds)) {

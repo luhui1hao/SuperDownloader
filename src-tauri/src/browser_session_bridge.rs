@@ -10,6 +10,7 @@ use tauri_plugin_opener::OpenerExt;
 
 const HOST_NAME: &str = "com.luhui.super_downloader.cookie_host";
 const EXTENSION_ID: &str = "ddbacnjabnldknjepmocklfbheeogbim";
+const FIREFOX_EXTENSION_ID: &str = "superdownloader@luhui.dev";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BridgeBrowser {
@@ -254,6 +255,39 @@ fn host_manifest(executable: &Path) -> serde_json::Value {
     })
 }
 
+fn firefox_host_manifest(executable: &Path) -> serde_json::Value {
+    serde_json::json!({
+        "name": HOST_NAME,
+        "description": "SuperDownloader browser extension bridge for Firefox",
+        "path": executable,
+        "type": "stdio",
+        "allowed_extensions": [FIREFOX_EXTENSION_ID],
+    })
+}
+
+fn firefox_native_host_manifest_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        Some(crate::config::AppConfig::config_path().with_file_name("firefox-native-host.json"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = dirs::home_dir()?;
+        Some(
+            home.join("Library/Application Support/Mozilla/NativeMessagingHosts")
+                .join(format!("{HOST_NAME}.json")),
+        )
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let home = dirs::home_dir()?;
+        Some(
+            home.join(".mozilla/native-messaging-hosts")
+                .join(format!("{HOST_NAME}.json")),
+        )
+    }
+}
+
 fn native_host_manifest_paths() -> Result<Vec<PathBuf>, String> {
     #[cfg(windows)]
     {
@@ -292,6 +326,23 @@ fn register_native_host(executable: &Path) -> Result<(), String> {
     for manifest_path in &manifest_paths {
         crate::atomic_file::write(manifest_path, &content)
             .map_err(|error| format!("无法注册浏览器桥接组件: {error}"))?;
+    }
+
+    if let Some(ff_path) = firefox_native_host_manifest_path() {
+        if let Ok(ff_content) = serde_json::to_vec_pretty(&firefox_host_manifest(executable)) {
+            let _ = crate::atomic_file::write(&ff_path, &ff_content);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let ff_key = format!(r"HKCU\Software\Mozilla\NativeMessagingHosts\{HOST_NAME}");
+                let _ = Command::new("reg.exe")
+                    .creation_flags(0x0800_0000)
+                    .args(["add", &ff_key, "/ve", "/t", "REG_SZ", "/d"])
+                    .arg(&ff_path)
+                    .arg("/f")
+                    .output();
+            }
+        }
     }
 
     #[cfg(windows)]

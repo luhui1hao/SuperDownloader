@@ -30,6 +30,16 @@ const baseConfig: AppConfig = {
   language: "zh-CN",
   clipboard_watch: false,
   torrent_engine_preference: "auto",
+  proxy_rules: [],
+  max_auto_retries: 0,
+  post_queue_action: "",
+  schedule_enabled: false,
+  schedule_start_hour: 0,
+  schedule_end_hour: 7,
+  local_api_enabled: false,
+  local_api_port: 17890,
+  local_api_token: "",
+  webhook_url: "",
 };
 
 describe("settings helpers", () => {

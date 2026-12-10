@@ -2,26 +2,41 @@ import SwiftUI
 import WebKit
 
 enum LoginSite: String, CaseIterable, Identifiable {
+    case bilibili = "https://passport.bilibili.com/login"
+    case youtube = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/"
     case douyin = "https://www.douyin.com/"
     case xiaohongshu = "https://www.xiaohongshu.com/login"
     case x = "https://x.com/i/flow/login"
     case instagram = "https://www.instagram.com/accounts/login/"
+    case threads = "https://www.threads.net/login"
+    case weibo = "https://passport.weibo.cn/signin/login"
+    case tiktok = "https://www.tiktok.com/login"
+    case kuaishou = "https://www.kuaishou.com/"
+    case pinterest = "https://www.pinterest.com/login/"
     case reddit = "https://www.reddit.com/login/"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .bilibili: return "哔哩哔哩 (B站)"
+        case .youtube: return "YouTube"
         case .douyin: return "抖音"
         case .xiaohongshu: return "小红书"
         case .x: return "X (Twitter)"
         case .instagram: return "Instagram"
+        case .threads: return "Threads"
+        case .weibo: return "微博"
+        case .tiktok: return "TikTok"
+        case .kuaishou: return "快手"
+        case .pinterest: return "Pinterest"
         case .reddit: return "Reddit"
         }
     }
 
     var shortName: String {
         switch self {
+        case .bilibili: return "B站"
         case .x: return "X"
         default: return displayName
         }
@@ -29,10 +44,17 @@ enum LoginSite: String, CaseIterable, Identifiable {
 
     var platformKey: String {
         switch self {
+        case .bilibili: return "bilibili"
+        case .youtube: return "youtube"
         case .douyin: return "douyin"
         case .xiaohongshu: return "xiaohongshu"
         case .x: return "twitter"
         case .instagram: return "instagram"
+        case .threads: return "threads"
+        case .weibo: return "weibo"
+        case .tiktok: return "tiktok"
+        case .kuaishou: return "kuaishou"
+        case .pinterest: return "pinterest"
         case .reddit: return "reddit"
         }
     }
@@ -41,9 +63,9 @@ enum LoginSite: String, CaseIterable, Identifiable {
     /// and therefore must load with a desktop User-Agent & desktop viewport mode.
     var prefersDesktopWeb: Bool {
         switch self {
-        case .douyin, .xiaohongshu:
+        case .bilibili, .douyin, .xiaohongshu, .kuaishou:
             return true
-        case .x, .instagram, .reddit:
+        case .youtube, .x, .instagram, .threads, .weibo, .tiktok, .pinterest, .reddit:
             return false
         }
     }
@@ -67,10 +89,17 @@ enum LoginSite: String, CaseIterable, Identifiable {
     /// Cookie domains that carry authenticated session cookies for this site.
     var authCookieDomains: [String] {
         switch self {
+        case .bilibili: return ["bilibili.com"]
+        case .youtube: return ["youtube.com", "google.com"]
         case .douyin: return ["douyin.com", "iesdouyin.com"]
         case .xiaohongshu: return ["xiaohongshu.com"]
         case .x: return ["x.com", "twitter.com"]
         case .instagram: return ["instagram.com"]
+        case .threads: return ["threads.net", "threads.com"]
+        case .weibo: return ["weibo.cn", "weibo.com"]
+        case .tiktok: return ["tiktok.com"]
+        case .kuaishou: return ["kuaishou.com", "gifshow.com"]
+        case .pinterest: return ["pinterest.com"]
         case .reddit: return ["reddit.com"]
         }
     }
@@ -80,6 +109,10 @@ enum LoginSite: String, CaseIterable, Identifiable {
         let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedValue.isEmpty else { return false }
         switch self {
+        case .bilibili:
+            return name == "SESSDATA"
+        case .youtube:
+            return name == "SAPISID" || name == "__Secure-1PSID" || name == "__Secure-3PSID" || name == "SID"
         case .xiaohongshu:
             // Xiaohongshu sets a guest `web_session` prefixed with `0300` before login;
             // authenticated sessions use non-guest tokens (e.g. `0400...`).
@@ -88,8 +121,16 @@ enum LoginSite: String, CaseIterable, Identifiable {
             return name == "sessionid" || name == "sessionid_ss"
         case .x:
             return name == "auth_token"
-        case .instagram:
+        case .instagram, .threads:
             return name == "sessionid"
+        case .weibo:
+            return name == "SUB"
+        case .tiktok:
+            return name == "sessionid" || name == "sessionid_ss" || name == "sid_tt"
+        case .kuaishou:
+            return name == "kuaishou.server.web_st" || name == "passToken" || name == "userId"
+        case .pinterest:
+            return name == "_auth" && trimmedValue == "1"
         case .reddit:
             if name == "reddit_session" {
                 return true
@@ -132,16 +173,29 @@ enum LoginSite: String, CaseIterable, Identifiable {
 
     var cookieDomains: [String] {
         switch self {
+        case .bilibili: return ["bilibili.com", "b23.tv"]
+        case .youtube: return ["youtube.com", "google.com", "googleusercontent.com"]
         case .douyin: return ["douyin.com", "iesdouyin.com", "bytedance.com"]
         case .xiaohongshu: return ["xiaohongshu.com", "xhscdn.com"]
         case .x: return ["x.com", "twitter.com"]
         case .instagram: return ["instagram.com"]
+        case .threads: return ["threads.net", "threads.com"]
+        case .weibo: return ["weibo.cn", "weibo.com", "sina.com.cn"]
+        case .tiktok: return ["tiktok.com"]
+        case .kuaishou: return ["kuaishou.com", "gifshow.com", "chenzhongtech.com"]
+        case .pinterest: return ["pinterest.com", "pin.it"]
         case .reddit: return ["reddit.com"]
         }
     }
 
     static func detect(input: String, error: String) -> LoginSite? {
         let combined = "\(input) \(error)".lowercased()
+        if combined.contains("bilibili") || combined.contains("b23.tv") || combined.contains("b站") || combined.contains("哔哩哔哩") {
+            return .bilibili
+        }
+        if combined.contains("youtube") || combined.contains("youtu.be") {
+            return .youtube
+        }
         if combined.contains("douyin") || combined.contains("抖音") {
             return .douyin
         }
@@ -151,10 +205,25 @@ enum LoginSite: String, CaseIterable, Identifiable {
         if combined.contains("x.com") || combined.contains("twitter.com") || combined.contains("登录 x") {
             return .x
         }
+        if combined.contains("threads.net") || combined.contains("threads.com") || combined.contains("threads") {
+            return .threads
+        }
+        if combined.contains("weibo") || combined.contains("微博") {
+            return .weibo
+        }
+        if combined.contains("tiktok") {
+            return .tiktok
+        }
+        if combined.contains("kuaishou") || combined.contains("gifshow") || combined.contains("chenzhongtech") || combined.contains("快手") {
+            return .kuaishou
+        }
+        if combined.contains("pinterest") || combined.contains("pin.it") {
+            return .pinterest
+        }
         if combined.contains("reddit") {
             return .reddit
         }
-        if combined.contains("instagram") {
+        if combined.contains("instagram") || combined.contains("instagr.am") {
             return .instagram
         }
         return nil

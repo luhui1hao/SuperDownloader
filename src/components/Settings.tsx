@@ -24,6 +24,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Smartphone,
   X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -66,6 +67,10 @@ import { cn } from "@/lib/utils";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { useConfirmation } from "./ConfirmationDialog";
 import { MobileCookieSyncCard } from "./MobileCookieSyncCard";
+import { ProxyRoutingCard } from "./ProxyRoutingCard";
+import { QueuePolicyCard } from "./QueuePolicyCard";
+import { BackupSyncCard } from "./BackupSyncCard";
+import { LocalApiCard } from "./LocalApiCard";
 
 interface CategoryMeta {
   id: SettingsCategoryId;
@@ -96,8 +101,14 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
   {
     id: "network",
     label: "网络与登录",
-    subtitle: "配置代理服务器与受限网站的浏览器会话读取方式",
+    subtitle: "配置代理服务器、按站点分流规则与浏览器会话读取方式",
     icon: Globe,
+  },
+  {
+    id: "sync",
+    label: "跨端与自动化",
+    subtitle: "手机端局域网协同、加密备份 / WebDAV 与本地 HTTP API",
+    icon: Smartphone,
   },
   {
     id: "updates",
@@ -1573,8 +1584,16 @@ export function Settings({
                   </div>
                 </SectionGroup>
 
-                <SectionGroup title="手机端同步">
-                  <MobileCookieSyncCard />
+                <SectionGroup title="队列策略与自动化">
+                  <QueuePolicyCard
+                    config={draft.config}
+                    onPatch={(patch) =>
+                      setDraft((current) => ({
+                        ...current,
+                        config: { ...current.config, ...patch },
+                      }))
+                    }
+                  />
                 </SectionGroup>
               </div>
             )}
@@ -1708,7 +1727,7 @@ export function Settings({
                           网页内一键下载与登录同步扩展
                         </p>
                         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                          在 YouTube、Instagram、X、Reddit、抖音、B站、小红书等网页中注入下载按钮，自动同步各平台登录会话，支持接管浏览器大文件多线程下载与网页 m3u8 / MP4 流媒体嗅探。
+                          在 B站、YouTube、抖音、小红书、X、Instagram、Threads、微博、TikTok、快手、Pinterest、Reddit 等网页中注入下载按钮，自动同步各平台登录会话，支持接管浏览器大文件多线程下载与网页 m3u8 / MP4 流媒体嗅探。
                         </p>
                       </div>
                     </div>
@@ -1775,13 +1794,48 @@ export function Settings({
                   </div>
                 </SectionGroup>
 
-                <SectionGroup title="手机端同步">
-                  <MobileCookieSyncCard />
+                <SectionGroup title="按站点分流代理">
+                  <ProxyRoutingCard
+                    rules={draft.config.proxy_rules ?? []}
+                    onChange={(rules) =>
+                      setDraft((current) => ({
+                        ...current,
+                        config: { ...current.config, proxy_rules: rules },
+                      }))
+                    }
+                  />
                 </SectionGroup>
               </div>
             )}
 
-            {/* Panel 4: Engine & App Updates */}
+            {/* Panel 4: Cross-device Sync & Automation */}
+            {activeCategory === "sync" && (
+              <div className="space-y-6">
+                <SectionGroup title="手机端 Cookie 同步">
+                  <MobileCookieSyncCard
+                    onOpenExtensionSettings={() => setActiveCategory("network")}
+                  />
+                </SectionGroup>
+
+                <SectionGroup title="跨端协同与数据备份">
+                  <BackupSyncCard />
+                </SectionGroup>
+
+                <SectionGroup title="本地 API 与 Webhook 自动化">
+                  <LocalApiCard
+                    config={draft.config}
+                    onPatch={(patch) =>
+                      setDraft((current) => ({
+                        ...current,
+                        config: { ...current.config, ...patch },
+                      }))
+                    }
+                  />
+                </SectionGroup>
+              </div>
+            )}
+
+            {/* Panel 5: Engine & App Updates */}
             {activeCategory === "updates" && (
               <div className="space-y-6">
                 <SectionGroup title="下载引擎（yt-dlp）">
@@ -1937,10 +1991,6 @@ export function Settings({
                       </div>
                     )}
                   </div>
-                </SectionGroup>
-
-                <SectionGroup title="手机端同步">
-                  <MobileCookieSyncCard />
                 </SectionGroup>
               </div>
             )}

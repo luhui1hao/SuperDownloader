@@ -96,6 +96,7 @@ impl ZhihuAnswer {
                 live_photo_video_url: None,
                 streams,
             }],
+            ..Default::default()
         }
     }
 }

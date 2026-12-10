@@ -1013,11 +1013,21 @@ public func FfiConverterTypeFfiProgressListener_lower(_ value: FfiProgressListen
 
 public protocol SdClientProtocol : AnyObject {
     
+    func builtinCnDirectRules()  -> [FfiProxyRule]
+    
     func cancelTask(taskId: String) async  -> Bool
+    
+    func clearPartialDownload(outputPath: String) async 
+    
+    func downloadAudioOnly(taskId: String, stream: FfiMediaStream, outputPath: String, listener: FfiProgressListener?) async throws  -> String
     
     func downloadStream(taskId: String, stream: FfiMediaStream, outputPath: String, listener: FfiProgressListener?) async throws  -> String
     
+    func downloadStreamResumable(taskId: String, stream: FfiMediaStream, outputPath: String, listener: FfiProgressListener?) async throws  -> String
+    
     func getProxy() async  -> String
+    
+    func getProxyRules() async  -> [FfiProxyRule]
     
     func isSupportedUrl(url: String)  -> Bool
     
@@ -1026,6 +1036,10 @@ public protocol SdClientProtocol : AnyObject {
     func setMaxConnections(maxConnections: UInt64) async 
     
     func setProxy(proxy: String) async 
+    
+    func setProxyRules(rules: [FfiProxyRule]) async 
+    
+    func supportedPlatforms()  -> [String]
     
 }
 
@@ -1087,6 +1101,13 @@ public convenience init(bridge: FfiPlatformBridge) {
     
 
     
+open func builtinCnDirectRules() -> [FfiProxyRule] {
+    return try!  FfiConverterSequenceTypeFfiProxyRule.lift(try! rustCall() {
+    uniffi_sd_ffi_fn_method_sdclient_builtin_cn_direct_rules(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
 open func cancelTask(taskId: String)async  -> Bool {
     return
         try!  await uniffiRustCallAsync(
@@ -1105,11 +1126,63 @@ open func cancelTask(taskId: String)async  -> Bool {
         )
 }
     
+open func clearPartialDownload(outputPath: String)async  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_sd_ffi_fn_method_sdclient_clear_partial_download(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(outputPath)
+                )
+            },
+            pollFunc: ffi_sd_ffi_rust_future_poll_void,
+            completeFunc: ffi_sd_ffi_rust_future_complete_void,
+            freeFunc: ffi_sd_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+open func downloadAudioOnly(taskId: String, stream: FfiMediaStream, outputPath: String, listener: FfiProgressListener?)async throws  -> String {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_sd_ffi_fn_method_sdclient_download_audio_only(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(taskId),FfiConverterTypeFfiMediaStream.lower(stream),FfiConverterString.lower(outputPath),FfiConverterOptionTypeFfiProgressListener.lower(listener)
+                )
+            },
+            pollFunc: ffi_sd_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_sd_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_sd_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
 open func downloadStream(taskId: String, stream: FfiMediaStream, outputPath: String, listener: FfiProgressListener?)async throws  -> String {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_sd_ffi_fn_method_sdclient_download_stream(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(taskId),FfiConverterTypeFfiMediaStream.lower(stream),FfiConverterString.lower(outputPath),FfiConverterOptionTypeFfiProgressListener.lower(listener)
+                )
+            },
+            pollFunc: ffi_sd_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_sd_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_sd_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
+open func downloadStreamResumable(taskId: String, stream: FfiMediaStream, outputPath: String, listener: FfiProgressListener?)async throws  -> String {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_sd_ffi_fn_method_sdclient_download_stream_resumable(
                     self.uniffiClonePointer(),
                     FfiConverterString.lower(taskId),FfiConverterTypeFfiMediaStream.lower(stream),FfiConverterString.lower(outputPath),FfiConverterOptionTypeFfiProgressListener.lower(listener)
                 )
@@ -1135,6 +1208,24 @@ open func getProxy()async  -> String {
             completeFunc: ffi_sd_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_sd_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func getProxyRules()async  -> [FfiProxyRule] {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_sd_ffi_fn_method_sdclient_get_proxy_rules(
+                    self.uniffiClonePointer()
+                    
+                )
+            },
+            pollFunc: ffi_sd_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_sd_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_sd_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFfiProxyRule.lift,
             errorHandler: nil
             
         )
@@ -1199,6 +1290,31 @@ open func setProxy(proxy: String)async  {
             errorHandler: nil
             
         )
+}
+    
+open func setProxyRules(rules: [FfiProxyRule])async  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_sd_ffi_fn_method_sdclient_set_proxy_rules(
+                    self.uniffiClonePointer(),
+                    FfiConverterSequenceTypeFfiProxyRule.lower(rules)
+                )
+            },
+            pollFunc: ffi_sd_ffi_rust_future_poll_void,
+            completeFunc: ffi_sd_ffi_rust_future_complete_void,
+            freeFunc: ffi_sd_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+open func supportedPlatforms() -> [String] {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_sd_ffi_fn_method_sdclient_supported_platforms(self.uniffiClonePointer(),$0
+    )
+})
 }
     
 
@@ -1347,10 +1463,14 @@ public struct FfiMediaCollection {
     public var thumbnail: String?
     public var currentIndex: UInt32?
     public var items: [FfiMediaItem]
+    public var description: String?
+    public var publishedAt: String?
+    public var authorUrl: String?
+    public var subtitles: [FfiSubtitleTrack]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, platform: String, title: String, author: String?, webpageUrl: String, thumbnail: String?, currentIndex: UInt32?, items: [FfiMediaItem]) {
+    public init(id: String, platform: String, title: String, author: String?, webpageUrl: String, thumbnail: String?, currentIndex: UInt32?, items: [FfiMediaItem], description: String?, publishedAt: String?, authorUrl: String?, subtitles: [FfiSubtitleTrack]) {
         self.id = id
         self.platform = platform
         self.title = title
@@ -1359,6 +1479,10 @@ public struct FfiMediaCollection {
         self.thumbnail = thumbnail
         self.currentIndex = currentIndex
         self.items = items
+        self.description = description
+        self.publishedAt = publishedAt
+        self.authorUrl = authorUrl
+        self.subtitles = subtitles
     }
 }
 
@@ -1390,6 +1514,18 @@ extension FfiMediaCollection: Equatable, Hashable {
         if lhs.items != rhs.items {
             return false
         }
+        if lhs.description != rhs.description {
+            return false
+        }
+        if lhs.publishedAt != rhs.publishedAt {
+            return false
+        }
+        if lhs.authorUrl != rhs.authorUrl {
+            return false
+        }
+        if lhs.subtitles != rhs.subtitles {
+            return false
+        }
         return true
     }
 
@@ -1402,6 +1538,10 @@ extension FfiMediaCollection: Equatable, Hashable {
         hasher.combine(thumbnail)
         hasher.combine(currentIndex)
         hasher.combine(items)
+        hasher.combine(description)
+        hasher.combine(publishedAt)
+        hasher.combine(authorUrl)
+        hasher.combine(subtitles)
     }
 }
 
@@ -1420,7 +1560,11 @@ public struct FfiConverterTypeFfiMediaCollection: FfiConverterRustBuffer {
                 webpageUrl: FfiConverterString.read(from: &buf), 
                 thumbnail: FfiConverterOptionString.read(from: &buf), 
                 currentIndex: FfiConverterOptionUInt32.read(from: &buf), 
-                items: FfiConverterSequenceTypeFfiMediaItem.read(from: &buf)
+                items: FfiConverterSequenceTypeFfiMediaItem.read(from: &buf), 
+                description: FfiConverterOptionString.read(from: &buf), 
+                publishedAt: FfiConverterOptionString.read(from: &buf), 
+                authorUrl: FfiConverterOptionString.read(from: &buf), 
+                subtitles: FfiConverterSequenceTypeFfiSubtitleTrack.read(from: &buf)
         )
     }
 
@@ -1433,6 +1577,10 @@ public struct FfiConverterTypeFfiMediaCollection: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.thumbnail, into: &buf)
         FfiConverterOptionUInt32.write(value.currentIndex, into: &buf)
         FfiConverterSequenceTypeFfiMediaItem.write(value.items, into: &buf)
+        FfiConverterOptionString.write(value.description, into: &buf)
+        FfiConverterOptionString.write(value.publishedAt, into: &buf)
+        FfiConverterOptionString.write(value.authorUrl, into: &buf)
+        FfiConverterSequenceTypeFfiSubtitleTrack.write(value.subtitles, into: &buf)
     }
 }
 
@@ -1712,6 +1860,170 @@ public func FfiConverterTypeFfiMediaStream_lower(_ value: FfiMediaStream) -> Rus
 }
 
 
+public struct FfiProxyRule {
+    public var pattern: String
+    public var action: FfiProxyAction
+    public var customProxy: String
+    public var enabled: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(pattern: String, action: FfiProxyAction, customProxy: String, enabled: Bool) {
+        self.pattern = pattern
+        self.action = action
+        self.customProxy = customProxy
+        self.enabled = enabled
+    }
+}
+
+
+
+extension FfiProxyRule: Equatable, Hashable {
+    public static func ==(lhs: FfiProxyRule, rhs: FfiProxyRule) -> Bool {
+        if lhs.pattern != rhs.pattern {
+            return false
+        }
+        if lhs.action != rhs.action {
+            return false
+        }
+        if lhs.customProxy != rhs.customProxy {
+            return false
+        }
+        if lhs.enabled != rhs.enabled {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(pattern)
+        hasher.combine(action)
+        hasher.combine(customProxy)
+        hasher.combine(enabled)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiProxyRule: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiProxyRule {
+        return
+            try FfiProxyRule(
+                pattern: FfiConverterString.read(from: &buf), 
+                action: FfiConverterTypeFfiProxyAction.read(from: &buf), 
+                customProxy: FfiConverterString.read(from: &buf), 
+                enabled: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiProxyRule, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.pattern, into: &buf)
+        FfiConverterTypeFfiProxyAction.write(value.action, into: &buf)
+        FfiConverterString.write(value.customProxy, into: &buf)
+        FfiConverterBool.write(value.enabled, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiProxyRule_lift(_ buf: RustBuffer) throws -> FfiProxyRule {
+    return try FfiConverterTypeFfiProxyRule.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiProxyRule_lower(_ value: FfiProxyRule) -> RustBuffer {
+    return FfiConverterTypeFfiProxyRule.lower(value)
+}
+
+
+public struct FfiSubtitleTrack {
+    public var lang: String
+    public var label: String?
+    public var url: String
+    public var ext: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lang: String, label: String?, url: String, ext: String) {
+        self.lang = lang
+        self.label = label
+        self.url = url
+        self.ext = ext
+    }
+}
+
+
+
+extension FfiSubtitleTrack: Equatable, Hashable {
+    public static func ==(lhs: FfiSubtitleTrack, rhs: FfiSubtitleTrack) -> Bool {
+        if lhs.lang != rhs.lang {
+            return false
+        }
+        if lhs.label != rhs.label {
+            return false
+        }
+        if lhs.url != rhs.url {
+            return false
+        }
+        if lhs.ext != rhs.ext {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(lang)
+        hasher.combine(label)
+        hasher.combine(url)
+        hasher.combine(ext)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSubtitleTrack: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSubtitleTrack {
+        return
+            try FfiSubtitleTrack(
+                lang: FfiConverterString.read(from: &buf), 
+                label: FfiConverterOptionString.read(from: &buf), 
+                url: FfiConverterString.read(from: &buf), 
+                ext: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSubtitleTrack, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.lang, into: &buf)
+        FfiConverterOptionString.write(value.label, into: &buf)
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterString.write(value.ext, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSubtitleTrack_lift(_ buf: RustBuffer) throws -> FfiSubtitleTrack {
+    return try FfiConverterTypeFfiSubtitleTrack.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSubtitleTrack_lower(_ value: FfiSubtitleTrack) -> RustBuffer {
+    return FfiConverterTypeFfiSubtitleTrack.lower(value)
+}
+
+
 public enum FfiError {
 
     
@@ -1830,6 +2142,7 @@ public enum FfiMediaKind {
     case video
     case image
     case livePhoto
+    case audio
 }
 
 
@@ -1849,6 +2162,8 @@ public struct FfiConverterTypeFfiMediaKind: FfiConverterRustBuffer {
         
         case 3: return .livePhoto
         
+        case 4: return .audio
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -1867,6 +2182,10 @@ public struct FfiConverterTypeFfiMediaKind: FfiConverterRustBuffer {
         
         case .livePhoto:
             writeInt(&buf, Int32(3))
+        
+        
+        case .audio:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -1890,6 +2209,77 @@ public func FfiConverterTypeFfiMediaKind_lower(_ value: FfiMediaKind) -> RustBuf
 
 
 extension FfiMediaKind: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiProxyAction {
+    
+    case direct
+    case global
+    case custom
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiProxyAction: FfiConverterRustBuffer {
+    typealias SwiftType = FfiProxyAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiProxyAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .direct
+        
+        case 2: return .global
+        
+        case 3: return .custom
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiProxyAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .direct:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .global:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .custom:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiProxyAction_lift(_ buf: RustBuffer) throws -> FfiProxyAction {
+    return try FfiConverterTypeFfiProxyAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiProxyAction_lower(_ value: FfiProxyAction) -> RustBuffer {
+    return FfiConverterTypeFfiProxyAction.lower(value)
+}
+
+
+
+extension FfiProxyAction: Equatable, Hashable {}
 
 
 
@@ -2016,6 +2406,31 @@ fileprivate struct FfiConverterOptionTypeFfiProgressListener: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiMediaItem: FfiConverterRustBuffer {
     typealias SwiftType = [FfiMediaItem]
 
@@ -2058,6 +2473,56 @@ fileprivate struct FfiConverterSequenceTypeFfiMediaStream: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiMediaStream.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiProxyRule: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiProxyRule]
+
+    public static func write(_ value: [FfiProxyRule], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiProxyRule.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiProxyRule] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiProxyRule]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiProxyRule.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiSubtitleTrack: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiSubtitleTrack]
+
+    public static func write(_ value: [FfiSubtitleTrack], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiSubtitleTrack.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiSubtitleTrack] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiSubtitleTrack]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiSubtitleTrack.read(from: &buf))
         }
         return seq
     }
@@ -2228,13 +2693,28 @@ private var initializationResult: InitializationResult = {
     if (uniffi_sd_ffi_checksum_method_ffiprogresslistener_on_progress() != 22714) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_sd_ffi_checksum_method_sdclient_builtin_cn_direct_rules() != 42317) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_sd_ffi_checksum_method_sdclient_cancel_task() != 5225) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sd_ffi_checksum_method_sdclient_clear_partial_download() != 49681) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sd_ffi_checksum_method_sdclient_download_audio_only() != 47462) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_sd_ffi_checksum_method_sdclient_download_stream() != 40582) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_sd_ffi_checksum_method_sdclient_download_stream_resumable() != 24824) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_sd_ffi_checksum_method_sdclient_get_proxy() != 36124) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sd_ffi_checksum_method_sdclient_get_proxy_rules() != 15537) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_sd_ffi_checksum_method_sdclient_is_supported_url() != 8825) {
@@ -2247,6 +2727,12 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_sd_ffi_checksum_method_sdclient_set_proxy() != 62317) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sd_ffi_checksum_method_sdclient_set_proxy_rules() != 46722) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_sd_ffi_checksum_method_sdclient_supported_platforms() != 44793) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_sd_ffi_checksum_constructor_sdclient_new() != 46838) {

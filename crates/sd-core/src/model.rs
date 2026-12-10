@@ -36,6 +36,15 @@ pub enum MediaKind {
     Video,
     Image,
     LivePhoto,
+    Audio,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubtitleTrack {
+    pub lang: String,
+    pub label: Option<String>,
+    pub url: String,
+    pub ext: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -67,7 +76,7 @@ pub struct MediaItem {
     pub streams: Vec<MediaStream>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct MediaCollection {
     pub id: String,
     pub platform: String,
@@ -77,4 +86,12 @@ pub struct MediaCollection {
     pub thumbnail: Option<String>,
     pub current_index: Option<u32>,
     pub items: Vec<MediaItem>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub author_url: Option<String>,
+    #[serde(default)]
+    pub subtitles: Vec<SubtitleTrack>,
 }

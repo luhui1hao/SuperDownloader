@@ -3,10 +3,12 @@ resolver = "2"
 members = [
     "crates/sd-core",
     "crates/sd-ffi",
+    "crates/sd-cli",
     "src-tauri",
 ]
 default-members = [
     "crates/sd-core",
     "crates/sd-ffi",
+    "crates/sd-cli",
     "src-tauri",
 ]

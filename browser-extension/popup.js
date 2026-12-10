@@ -1,10 +1,15 @@
 const COOKIE_SITE_ORDER = [
-  { id: "youtube", label: "YouTube" },
   { id: "bilibili", label: "哔哩哔哩" },
+  { id: "youtube", label: "YouTube" },
   { id: "douyin", label: "抖音" },
   { id: "xiaohongshu", label: "小红书" },
-  { id: "instagram", label: "Instagram" },
   { id: "twitter", label: "X / Twitter" },
+  { id: "instagram", label: "Instagram" },
+  { id: "threads", label: "Threads" },
+  { id: "weibo", label: "微博" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "kuaishou", label: "快手" },
+  { id: "pinterest", label: "Pinterest" },
   { id: "reddit", label: "Reddit" },
 ];
 
@@ -545,5 +550,93 @@ syncNowBtn.addEventListener("click", async () => {
     showFeedback("已刷新受限网站登录会话", "success");
   }
 });
+
+const scanBatchBtn = document.getElementById("scanBatchBtn");
+const batchCard = document.getElementById("batchCard");
+const batchCountLabel = document.getElementById("batchCountLabel");
+const batchSendBtn = document.getElementById("batchSendBtn");
+const batchList = document.getElementById("batchList");
+let collectedBatchItems = [];
+
+function renderBatchCollector(items) {
+  collectedBatchItems = items;
+  if (!batchCard || !batchList || !batchCountLabel) return;
+  batchCard.hidden = items.length === 0;
+  batchCountLabel.textContent = `${items.length} 项`;
+  batchList.textContent = "";
+  for (const item of items.slice(0, 30)) {
+    const row = document.createElement("div");
+    row.className = "sniffed-item";
+    const label = document.createElement("span");
+    label.className = "sniffed-url";
+    const kindTag = item.kind === "video" ? "[视频]" : item.kind === "image" ? "[原图]" : `[${item.platform || "帖子"}]`;
+    label.textContent = `${kindTag} ${item.title || item.url}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "link-btn";
+    btn.textContent = "下载";
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "已推送";
+      await sendMessage({
+        type: "quickDownload",
+        url: item.url,
+        title: item.title || "",
+        referer: activeTabUrl,
+      });
+    });
+    row.appendChild(label);
+    row.appendChild(btn);
+    batchList.appendChild(row);
+  }
+}
+
+if (scanBatchBtn) {
+  scanBatchBtn.addEventListener("click", async () => {
+    if (activeTabId == null) return;
+    scanBatchBtn.disabled = true;
+    scanBatchBtn.textContent = "扫描中...";
+    try {
+      const res = await new Promise((resolve) => {
+        chrome.tabs.sendMessage(activeTabId, { type: "collectPageMedia" }, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+            return;
+          }
+          resolve(resp || { ok: false });
+        });
+      });
+      if (res?.ok && Array.isArray(res.items) && res.items.length > 0) {
+        renderBatchCollector(res.items);
+        showFeedback(`已扫描到 ${res.items.length} 个可采集媒体/帖子链接`, "success");
+      } else {
+        renderBatchCollector([]);
+        showFeedback("当前页面未发现可批量采集的高清图片、视频或帖子链接", "error");
+      }
+    } finally {
+      scanBatchBtn.disabled = false;
+      scanBatchBtn.textContent = "批量采集";
+    }
+  });
+}
+
+if (batchSendBtn) {
+  batchSendBtn.addEventListener("click", async () => {
+    if (collectedBatchItems.length === 0) return;
+    batchSendBtn.disabled = true;
+    let pushed = 0;
+    for (const item of collectedBatchItems.slice(0, 30)) {
+      const resp = await sendMessage({
+        type: "quickDownload",
+        url: item.url,
+        title: item.title || "",
+        referer: activeTabUrl,
+      });
+      if (resp?.ok) pushed += 1;
+    }
+    batchSendBtn.disabled = false;
+    showFeedback(`已批量推送 ${pushed} 个项目至桌面端下载队列`, "success");
+  });
+}
 
 void init();

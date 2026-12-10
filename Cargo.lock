@@ -3845,6 +3845,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sd-cli"
+version = "0.3.1"
+dependencies = [
+ "reqwest",
+ "sd-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "sd-core"
 version = "0.3.1"
 dependencies = [
@@ -4940,6 +4952,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
+ "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",

@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use sd_core::bridge::PlatformBridge;
 use sd_core::core::{DownloadProgressEvent, ProgressSink, SuperDownloaderCore};
 use sd_core::error::CoreError;
-use sd_core::model::{MediaCollection, MediaItem, MediaKind, MediaStream};
+use sd_core::model::{MediaCollection, MediaItem, MediaKind, MediaStream, SubtitleTrack};
+use sd_core::proxy::{builtin_cn_direct_preset, ProxyAction, ProxyRule};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -60,6 +61,7 @@ pub enum FfiMediaKind {
     Video,
     Image,
     LivePhoto,
+    Audio,
 }
 
 impl From<MediaKind> for FfiMediaKind {
@@ -68,6 +70,83 @@ impl From<MediaKind> for FfiMediaKind {
             MediaKind::Video => Self::Video,
             MediaKind::Image => Self::Image,
             MediaKind::LivePhoto => Self::LivePhoto,
+            MediaKind::Audio => Self::Audio,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSubtitleTrack {
+    pub lang: String,
+    pub label: Option<String>,
+    pub url: String,
+    pub ext: String,
+}
+
+impl From<SubtitleTrack> for FfiSubtitleTrack {
+    fn from(value: SubtitleTrack) -> Self {
+        Self {
+            lang: value.lang,
+            label: value.label,
+            url: value.url,
+            ext: value.ext,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiProxyAction {
+    Direct,
+    Global,
+    Custom,
+}
+
+impl From<FfiProxyAction> for ProxyAction {
+    fn from(value: FfiProxyAction) -> Self {
+        match value {
+            FfiProxyAction::Direct => Self::Direct,
+            FfiProxyAction::Global => Self::Global,
+            FfiProxyAction::Custom => Self::Custom,
+        }
+    }
+}
+
+impl From<ProxyAction> for FfiProxyAction {
+    fn from(value: ProxyAction) -> Self {
+        match value {
+            ProxyAction::Direct => Self::Direct,
+            ProxyAction::Global => Self::Global,
+            ProxyAction::Custom => Self::Custom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiProxyRule {
+    pub pattern: String,
+    pub action: FfiProxyAction,
+    pub custom_proxy: String,
+    pub enabled: bool,
+}
+
+impl From<FfiProxyRule> for ProxyRule {
+    fn from(value: FfiProxyRule) -> Self {
+        Self {
+            pattern: value.pattern,
+            action: value.action.into(),
+            custom_proxy: value.custom_proxy,
+            enabled: value.enabled,
+        }
+    }
+}
+
+impl From<ProxyRule> for FfiProxyRule {
+    fn from(value: ProxyRule) -> Self {
+        Self {
+            pattern: value.pattern,
+            action: value.action.into(),
+            custom_proxy: value.custom_proxy,
+            enabled: value.enabled,
         }
     }
 }
@@ -166,6 +245,10 @@ pub struct FfiMediaCollection {
     pub thumbnail: Option<String>,
     pub current_index: Option<u32>,
     pub items: Vec<FfiMediaItem>,
+    pub description: Option<String>,
+    pub published_at: Option<String>,
+    pub author_url: Option<String>,
+    pub subtitles: Vec<FfiSubtitleTrack>,
 }
 
 impl From<MediaCollection> for FfiMediaCollection {
@@ -179,6 +262,10 @@ impl From<MediaCollection> for FfiMediaCollection {
             thumbnail: value.thumbnail,
             current_index: value.current_index,
             items: value.items.into_iter().map(Into::into).collect(),
+            description: value.description,
+            published_at: value.published_at,
+            author_url: value.author_url,
+            subtitles: value.subtitles.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -272,6 +359,32 @@ impl SdClient {
         self.inner.get_proxy().await
     }
 
+    pub async fn set_proxy_rules(&self, rules: Vec<FfiProxyRule>) {
+        self.inner
+            .set_proxy_rules(rules.into_iter().map(Into::into).collect())
+            .await;
+    }
+
+    pub async fn get_proxy_rules(&self) -> Vec<FfiProxyRule> {
+        self.inner
+            .get_proxy_rules()
+            .await
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn builtin_cn_direct_rules(&self) -> Vec<FfiProxyRule> {
+        builtin_cn_direct_preset()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn supported_platforms(&self) -> Vec<String> {
+        self.inner.supported_platforms()
+    }
+
     pub async fn set_max_connections(&self, max_connections: u64) {
         self.inner.set_max_connections(max_connections).await;
     }
@@ -303,6 +416,46 @@ impl SdClient {
             .download_stream(&task_id, &core_stream, Path::new(&output_path), sink)
             .await?;
         Ok(saved.to_string_lossy().to_string())
+    }
+
+    pub async fn download_stream_resumable(
+        &self,
+        task_id: String,
+        stream: FfiMediaStream,
+        output_path: String,
+        listener: Option<Arc<dyn FfiProgressListener>>,
+    ) -> Result<String, FfiError> {
+        let sink: Option<Arc<dyn ProgressSink>> =
+            listener.map(|l| Arc::new(ProgressAdapter(l)) as Arc<dyn ProgressSink>);
+        let core_stream: MediaStream = stream.into();
+        let saved = self
+            .inner
+            .download_stream_resumable(&task_id, &core_stream, Path::new(&output_path), sink)
+            .await?;
+        Ok(saved.to_string_lossy().to_string())
+    }
+
+    pub async fn download_audio_only(
+        &self,
+        task_id: String,
+        stream: FfiMediaStream,
+        output_path: String,
+        listener: Option<Arc<dyn FfiProgressListener>>,
+    ) -> Result<String, FfiError> {
+        let sink: Option<Arc<dyn ProgressSink>> =
+            listener.map(|l| Arc::new(ProgressAdapter(l)) as Arc<dyn ProgressSink>);
+        let core_stream: MediaStream = stream.into();
+        let saved = self
+            .inner
+            .download_audio_only(&task_id, &core_stream, Path::new(&output_path), sink)
+            .await?;
+        Ok(saved.to_string_lossy().to_string())
+    }
+
+    pub async fn clear_partial_download(&self, output_path: String) {
+        self.inner
+            .clear_partial_download(Path::new(&output_path))
+            .await;
     }
 
     pub async fn cancel_task(&self, task_id: String) -> bool {

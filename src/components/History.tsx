@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Download,
   History as HistoryIcon,
   Loader2,
   Search,
@@ -92,6 +93,22 @@ export function History() {
     }
   };
 
+  const handleExportManifest = () => {
+    const lines = historyTasks.map(
+      (item) =>
+        `${item.title}\t${item.status}\t${item.url}\t${item.filepath ?? ""}`
+    );
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `superdownloader-history-${new Date().toISOString().slice(0, 10)}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (counts.total === 0) {
     return (
       <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border/90 bg-card/50 px-6 py-16 text-center">
@@ -125,6 +142,16 @@ export function History() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportManifest}
+              disabled={historyTasks.length === 0}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+              title="导出当前筛选结果的下载清单"
+            >
+              <Download size={13} />
+              导出清单
+            </button>
             <ClearInvalidRecordsButton disabled={isClearing} />
             <button
               type="button"
