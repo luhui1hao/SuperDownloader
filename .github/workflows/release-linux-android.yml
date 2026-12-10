@@ -1,4 +1,4 @@
-name: Release Linux, Android & Extensions
+name: Release Linux & Android
 
 on:
   push:
@@ -166,41 +166,6 @@ jobs:
           assets=(release-assets/android/*.apk)
           if [[ "${#assets[@]}" -eq 0 ]]; then
             echo "No Android APK artifact found to upload." >&2
-            exit 1
-          fi
-          if ! gh release view "$TARGET_TAG" >/dev/null 2>&1; then
-            gh release create "$TARGET_TAG" --draft --title "SuperDownloader $TARGET_TAG" --notes "Release in progress..." || true
-          fi
-          gh release upload "$TARGET_TAG" "${assets[@]}" --clobber
-
-  release-extensions:
-    name: Package Browser Extensions (Chrome / Edge / Firefox / Safari)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Build multi-browser extension bundles
-        run: node scripts/build-extensions.mjs --store
-
-      - name: Upload extension bundles to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          assets=(dist/extensions/*.zip)
-          if [[ "${#assets[@]}" -eq 0 ]]; then
-            echo "No extension zip artifacts found to upload." >&2
             exit 1
           fi
           if ! gh release view "$TARGET_TAG" >/dev/null 2>&1; then
