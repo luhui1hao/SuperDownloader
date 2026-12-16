@@ -15,8 +15,8 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.4.0-d97757?style=flat-square" alt="App Version v0.4.0" />
-    <img src="https://img.shields.io/badge/Extension-v2.3.0-3f7d58?style=flat-square" alt="Browser Extension v2.3.0" />
+    <img src="https://img.shields.io/badge/App-v0.4.1-d97757?style=flat-square" alt="App Version v0.4.1" />
+    <img src="https://img.shields.io/badge/Extension-v2.3.1-3f7d58?style=flat-square" alt="Browser Extension v2.3.1" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI Mobile" />
@@ -121,13 +121,17 @@ SuperDownloader/
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Desktop App** | `v0.4.0` | Signed Windows (`x64` NSIS), macOS (`aarch64` `.dmg`), and Linux (`.deb` / `AppImage`) |
-| **Shared Rust Core & CLI** | `v0.4.0` | `crates/sd-core`, `crates/sd-ffi` (UniFFI Swift / Kotlin), and `crates/sd-cli` (`sd`) |
+| **Desktop App** | `v0.4.1` | Signed Windows (`x64` NSIS), macOS (`aarch64` `.dmg`), and Linux (`.deb` / `AppImage`) |
+| **Shared Rust Core & CLI** | `v0.4.1` | `crates/sd-core`, `crates/sd-ffi` (UniFFI Swift / Kotlin), and `crates/sd-cli` (`sd`) |
 | **Mobile Apps** | `v0.4.0` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
-| **Browser Extension** | `v2.3.0` | Bundled in `browser-extension/`, packaged for Chrome / Edge / Firefox / Safari |
+| **Browser Extension** | `v2.3.1` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
+
+- **`v0.4.1`**:
+  - Fixed YouTube Shorts browser extension (`v2.3.1`) button injection for the updated `extract-action-bar` / `reel-action-bar-view-model` UI so the circular download button mounts directly inside the right-hand vertical action column (above the sound thumbnail) instead of falling back to the bottom-right floating button.
+  - Fixed Linux (`.deb` / `AppImage`) and Android (`arm64-v8a` APK) GitHub Actions release workflows and stopped publishing standalone browser extension zip archives to GitHub Releases.
 
 - **`v0.4.0`**:
   - Expanded native pure-Rust `sd-core` extractors to cover **Bilibili**, **YouTube**, **Threads**, **Weibo**, **TikTok**, **Kuaishou**, and **Pinterest** alongside existing sites, with per-site proxy routing rules and a built-in CN-direct preset.
@@ -307,15 +311,15 @@ Back up both files in a secure password manager. GitHub Secrets cannot be read b
 Use a stable semantic version without a leading `v`. `release:prepare` updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `crates/sd-core/Cargo.toml`, `crates/sd-ffi/Cargo.toml`, `Cargo.lock`, and `src-tauri/tauri.conf.json` together:
 
 ```powershell
-npm run release:prepare -- 0.4.0
+npm run release:prepare -- 0.4.1
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml crates/sd-cli/Cargo.toml src-tauri/tauri.conf.json
-git commit -m "chore: release v0.4.0"
+git commit -m "chore: release v0.4.1"
 git push origin master
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 ```
 
 The tag must match all project versions or CI stops before building. After CI succeeds, confirm the GitHub Release includes `latest.json`, installers, and `.sig` signatures.

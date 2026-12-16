@@ -15,8 +15,8 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.4.0-d97757?style=flat-square" alt="桌面端版本 v0.4.0" />
-    <img src="https://img.shields.io/badge/Extension-v2.3.0-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.3.0" />
+    <img src="https://img.shields.io/badge/App-v0.4.1-d97757?style=flat-square" alt="桌面端版本 v0.4.1" />
+    <img src="https://img.shields.io/badge/Extension-v2.3.1-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.3.1" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI 移动端" />
@@ -121,13 +121,17 @@ SuperDownloader/
 
 | 组件 | 当前版本 | 说明 |
 | --- | --- | --- |
-| **桌面客户端** | `v0.4.0` | 提供 Windows (`x64` NSIS)、macOS (`aarch64` `.dmg`) 与 Linux (`.deb` / `AppImage`) |
-| **共享 Rust 核心与 CLI** | `v0.4.0` | `crates/sd-core`、`crates/sd-ffi`（UniFFI Swift / Kotlin）与 `crates/sd-cli`（`sd`） |
+| **桌面客户端** | `v0.4.1` | 提供 Windows (`x64` NSIS)、macOS (`aarch64` `.dmg`) 与 Linux (`.deb` / `AppImage`) |
+| **共享 Rust 核心与 CLI** | `v0.4.1` | `crates/sd-core`、`crates/sd-ffi`（UniFFI Swift / Kotlin）与 `crates/sd-cli`（`sd`） |
 | **移动端原生工程** | `v0.4.0` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
-| **浏览器扩展** | `v2.3.0` | 位于 `browser-extension/`，支持 Chrome / Edge / Firefox / Safari 打包 |
+| **浏览器扩展** | `v2.3.1` | 位于 `browser-extension/`，随桌面端自动同步 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
 ### 近期更新日志
+
+- **`v0.4.1`**：
+  - 修复浏览器扩展（`v2.3.1`）在 YouTube 新版 Shorts（`extract-action-bar` / `reel-action-bar-view-model`）页面的按钮注入，使圆形下载按钮直接挂载在右侧操作纵列（音频封面上方），不再错误回退至右下角悬浮按钮。
+  - 修复 Linux（`.deb` / `AppImage`）与 Android（`arm64-v8a` APK）自动发布流水线，并停止在 GitHub Releases 单独上传浏览器扩展压缩包。
 
 - **`v0.4.0`**：
   - `sd-core` 纯 Rust 原生解析器扩展新增 **B站、YouTube、Threads、微博、TikTok、快手、Pinterest**，并支持按站点分流代理规则与内置国内直连预设。
@@ -307,15 +311,15 @@ Get-Content -LiteralPath ".cache/super-downloader-updater.password" -Raw |
 使用不带 `v` 前缀的语义化版本号。`release:prepare` 会同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`crates/sd-core/Cargo.toml`、`crates/sd-ffi/Cargo.toml`、`Cargo.lock` 和 `src-tauri/tauri.conf.json`：
 
 ```powershell
-npm run release:prepare -- 0.4.0
+npm run release:prepare -- 0.4.1
 npm run test:release
 npm test
 npm run build
 git add package.json package-lock.json Cargo.lock src-tauri/Cargo.toml crates/sd-core/Cargo.toml crates/sd-ffi/Cargo.toml crates/sd-cli/Cargo.toml src-tauri/tauri.conf.json
-git commit -m "chore: release v0.4.0"
+git commit -m "chore: release v0.4.1"
 git push origin master
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 ```
 
 标签必须与项目各处的版本号完全一致，否则工作流会在构建前终止。工作流成功后，请确认 GitHub Release 包含 `latest.json`、安装包与 `.sig` 签名文件。
