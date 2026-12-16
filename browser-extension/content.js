@@ -121,13 +121,21 @@
     .v-youtube.dark:hover { background: rgba(255, 255, 255, 0.2); }
 
     /* YouTube Shorts circular rail button */
+    :host([data-sd-button-host="youtube-shorts"]) {
+      display: flex;
+      justify-content: center;
+      width: 48px;
+      margin: 0 0 8px 0;
+    }
     .v-youtube-shorts {
+      width: 48px;
       flex-direction: column;
       gap: 4px;
-      margin-top: 12px;
       color: #0f0f0f;
       font-size: 12px;
+      line-height: 18px;
       font-weight: 500;
+      text-align: center;
     }
     .v-youtube-shorts .sd-circle {
       width: 48px;
@@ -136,13 +144,13 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: rgba(0, 0, 0, 0.06);
+      background: rgba(0, 0, 0, 0.05);
       transition: background-color 140ms ease;
     }
-    .v-youtube-shorts:hover .sd-circle { background: rgba(0, 0, 0, 0.12); }
+    .v-youtube-shorts:hover .sd-circle { background: rgba(0, 0, 0, 0.1); }
     .v-youtube-shorts.dark { color: #f1f1f1; }
-    .v-youtube-shorts.dark .sd-circle { background: rgba(255, 255, 255, 0.12); }
-    .v-youtube-shorts.dark:hover .sd-circle { background: rgba(255, 255, 255, 0.22); }
+    .v-youtube-shorts.dark .sd-circle { background: rgba(255, 255, 255, 0.1); }
+    .v-youtube-shorts.dark:hover .sd-circle { background: rgba(255, 255, 255, 0.2); }
     .v-youtube-shorts .sd-icon { width: 22px; height: 22px; }
 
     /* Instagram action icon */
@@ -571,16 +579,177 @@
     return Boolean(container.querySelector(`[${BUTTON_HOST_ATTR}="${variant}"]`));
   }
 
+  function isVisibleElement(el) {
+    if (!el || el.isConnected === false) return false;
+    if (el.hidden || el.getAttribute?.("aria-hidden") === "true") return false;
+    try {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  function pickMostVisibleElement(elements) {
+    let best = null;
+    let bestScore = -1;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 900;
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+
+    for (const el of elements) {
+      if (!isVisibleElement(el)) continue;
+      let score = 0;
+      try {
+        const rect = el.getBoundingClientRect();
+        const visibleH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
+        const visibleW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
+        if (visibleH > 0 && visibleW > 0) {
+          const centerY = (rect.top + rect.bottom) / 2;
+          score = visibleH * visibleW + Math.max(0, vh - Math.abs(centerY - vh / 2));
+        }
+      } catch {
+        score = 0;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function isInsideShortsCommentPanel(el) {
+    return Boolean(
+      el?.closest?.(
+        "#shorts-panel-container, ytd-engagement-panel-section-list-renderer, ytd-comment-thread-renderer"
+      )
+    );
+  }
+
+  function findYouTubeShortsActionRail() {
+    const shortsRoot =
+      pickMostVisibleElement(Array.from(document.querySelectorAll("ytd-shorts"))) || document;
+    const activeReel = document.querySelector("ytd-reel-video-renderer[is-active]");
+
+    // 1. Prefer modern view-model action bar (works even when ytd-reel-video-renderer
+    //    lacks [is-active] or when YouTube renders the action bar outside it).
+    if (activeReel) {
+      const activeViewModel = pickMostVisibleElement(
+        Array.from(activeReel.querySelectorAll("reel-action-bar-view-model"))
+      );
+      if (activeViewModel) return activeViewModel;
+    }
+
+    let viewModelBars = Array.from(shortsRoot.querySelectorAll("reel-action-bar-view-model"));
+    if (viewModelBars.length === 0) {
+      viewModelBars = queryElementsDeep(shortsRoot, "reel-action-bar-view-model");
+    }
+    const visibleViewModel = pickMostVisibleElement(
+      viewModelBars.filter((el) => !isInsideShortsCommentPanel(el))
+    );
+    if (visibleViewModel) return visibleViewModel;
+
+    // 2. Resilient fallback if YouTube renames reel-action-bar-view-model:
+    //    locate the visible Shorts like button and use its vertical column parent.
+    const likeButtons = Array.from(
+      shortsRoot.querySelectorAll("like-button-view-model, ytd-toggle-button-renderer#like-button")
+    ).filter((el) => !isInsideShortsCommentPanel(el));
+    const likeParents = [];
+    for (const likeEl of likeButtons) {
+      const parent = likeEl.parentElement;
+      if (!parent || parent.children.length < 2 || likeParents.includes(parent)) continue;
+      if (isInsideShortsCommentPanel(parent)) continue;
+      try {
+        const rect = parent.getBoundingClientRect();
+        if (rect.width > 0 && rect.width <= 120) {
+          likeParents.push(parent);
+        }
+      } catch {
+        likeParents.push(parent);
+      }
+    }
+    const visibleLikeRail = pickMostVisibleElement(likeParents);
+    if (visibleLikeRail) return visibleLikeRail;
+
+    // 3. Legacy Shorts #actions inside an active or visible reel renderer.
+    if (activeReel) {
+      const activeLegacyRail = pickMostVisibleElement(
+        Array.from(activeReel.querySelectorAll("#actions"))
+      );
+      if (activeLegacyRail) return activeLegacyRail;
+    }
+
+    const legacyRails = Array.from(
+      shortsRoot.querySelectorAll(
+        "ytd-reel-video-renderer #actions, ytd-reel-player-overlay-renderer #actions"
+      )
+    );
+    const visibleLegacyRail = pickMostVisibleElement(legacyRails);
+    if (visibleLegacyRail) return visibleLegacyRail;
+
+    // 4. Outer actions container fallback inside ytd-shorts.
+    const outerContainers = Array.from(
+      shortsRoot.querySelectorAll(
+        ".ytReelPlayerOverlayViewModelActionsContainer, .ytwReelsPlayerOverlayLayoutViewModelHostActionBar"
+      )
+    );
+    return pickMostVisibleElement(outerContainers);
+  }
+
+  function isShortsRailDark(rail) {
+    try {
+      const nativeBtn = rail.querySelector("button");
+      if (nativeBtn) {
+        const color = getComputedStyle(nativeBtn).color;
+        if (color && color !== "transparent" && color !== "rgba(0, 0, 0, 0)") {
+          const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+          if (match) {
+            const luminance =
+              0.2126 * Number(match[1]) +
+              0.7152 * Number(match[2]) +
+              0.0722 * Number(match[3]);
+            return luminance > 160;
+          }
+        }
+      }
+    } catch {
+      // Fallback to page theme detection.
+    }
+    return isDarkPage();
+  }
+
+  function insertYouTubeShortsButton(rail, host) {
+    const pivotChild = Array.from(rail.children).find((child) =>
+      child.matches?.("pivot-button-view-model, #pivot-button, ytd-reel-player-header-renderer")
+    );
+    if (pivotChild) {
+      if (host.parentElement !== rail || host.nextElementSibling !== pivotChild) {
+        rail.insertBefore(host, pivotChild);
+      }
+      return;
+    }
+    if (host.parentElement !== rail) {
+      rail.appendChild(host);
+    }
+  }
+
   // --- Site 1: YouTube (Watch + Shorts) ---
   function injectYouTube() {
     const path = location.pathname;
     if (path === "/watch") {
+      document
+        .querySelectorAll(`[${BUTTON_HOST_ATTR}="youtube-shorts"]`)
+        .forEach((node) => node.remove());
       const containers = [
         document.querySelector("ytd-watch-metadata #actions #top-level-buttons-computed"),
         document.querySelector("#above-the-fold #actions #top-level-buttons-computed"),
         document.querySelector("#menu-container #top-level-buttons-computed"),
       ].filter(Boolean);
-      const container = containers[0];
+      const container = pickMostVisibleElement(containers) || containers[0];
       if (container && !hasHostInside(container, "youtube")) {
         const btn = createInlineButton({
           variant: "youtube",
@@ -591,27 +760,54 @@
         });
         container.appendChild(btn);
       }
+      return;
     }
 
     if (path.startsWith("/shorts/")) {
-      const activeReel =
-        document.querySelector("ytd-reel-video-renderer[is-active]") ||
-        document.querySelector("ytd-reel-video-renderer");
-      const rail =
-        activeReel?.querySelector("#actions") ||
-        activeReel?.querySelector("reel-action-bar-view-model");
-      if (rail && !hasHostInside(rail, "youtube-shorts")) {
-        const btn = createInlineButton({
-          variant: "youtube-shorts",
-          source: "youtube-shorts",
-          label: "下载",
-          circular: true,
-          title: "使用 SuperDownloader 解析下载此 Shorts",
-          resolveUrl: () => Adapters.resolveYouTubeUrl(location.href),
-        });
-        rail.appendChild(btn);
+      document
+        .querySelectorAll(`[${BUTTON_HOST_ATTR}="youtube"]`)
+        .forEach((node) => node.remove());
+      const rail = findYouTubeShortsActionRail();
+      const existingHosts = Array.from(
+        document.querySelectorAll(`[${BUTTON_HOST_ATTR}="youtube-shorts"]`)
+      );
+      let mountedHost = null;
+      for (const host of existingHosts) {
+        if (rail && host.parentElement === rail && !mountedHost) {
+          mountedHost = host;
+        } else {
+          host.remove();
+        }
       }
+      if (!rail) return;
+
+      const dark = isShortsRailDark(rail);
+      if (mountedHost) {
+        mountedHost.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+        insertYouTubeShortsButton(rail, mountedHost);
+        return;
+      }
+
+      const btn = createInlineButton({
+        variant: "youtube-shorts",
+        source: "youtube-shorts",
+        label: "下载",
+        circular: true,
+        dark,
+        title: "使用 SuperDownloader 解析下载此 Shorts",
+        resolveUrl: () => Adapters.resolveYouTubeUrl(location.href),
+      });
+      btn.style.cssText =
+        "display:flex;justify-content:center;align-items:center;width:48px;margin:0 0 8px 0;flex-shrink:0;";
+      insertYouTubeShortsButton(rail, btn);
+      return;
     }
+
+    document
+      .querySelectorAll(
+        `[${BUTTON_HOST_ATTR}="youtube"], [${BUTTON_HOST_ATTR}="youtube-shorts"]`
+      )
+      .forEach((node) => node.remove());
   }
 
   // --- Site 2: Instagram (Posts, Reels, Carousels) ---
@@ -1589,14 +1785,20 @@
       lastHref = "";
       handleUrlChange();
     });
+    window.addEventListener("yt-page-data-updated", () => {
+      scheduleScan(180);
+    });
 
-    if (Adapters.detectSite(location.href) === "twitter") {
+    const initialSite = Adapters.detectSite(location.href);
+    if (initialSite === "twitter" || initialSite === "youtube") {
       setInterval(() => {
         if (!document.hidden) {
           handleUrlChange();
-          scanAndInject();
+          if (initialSite === "twitter" || location.pathname.startsWith("/shorts/")) {
+            scanAndInject();
+          }
         }
-      }, 2500);
+      }, 2000);
     }
   }
 
