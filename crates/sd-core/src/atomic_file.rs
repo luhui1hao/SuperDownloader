@@ -22,12 +22,14 @@ pub fn write(target: &Path, content: &[u8]) -> std::io::Result<()> {
     }
     let staged = temporary_sibling(target)?;
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&staged)?;
-        file.write_all(content)?;
-        file.sync_all()?;
+        {
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&staged)?;
+            file.write_all(content)?;
+            file.sync_all()?;
+        }
         replace(&staged, target)
     })();
     if result.is_err() {

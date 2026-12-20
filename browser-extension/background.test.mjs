@@ -564,6 +564,106 @@ test('takes over large browser downloads only when threshold met and desktop app
   assert.deepEqual(cancelledIds, [2]);
 });
 
+test('resolves redirected GitHub release filenames via onDeterminingFilename and query/url fallbacks', async () => {
+  const messages = [];
+  const cancelledIds = [];
+  const erasedIds = [];
+  const events = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+
+  const chrome = {
+    cookies: { getAll: async () => [], onChanged: listener('cookieChanged') },
+    downloads: {
+      onCreated: listener('downloadCreated'),
+      onDeterminingFilename: listener('determiningFilename'),
+      cancel: async (id) => { cancelledIds.push(id); },
+      erase: async ({ id }) => { erasedIds.push(id); },
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        messages.push(message);
+        return { ok: true, status: 'queued', taskId: `file-${messages.length}` };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  // When onDeterminingFilename is available, it takes precedence over onCreated
+  assert.equal(typeof events.determiningFilename, 'function');
+  assert.equal(events.downloadCreated, undefined);
+
+  // 1. onDeterminingFilename provides Chrome-resolved filename and calls suggest()
+  let suggestCalled = 0;
+  const isAsync = events.determiningFilename(
+    {
+      id: 10,
+      url: 'https://github.com/Niko1221/Strata/releases/download/v0.2.32/Strata-0.2.32-windows-x64-setup.exe',
+      finalUrl: 'https://release-assets.githubusercontent.com/github-production-release-asset/1385946301/918bd0d3-5b7d-4ada-be50-36a02bba1023?sp=r',
+      filename: 'Strata-0.2.32-windows-x64-setup.exe',
+      fileSize: 104628401,
+    },
+    () => { suggestCalled += 1; }
+  );
+  assert.equal(isAsync, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(suggestCalled, 1);
+  assert.equal(messages.at(-1).kind, 'downloadFile');
+  assert.equal(messages.at(-1).filename, 'Strata-0.2.32-windows-x64-setup.exe');
+  assert.deepEqual(cancelledIds, [10]);
+  assert.deepEqual(erasedIds, [10]);
+
+  // 2. Empty item.filename extracts filename from response-content-disposition / rscd query param
+  const queryRes = await vm.runInContext(
+    `handleDownloadCreated({
+      id: 11,
+      url: 'https://github.com/Niko1221/Strata/releases/download/v0.2.32/Strata-0.2.32-windows-x64-setup.exe',
+      finalUrl: 'https://release-assets.githubusercontent.com/github-production-release-asset/1385946301/918bd0d3-5b7d-4ada-be50-36a02bba1023?rscd=attachment%3B+filename%3DStrata-0.2.32-windows-x64-setup.exe',
+      filename: '',
+      fileSize: 104628401,
+    })`,
+    context
+  );
+  assert.equal(queryRes.takenOver, true);
+  assert.equal(messages.at(-1).filename, 'Strata-0.2.32-windows-x64-setup.exe');
+
+  // 3. Empty item.filename with UUID finalUrl without query params falls back to original item.url basename
+  const fallbackRes = await vm.runInContext(
+    `handleDownloadCreated({
+      id: 12,
+      url: 'https://github.com/Niko1221/Strata/releases/download/v0.2.32/Strata-0.2.32-windows-x64-setup.exe',
+      finalUrl: 'https://release-assets.githubusercontent.com/github-production-release-asset/1385946301/918bd0d3-5b7d-4ada-be50-36a02bba1023',
+      filename: '',
+      fileSize: 104628401,
+    })`,
+    context
+  );
+  assert.equal(fallbackRes.takenOver, true);
+  assert.equal(messages.at(-1).filename, 'Strata-0.2.32-windows-x64-setup.exe');
+
+  // 4. Non-taken-over download in onDeterminingFilename still invokes suggest()
+  let smallSuggestCalled = 0;
+  events.determiningFilename(
+    {
+      id: 13,
+      url: 'https://example.com/tiny.zip',
+      filename: 'tiny.zip',
+      fileSize: 1024,
+    },
+    () => { smallSuggestCalled += 1; }
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(smallSuggestCalled, 1);
+  assert.ok(!cancelledIds.includes(13));
+});
+
 test('sniffs HLS/MP4 media streams per tab, filters segments, and forwards Referer', async () => {
   const messages = [];
   const events = {};
@@ -667,4 +767,79 @@ test('sniffs HLS/MP4 media streams per tab, filters segments, and forwards Refer
     events.message({ type: 'getSniffedStreams', tabId: 42 }, {}, resolve);
   });
   assert.equal(afterClose.streams.length, 0);
+});
+
+test('records downloaded media keys across platforms and seeds history from desktop tasks', async () => {
+  const storage = {};
+  const events = {};
+  const listener = (name) => ({ addListener(fn) { events[name] = fn; } });
+  const chrome = {
+    cookies: {
+      getAll: async () => [],
+      onChanged: listener('cookieChanged'),
+    },
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: storage[key] }),
+        set: async (patch) => { Object.assign(storage, patch); },
+      },
+    },
+    runtime: {
+      sendNativeMessage: async (_host, message) => {
+        if (message.kind === 'quickDownload') {
+          return { ok: true, status: 'queued', taskId: 'task-yt-1' };
+        }
+        if (message.kind === 'getTasks') {
+          return {
+            ok: true,
+            appRunning: true,
+            activeCount: 1,
+            tasks: [
+              { id: 't1', url: 'https://www.youtube.com/watch?v=OldVid12345&t=12', status: 'Completed' },
+              { id: 't2', url: 'https://www.bilibili.com/video/BV1xx411c7mD/?p=2&spm_id_from=333', status: 'Downloading' },
+              { id: 't3', url: 'https://www.youtube.com/watch?v=FailedVid99', status: 'Failed' },
+            ],
+          };
+        }
+        return { ok: true };
+      },
+      onInstalled: listener('installed'),
+      onStartup: listener('startup'),
+      onMessage: listener('message'),
+    },
+    tabs: { onActivated: listener('tabActivated') },
+    alarms: { create() {}, onAlarm: listener('alarm') },
+  };
+  const context = vm.createContext({ chrome, URL });
+  vm.runInContext(source, context);
+
+  const dlRes = await new Promise((resolve) => {
+    events.message(
+      {
+        type: 'quickDownload',
+        url: 'https://www.youtube.com/watch?v=HA1YJSt3fFs&list=PL123',
+        title: 'Demo Video',
+        source: 'youtube',
+      },
+      {},
+      resolve
+    );
+  });
+  assert.equal(dlRes.ok, true);
+  assert.deepEqual(Array.from(storage.sd_downloaded_media_keys || []), ['youtube:HA1YJSt3fFs']);
+
+  // getTasks seeds Completed and Downloading items into persistent downloaded history, skipping Failed
+  const tasksRes = await new Promise((resolve) => {
+    events.message({ type: 'getTasks', limit: 12 }, {}, resolve);
+  });
+  assert.equal(tasksRes.ok, true);
+
+  const keysRes = await new Promise((resolve) => {
+    events.message({ type: 'getDownloadedMediaKeys' }, {}, resolve);
+  });
+  assert.equal(keysRes.ok, true);
+  assert.ok(keysRes.keys.includes('youtube:HA1YJSt3fFs'));
+  assert.ok(keysRes.keys.includes('youtube:OldVid12345'));
+  assert.ok(keysRes.keys.includes('bilibili:BV1xx411c7mD:p2'));
+  assert.equal(keysRes.keys.includes('youtube:FailedVid99'), false);
 });

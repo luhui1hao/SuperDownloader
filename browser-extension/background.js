@@ -3,6 +3,8 @@ const SETTINGS_STORAGE_KEY = "sd_extension_settings";
 const COOKIE_STATUS_STORAGE_KEY = "sd_cookie_sync_status";
 const TWITTER_DOWNLOADED_STORAGE_KEY = "sd_twitter_downloaded_posts";
 const MAX_TWITTER_DOWNLOADED_HISTORY = 5000;
+const DOWNLOADED_MEDIA_STORAGE_KEY = "sd_downloaded_media_keys";
+const MAX_DOWNLOADED_MEDIA_HISTORY = 5000;
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -233,6 +235,8 @@ let syncInFlight = null;
 let syncRequested = false;
 let cookieSyncSummary = {};
 let twitterDownloadedPosts = null;
+let downloadedMediaKeys = null;
+let desktopHistorySeeded = false;
 let lastActiveCount = 0;
 let badgePollTimer = null;
 let badgeClearTimer = null;
@@ -240,6 +244,7 @@ let badgePollTicks = 0;
 let cachedSettings = { ...DEFAULT_SETTINGS, disabledHosts: [] };
 const tabSniffedStreams = new Map();
 const recentRequestReferers = new Map();
+const takenOverDownloadIds = new Set();
 
 function normalizeSettings(raw) {
   const input = raw && typeof raw === "object" ? raw : {};
@@ -535,6 +540,193 @@ async function recordTwitterDownloadedPost(postId) {
   return twitterDownloadedPosts;
 }
 
+function matchesDomainHost(hostname, domain) {
+  const host = (hostname || "").toLowerCase();
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function extractDownloadedMediaKey(rawInput) {
+  if (typeof rawInput !== "string" || !rawInput.trim()) return null;
+  const trimmed = rawInput.trim();
+  if (/^(?:youtube|bilibili|instagram|twitter|reddit|douyin|xiaohongshu|url):.+/.test(trimmed)) {
+    return trimmed;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname;
+
+  if (matchesDomainHost(host, "youtube.com") || host === "youtu.be") {
+    if (host === "youtu.be") {
+      const shortId = path.replace(/^\/+/, "").split("/")[0];
+      if (shortId && /^[A-Za-z0-9_-]{6,}$/.test(shortId)) {
+        return `youtube:${shortId}`;
+      }
+    }
+    if (path === "/watch") {
+      const videoId = parsed.searchParams.get("v");
+      if (videoId && /^[A-Za-z0-9_-]+$/.test(videoId)) {
+        return `youtube:${videoId}`;
+      }
+    }
+    const ytPathMatch = path.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]+)/);
+    if (ytPathMatch) {
+      return `youtube:${ytPathMatch[1]}`;
+    }
+  }
+
+  if (matchesDomainHost(host, "bilibili.com")) {
+    const bvMatch = path.match(/^\/video\/((?:BV|av)[A-Za-z0-9]+)/i);
+    if (bvMatch) {
+      const page = parsed.searchParams.get("p");
+      const pageSuffix = page && /^\d+$/.test(page) && Number(page) > 1 ? `:p${Number(page)}` : "";
+      return `bilibili:${bvMatch[1]}${pageSuffix}`;
+    }
+    const bangumiMatch = path.match(/^\/bangumi\/play\/((?:ep|ss)\d+)/i);
+    if (bangumiMatch) {
+      return `bilibili:${bangumiMatch[1].toLowerCase()}`;
+    }
+  }
+
+  if (matchesDomainHost(host, "instagram.com")) {
+    const igMatch = path.match(/^\/(?:[^/]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/);
+    if (igMatch) {
+      const imgIndex = parsed.searchParams.get("img_index");
+      const idxSuffix = imgIndex && /^\d+$/.test(imgIndex) && Number(imgIndex) > 0 ? `:i${Number(imgIndex)}` : "";
+      return `instagram:${igMatch[1]}${idxSuffix}`;
+    }
+  }
+
+  if (matchesDomainHost(host, "x.com") || matchesDomainHost(host, "twitter.com")) {
+    const twMatch = path.match(/^\/(?:[A-Za-z0-9_]+|i\/web)\/status\/(\d+)/);
+    if (twMatch) {
+      return `twitter:${twMatch[1]}`;
+    }
+  }
+
+  if (matchesDomainHost(host, "reddit.com")) {
+    const rdMatch = path.match(/\/comments\/([A-Za-z0-9]+)/);
+    if (rdMatch) {
+      return `reddit:${rdMatch[1].toLowerCase()}`;
+    }
+    const rdShare = path.match(/\/s\/([A-Za-z0-9]+)/);
+    if (rdShare) {
+      return `reddit:s:${rdShare[1]}`;
+    }
+  }
+
+  if (matchesDomainHost(host, "douyin.com") || matchesDomainHost(host, "iesdouyin.com")) {
+    const modalId = parsed.searchParams.get("modal_id");
+    if (modalId && /^\d+$/.test(modalId)) {
+      return `douyin:${modalId}`;
+    }
+    const dyMatch = path.match(/^\/(?:video|note)\/(\d+)/);
+    if (dyMatch) {
+      return `douyin:${dyMatch[1]}`;
+    }
+  }
+
+  if (matchesDomainHost(host, "xiaohongshu.com")) {
+    const xhsMatch = path.match(/^\/(?:explore|discovery\/item)\/([A-Za-z0-9]+)/);
+    if (xhsMatch) {
+      return `xiaohongshu:${xhsMatch[1]}`;
+    }
+  }
+
+  const clean = new URL(parsed.pathname.replace(/\/+$/, "") || "/", `${parsed.protocol}//${host}`);
+  const keptParams = [];
+  for (const [key, value] of parsed.searchParams.entries()) {
+    const lower = key.toLowerCase();
+    if (
+      lower.startsWith("utm_") ||
+      ["fbclid", "gclid", "si", "feature", "spm_id_from", "vd_source", "pp", "t"].includes(lower)
+    ) {
+      continue;
+    }
+    keptParams.push([key, value]);
+  }
+  keptParams.sort(([a], [b]) => a.localeCompare(b));
+  for (const [key, value] of keptParams) {
+    clean.searchParams.append(key, value);
+  }
+  return `url:${clean.toString()}`;
+}
+
+async function getDownloadedMediaKeys() {
+  if (Array.isArray(downloadedMediaKeys)) {
+    return downloadedMediaKeys;
+  }
+  if (!chrome.storage?.local?.get) {
+    downloadedMediaKeys = [];
+    return downloadedMediaKeys;
+  }
+  try {
+    const stored = await chrome.storage.local.get(DOWNLOADED_MEDIA_STORAGE_KEY);
+    const raw = stored?.[DOWNLOADED_MEDIA_STORAGE_KEY];
+    downloadedMediaKeys = Array.isArray(raw)
+      ? raw.filter((item) => typeof item === "string" && item.trim()).slice(-MAX_DOWNLOADED_MEDIA_HISTORY)
+      : [];
+  } catch {
+    downloadedMediaKeys = [];
+  }
+  return downloadedMediaKeys;
+}
+
+async function recordDownloadedMediaKeys(rawInputs) {
+  const entries = Array.isArray(rawInputs) ? rawInputs : [rawInputs];
+  const validKeys = [];
+  for (const item of entries) {
+    const key = extractDownloadedMediaKey(item);
+    if (key) validKeys.push(key);
+  }
+  if (validKeys.length === 0) {
+    return getDownloadedMediaKeys();
+  }
+  const current = await getDownloadedMediaKeys();
+  const seen = new Set(validKeys);
+  const next = current.filter((key) => !seen.has(key));
+  for (const key of Array.from(seen)) {
+    next.push(key);
+  }
+  const trimmed = next.slice(-MAX_DOWNLOADED_MEDIA_HISTORY);
+  const changed =
+    trimmed.length !== current.length ||
+    trimmed.some((key, index) => key !== current[index]);
+  downloadedMediaKeys = trimmed;
+  if (changed && chrome.storage?.local?.set) {
+    await chrome.storage.local
+      .set({ [DOWNLOADED_MEDIA_STORAGE_KEY]: downloadedMediaKeys })
+      .catch(() => undefined);
+  }
+  return downloadedMediaKeys;
+}
+
+async function recordDownloadedMediaKey(rawInput) {
+  return recordDownloadedMediaKeys([rawInput]);
+}
+
+async function seedDownloadedKeysFromTasks(tasks) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return;
+  const urls = [];
+  for (const task of tasks) {
+    if (!task || typeof task.url !== "string") continue;
+    const status = String(task.status || "").toLowerCase();
+    if (status === "completed" || status === "downloading" || status === "pending") {
+      urls.push(task.url);
+    }
+  }
+  if (urls.length > 0) {
+    await recordDownloadedMediaKeys(urls);
+  }
+}
+
 function isNativeHostMissingError(error) {
   const text = String(error?.message || error || "").toLowerCase();
   return (
@@ -685,6 +877,7 @@ async function quickDownloadInSuperDownloader(rawUrl, title, source, directMedia
       if (twitterPostId) {
         await recordTwitterDownloadedPost(twitterPostId);
       }
+      await recordDownloadedMediaKey(url);
       return {
         ok: true,
         status: response.status || "queued",
@@ -734,6 +927,7 @@ async function openUrlInSuperDownloader(rawUrl, source) {
       source: typeof source === "string" && source.trim() ? source.trim() : undefined,
     });
     if (response?.ok) {
+      await recordDownloadedMediaKey(url);
       return {
         ok: true,
         status: response.status || "sent",
@@ -768,11 +962,15 @@ async function getTasksFromDesktop(limit = 12) {
         updateActionBadge(activeCount);
         if (activeCount > 0) startBadgePolling();
       }
+      const tasks = Array.isArray(response.tasks) ? response.tasks : [];
+      if (tasks.length > 0) {
+        await seedDownloadedKeysFromTasks(tasks);
+      }
       return {
         ok: true,
         appRunning: Boolean(response.appRunning),
         activeCount,
-        tasks: Array.isArray(response.tasks) ? response.tasks : [],
+        tasks,
       };
     }
     return { ok: false, appRunning: false, activeCount: 0, tasks: [] };
@@ -809,12 +1007,160 @@ function extractBasename(rawPath) {
   const cleaned = rawPath.trim().replace(/[\\]+/g, "/");
   if (!cleaned) return "";
   const segments = cleaned.split("/").filter(Boolean);
-  return segments.length > 0 ? segments[segments.length - 1] : "";
+  const last = segments.length > 0 ? segments[segments.length - 1] : "";
+  return last === "." || last === ".." ? "" : last;
+}
+
+function splitHeaderParams(input) {
+  const parts = [];
+  let start = 0;
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inQuotes && ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (ch === ";" && !inQuotes) {
+      parts.push(input.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(input.slice(start));
+  return parts;
+}
+
+function unquoteHeaderValue(value) {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  return trimmed;
+}
+
+function parseContentDispositionFilename(rawHeader) {
+  if (typeof rawHeader !== "string" || !rawHeader.trim()) return "";
+  let extendedFilename = "";
+  let plainFilename = "";
+  for (const part of splitHeaderParams(rawHeader)) {
+    const eqIndex = part.indexOf("=");
+    if (eqIndex < 0) continue;
+    const key = part.slice(0, eqIndex).trim().toLowerCase();
+    const rawVal = part.slice(eqIndex + 1).trim();
+    if (!rawVal) continue;
+    if (key === "filename*") {
+      const unquoted = unquoteHeaderValue(rawVal);
+      const firstQuote = unquoted.indexOf("'");
+      const secondQuote = firstQuote >= 0 ? unquoted.indexOf("'", firstQuote + 1) : -1;
+      if (secondQuote >= 0) {
+        const encoded = unquoted.slice(secondQuote + 1);
+        const decoded = extractBasename(decodeURIComponentSafe(encoded));
+        if (decoded) extendedFilename = decoded;
+      }
+    } else if (key === "filename" && !plainFilename) {
+      const unquoted = unquoteHeaderValue(rawVal);
+      const decoded = unquoted.includes("%") ? decodeURIComponentSafe(unquoted) : unquoted;
+      plainFilename = extractBasename(decoded);
+    }
+  }
+  return extendedFilename || plainFilename;
+}
+
+function extractFilenameFromUrlQuery(rawUrl) {
+  if (!isValidHttpUrl(rawUrl)) return "";
+  try {
+    const parsed = new URL(rawUrl.trim());
+    let fallback = "";
+    for (const [key, value] of parsed.searchParams.entries()) {
+      const trimmed = value.trim();
+      if (!trimmed) continue;
+      const lowerKey = key.toLowerCase();
+      if (
+        lowerKey === "response-content-disposition" ||
+        lowerKey === "rscd" ||
+        lowerKey === "content-disposition"
+      ) {
+        const parsedName = parseContentDispositionFilename(trimmed);
+        if (parsedName) return parsedName;
+      } else if (!fallback && (lowerKey === "attname" || lowerKey === "filename")) {
+        fallback = extractBasename(trimmed);
+      }
+    }
+    return fallback;
+  } catch {
+    return "";
+  }
+}
+
+const SCRIPT_PAGE_EXTENSIONS = new Set([
+  ".php",
+  ".asp",
+  ".aspx",
+  ".jsp",
+  ".cgi",
+  ".do",
+  ".action",
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".mhtml",
+]);
+
+function extractPathExtension(name) {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "";
+  return name.slice(dot).toLowerCase();
+}
+
+function resolveTakeoverFilename(item) {
+  if (!item) return "";
+  const directName = extractBasename(item.filename || "");
+  if (directName) return directName;
+
+  const fromFinalQuery = extractFilenameFromUrlQuery(item.finalUrl);
+  if (fromFinalQuery) return fromFinalQuery;
+
+  const fromUrlQuery = extractFilenameFromUrlQuery(item.url);
+  if (fromUrlQuery) return fromUrlQuery;
+
+  if (isValidHttpUrl(item.finalUrl) && isValidHttpUrl(item.url) && item.finalUrl !== item.url) {
+    try {
+      const finalBase = extractBasename(decodeURIComponentSafe(new URL(item.finalUrl).pathname));
+      const origBase = extractBasename(decodeURIComponentSafe(new URL(item.url).pathname));
+      const finalExt = extractPathExtension(finalBase);
+      const origExt = extractPathExtension(origBase);
+      if (!finalExt && origExt && !SCRIPT_PAGE_EXTENSIONS.has(origExt)) {
+        return origBase;
+      }
+    } catch {
+      // Ignore malformed URLs.
+    }
+  }
+  return "";
+}
+
+function rememberTakenOverDownload(id) {
+  if (typeof id !== "number") return;
+  if (takenOverDownloadIds.size >= 200) {
+    const oldest = takenOverDownloadIds.values().next().value;
+    if (oldest !== undefined) takenOverDownloadIds.delete(oldest);
+  }
+  takenOverDownloadIds.add(id);
 }
 
 function shouldTakeoverDownload(item, settings) {
   if (!item || !settings?.downloadTakeover) return false;
   if (item.byExtensionId) return false;
+  if (typeof item.id === "number" && takenOverDownloadIds.has(item.id)) return false;
   const candidateUrl =
     typeof item.finalUrl === "string" && item.finalUrl.trim()
       ? item.finalUrl.trim()
@@ -831,6 +1177,20 @@ function shouldTakeoverDownload(item, settings) {
   }
   const host = parsed.hostname.toLowerCase();
   if (Array.isArray(settings.disabledHosts) && settings.disabledHosts.includes(host)) {
+    return false;
+  }
+  const originalHost = (() => {
+    try {
+      return isValidHttpUrl(item.url) ? new URL(item.url.trim()).hostname.toLowerCase() : "";
+    } catch {
+      return "";
+    }
+  })();
+  if (
+    originalHost &&
+    Array.isArray(settings.disabledHosts) &&
+    settings.disabledHosts.includes(originalHost)
+  ) {
     return false;
   }
   const referrerHost = (() => {
@@ -858,7 +1218,7 @@ function shouldTakeoverDownload(item, settings) {
     return false;
   }
 
-  const fileName = extractBasename(item.filename || parsed.pathname).toLowerCase();
+  const fileName = (resolveTakeoverFilename(item) || extractBasename(parsed.pathname)).toLowerCase();
   for (const ext of IGNORED_TAKEOVER_EXTENSIONS) {
     if (fileName.endsWith(ext)) {
       return false;
@@ -874,7 +1234,7 @@ async function handleDownloadCreated(item) {
   }
 
   const url = (item.finalUrl || item.url || "").trim();
-  const filename = extractBasename(item.filename || "");
+  const filename = resolveTakeoverFilename(item);
   try {
     const response = await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
       kind: "downloadFile",
@@ -882,6 +1242,7 @@ async function handleDownloadCreated(item) {
       filename: filename || undefined,
     });
     if (response?.ok) {
+      rememberTakenOverDownload(item.id);
       if (typeof item.id === "number") {
         await chrome.downloads?.cancel?.(item.id).catch?.(() => undefined);
         await chrome.downloads?.erase?.({ id: item.id }).catch?.(() => undefined);
@@ -1099,9 +1460,26 @@ chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
     tabSniffedStreams.delete(tabId);
   }
 });
-chrome.downloads?.onCreated?.addListener((item) => {
-  void handleDownloadCreated(item);
-});
+if (chrome.downloads?.onDeterminingFilename?.addListener) {
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        suggest?.();
+      } catch {
+        // Ignore suggest errors if Chrome already cancelled the download.
+      }
+    };
+    void handleDownloadCreated(item).finally(finish);
+    return true;
+  });
+} else {
+  chrome.downloads?.onCreated?.addListener((item) => {
+    void handleDownloadCreated(item);
+  });
+}
 chrome.webRequest?.onBeforeSendHeaders?.addListener(
   (details) => {
     if (!details || details.tabId < 0 || !cachedSettings.streamSniffing) return;
@@ -1198,6 +1576,24 @@ chrome.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
   if (message.type === "markTwitterPostDownloaded") {
     void recordTwitterDownloadedPost(message.postId).then((postIds) =>
       sendResponse({ ok: true, postIds })
+    );
+    return true;
+  }
+
+  if (message.type === "getDownloadedMediaKeys") {
+    void getDownloadedMediaKeys().then((keys) => {
+      sendResponse({ ok: true, keys });
+      if (!desktopHistorySeeded) {
+        desktopHistorySeeded = true;
+        void getTasksFromDesktop(30).catch(() => undefined);
+      }
+    });
+    return true;
+  }
+
+  if (message.type === "markMediaDownloaded") {
+    void recordDownloadedMediaKey(message.key || message.url).then((keys) =>
+      sendResponse({ ok: true, keys })
     );
     return true;
   }

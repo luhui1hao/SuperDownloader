@@ -344,6 +344,116 @@
     }
   }
 
+  function getDownloadedMediaKey(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname;
+
+    if (matchesDomain(host, "youtube.com") || host === "youtu.be") {
+      if (host === "youtu.be") {
+        const shortId = path.replace(/^\/+/, "").split("/")[0];
+        if (shortId && /^[A-Za-z0-9_-]{6,}$/.test(shortId)) {
+          return `youtube:${shortId}`;
+        }
+      }
+      if (path === "/watch") {
+        const videoId = parsed.searchParams.get("v");
+        if (videoId && /^[A-Za-z0-9_-]+$/.test(videoId)) {
+          return `youtube:${videoId}`;
+        }
+      }
+      const ytPathMatch = path.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]+)/);
+      if (ytPathMatch) {
+        return `youtube:${ytPathMatch[1]}`;
+      }
+    }
+
+    if (matchesDomain(host, "bilibili.com")) {
+      const bvMatch = path.match(/^\/video\/((?:BV|av)[A-Za-z0-9]+)/i);
+      if (bvMatch) {
+        const page = parsed.searchParams.get("p");
+        const pageSuffix = page && /^\d+$/.test(page) && Number(page) > 1 ? `:p${Number(page)}` : "";
+        return `bilibili:${bvMatch[1]}${pageSuffix}`;
+      }
+      const bangumiMatch = path.match(/^\/bangumi\/play\/((?:ep|ss)\d+)/i);
+      if (bangumiMatch) {
+        return `bilibili:${bangumiMatch[1].toLowerCase()}`;
+      }
+    }
+
+    if (matchesDomain(host, "instagram.com")) {
+      const igMatch = path.match(/^\/(?:[^/]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/);
+      if (igMatch) {
+        const imgIndex = parsed.searchParams.get("img_index");
+        const idxSuffix = imgIndex && /^\d+$/.test(imgIndex) && Number(imgIndex) > 0 ? `:i${Number(imgIndex)}` : "";
+        return `instagram:${igMatch[1]}${idxSuffix}`;
+      }
+    }
+
+    if (matchesDomain(host, "x.com") || matchesDomain(host, "twitter.com")) {
+      const twMatch = path.match(/^\/(?:[A-Za-z0-9_]+|i\/web)\/status\/(\d+)/);
+      if (twMatch) {
+        return `twitter:${twMatch[1]}`;
+      }
+    }
+
+    if (matchesDomain(host, "reddit.com")) {
+      const rdMatch = path.match(/\/comments\/([A-Za-z0-9]+)/);
+      if (rdMatch) {
+        return `reddit:${rdMatch[1].toLowerCase()}`;
+      }
+      const rdShare = path.match(/\/s\/([A-Za-z0-9]+)/);
+      if (rdShare) {
+        return `reddit:s:${rdShare[1]}`;
+      }
+    }
+
+    if (matchesDomain(host, "douyin.com") || matchesDomain(host, "iesdouyin.com")) {
+      const modalId = parsed.searchParams.get("modal_id");
+      if (modalId && /^\d+$/.test(modalId)) {
+        return `douyin:${modalId}`;
+      }
+      const dyMatch = path.match(/^\/(?:video|note)\/(\d+)/);
+      if (dyMatch) {
+        return `douyin:${dyMatch[1]}`;
+      }
+    }
+
+    if (matchesDomain(host, "xiaohongshu.com")) {
+      const xhsMatch = path.match(/^\/(?:explore|discovery\/item)\/([A-Za-z0-9]+)/);
+      if (xhsMatch) {
+        return `xiaohongshu:${xhsMatch[1]}`;
+      }
+    }
+
+    const clean = new URL(parsed.pathname.replace(/\/+$/, "") || "/", `${parsed.protocol}//${host}`);
+    const keptParams = [];
+    for (const [key, value] of parsed.searchParams.entries()) {
+      const lower = key.toLowerCase();
+      if (
+        lower.startsWith("utm_") ||
+        ["fbclid", "gclid", "si", "feature", "spm_id_from", "vd_source", "pp", "t"].includes(lower)
+      ) {
+        continue;
+      }
+      keptParams.push([key, value]);
+    }
+    keptParams.sort(([a], [b]) => a.localeCompare(b));
+    for (const [key, value] of keptParams) {
+      clean.searchParams.append(key, value);
+    }
+    return `url:${clean.toString()}`;
+  }
+
   root.SuperDownloaderAdapters = {
     detectSite,
     resolveYouTubeUrl,
@@ -358,6 +468,7 @@
     resolveBilibiliUrl,
     resolveXiaohongshuUrl,
     resolveCurrentPageUrl,
+    getDownloadedMediaKey,
     isDedicatedDetailPage,
     shouldShowFallbackButton,
   };

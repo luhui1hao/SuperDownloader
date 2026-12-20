@@ -186,6 +186,62 @@ fn bundled_is_newer(bundled: &str, managed: &str) -> bool {
     }
 }
 
+fn ensure_writable(path: &Path) -> std::io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = permissions.mode();
+        if mode & 0o200 == 0 {
+            permissions.set_mode(mode | 0o200);
+            fs::set_permissions(path, permissions)?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)?;
+        }
+    }
+    Ok(())
+}
+
+fn staged_file_parts(target: &Path) -> (&str, &str) {
+    let extension = target.extension().and_then(OsStr::to_str).unwrap_or("tmp");
+    let stem = target
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .unwrap_or("yt-dlp");
+    (stem, extension)
+}
+
+pub(crate) fn cleanup_stale_staged_files(target: &Path) {
+    let Some(parent) = target.parent() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let (stem, extension) = staged_file_parts(target);
+    let prefix = format!(".{stem}.");
+    let suffix = format!(".update.{extension}");
+    let old_suffix = format!(".update.{extension}.old");
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            continue;
+        };
+        if name.starts_with(&prefix)
+            && (name.ends_with(&suffix) || name.ends_with(&old_suffix))
+            && path.is_file()
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 pub(crate) fn stage_file(source: &Path, target: &Path) -> Result<PathBuf, String> {
     let parent = target
         .parent()
@@ -193,20 +249,24 @@ pub(crate) fn stage_file(source: &Path, target: &Path) -> Result<PathBuf, String
     fs::create_dir_all(parent)
         .map_err(|error| format!("Failed to create managed binary directory: {error}"))?;
 
-    let extension = target.extension().and_then(OsStr::to_str).unwrap_or("tmp");
-    let stem = target
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .unwrap_or("yt-dlp");
+    let (stem, extension) = staged_file_parts(target);
     let staged = parent.join(format!(
         ".{stem}.{}.update.{extension}",
         uuid::Uuid::new_v4()
     ));
     fs::copy(source, &staged)
         .map_err(|error| format!("Failed to stage managed yt-dlp: {error}"))?;
-    fs::File::open(&staged)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| format!("Failed to flush staged yt-dlp: {error}"))?;
+    let flush_result = (|| -> std::io::Result<()> {
+        ensure_writable(&staged)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)?
+            .sync_all()
+    })();
+    if let Err(error) = flush_result {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("Failed to flush staged yt-dlp: {error}"));
+    }
     Ok(staged)
 }
 
@@ -275,6 +335,7 @@ pub(crate) fn find_ytdlp() -> PathBuf {
     }
 
     let managed = managed_ytdlp_path();
+    cleanup_stale_staged_files(&managed);
     let managed_self_updatable = is_self_updatable_ytdlp(&managed);
     let managed_version = if managed_self_updatable {
         ytdlp_version(&managed)
@@ -545,6 +606,53 @@ mod tests {
 
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert!(!staged.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn stages_and_flushes_file_including_readonly_source() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("yt-dlp.exe");
+        let target = directory.join("managed").join("yt-dlp.exe");
+        fs::write(&source, b"MZ\x90\x00binary-payload").unwrap();
+
+        let mut source_perms = fs::metadata(&source).unwrap().permissions();
+        source_perms.set_readonly(true);
+        fs::set_permissions(&source, source_perms).unwrap();
+
+        let staged = stage_file(&source, &target).unwrap();
+
+        assert_eq!(fs::read(&staged).unwrap(), b"MZ\x90\x00binary-payload");
+        assert!(!fs::metadata(&staged).unwrap().permissions().readonly());
+
+        let mut reset_perms = fs::metadata(&source).unwrap().permissions();
+        reset_perms.set_readonly(false);
+        fs::set_permissions(&source, reset_perms).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cleans_up_stale_staged_files_without_touching_target() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("yt-dlp.exe");
+        let stale = directory.join(".yt-dlp.1234.update.exe");
+        let stale_old = directory.join(".yt-dlp.5678.update.exe.old");
+        let unrelated = directory.join("other.txt");
+        fs::write(&target, b"live").unwrap();
+        fs::write(&stale, b"stale").unwrap();
+        fs::write(&stale_old, b"stale-old").unwrap();
+        fs::write(&unrelated, b"keep").unwrap();
+
+        cleanup_stale_staged_files(&target);
+
+        assert!(target.exists());
+        assert!(unrelated.exists());
+        assert!(!stale.exists());
+        assert!(!stale_old.exists());
         fs::remove_dir_all(directory).unwrap();
     }
 }

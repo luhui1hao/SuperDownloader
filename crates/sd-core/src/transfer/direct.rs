@@ -1,7 +1,7 @@
 use crate::transfer::build_http_client_with_headers;
 use reqwest::header::{
-    HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE,
-    RANGE,
+    HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_ENCODING,
+    CONTENT_RANGE, ETAG, IF_RANGE, RANGE,
 };
 use reqwest::{Client, Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
@@ -31,6 +31,7 @@ pub struct Progress {
     pub validator: Option<String>,
     pub bytes_per_second: f64,
     pub transfer_lanes: Option<u64>,
+    pub suggested_filename: Option<String>,
 }
 
 struct PartialFile {
@@ -38,6 +39,7 @@ struct PartialFile {
     downloaded: u64,
     total: Option<u64>,
     validator: Option<String>,
+    suggested_filename: Option<String>,
     sample: (Instant, u64),
     transfer_lanes: Option<u64>,
 }
@@ -80,6 +82,7 @@ impl PartialFile {
             validator: self.validator.clone(),
             bytes_per_second,
             transfer_lanes: self.transfer_lanes,
+            suggested_filename: self.suggested_filename.clone(),
         })
         .await
         .map_err(TransferError::Failed)
@@ -230,6 +233,7 @@ pub async fn download_with_headers<Report: Future<Output = Result<(), String>> +
             downloaded,
             total,
             validator: response_validator(&response),
+            suggested_filename: response_suggested_filename(&response),
             sample: (Instant::now(), downloaded),
             transfer_lanes: Some(effective_connections),
         };
@@ -519,6 +523,184 @@ fn response_validator(response: &Response) -> Option<String> {
     Some(format!("{:x}", hash.finalize()))
 }
 
+fn response_suggested_filename(response: &Response) -> Option<String> {
+    if let Some(header_value) = response.headers().get(CONTENT_DISPOSITION) {
+        let bytes = header_value.as_bytes();
+        let decoded = match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_string(),
+            Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
+        };
+        if let Some(filename) = parse_content_disposition_filename(&decoded) {
+            return Some(filename);
+        }
+    }
+    filename_from_url_query(response.url())
+}
+
+pub fn filename_from_url_query(url: &Url) -> Option<String> {
+    let mut fallback_filename = None;
+    for (key, value) in url.query_pairs() {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("response-content-disposition")
+            || key.eq_ignore_ascii_case("rscd")
+            || key.eq_ignore_ascii_case("content-disposition")
+        {
+            if let Some(filename) = parse_content_disposition_filename(trimmed) {
+                return Some(filename);
+            }
+        } else if fallback_filename.is_none()
+            && (key.eq_ignore_ascii_case("attname") || key.eq_ignore_ascii_case("filename"))
+        {
+            fallback_filename = clean_basename(trimmed);
+        }
+    }
+    fallback_filename
+}
+
+pub fn parse_content_disposition_filename(header_value: &str) -> Option<String> {
+    let mut extended_filename = None;
+    let mut plain_filename = None;
+
+    for part in split_header_params(header_value) {
+        let Some((raw_key, raw_val)) = part.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        let val = raw_val.trim();
+        if val.is_empty() {
+            continue;
+        }
+
+        if key.eq_ignore_ascii_case("filename*") {
+            if let Some(decoded) = decode_rfc5987_value(val).and_then(|name| clean_basename(&name))
+            {
+                extended_filename = Some(decoded);
+            }
+        } else if key.eq_ignore_ascii_case("filename") && plain_filename.is_none() {
+            let unquoted = unquote_header_value(val);
+            let decoded = if unquoted.contains('%') {
+                percent_decode_utf8(&unquoted)
+            } else {
+                unquoted
+            };
+            plain_filename = clean_basename(&decoded);
+        }
+    }
+
+    extended_filename.or(plain_filename)
+}
+
+pub fn percent_decode_utf8(input: &str) -> String {
+    let decoded = percent_decode_bytes(input);
+    String::from_utf8(decoded).unwrap_or_else(|_| input.to_string())
+}
+
+fn split_header_params(input: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+
+    for (index, ch) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_quotes && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            continue;
+        }
+        if ch == ';' && !in_quotes {
+            parts.push(&input[start..index]);
+            start = index + 1;
+        }
+    }
+    parts.push(&input[start..]);
+    parts
+}
+
+fn unquote_header_value(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut escaped = false;
+        for ch in inner.chars() {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else {
+                out.push(ch);
+            }
+        }
+        if escaped {
+            out.push('\\');
+        }
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn decode_rfc5987_value(value: &str) -> Option<String> {
+    let unquoted = unquote_header_value(value);
+    let (charset, rest) = unquoted.split_once('\'')?;
+    let (_lang, encoded) = rest.split_once('\'')?;
+    let bytes = percent_decode_bytes(encoded);
+    if charset.eq_ignore_ascii_case("iso-8859-1")
+        || charset.eq_ignore_ascii_case("latin1")
+        || charset.eq_ignore_ascii_case("latin-1")
+    {
+        Some(bytes.into_iter().map(char::from).collect())
+    } else {
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn clean_basename(raw: &str) -> Option<String> {
+    let basename = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    if basename.is_empty() || matches!(basename, "." | "..") {
+        return None;
+    }
+    Some(basename.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,5 +954,93 @@ mod tests {
         assert!(server.ranges.lock().unwrap().is_empty());
         assert_eq!(reported_lanes, [Some(1)]);
         assert_eq!(std::fs::read(&part.0).unwrap(), *server.data);
+    }
+
+    #[test]
+    fn parses_content_disposition_and_query_filenames() {
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename=Strata-0.2.32-windows-x64-setup.exe"
+            )
+            .as_deref(),
+            Some("Strata-0.2.32-windows-x64-setup.exe")
+        );
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename=\"fallback.exe\"; filename*=UTF-8''%E5%AE%89%E8%A3%85%E5%8C%85%20v1.exe"
+            )
+            .as_deref(),
+            Some("安装包 v1.exe")
+        );
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"a;b\\\"c.zip\"").as_deref(),
+            Some("a;b\"c.zip")
+        );
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"../../evil/setup.exe\"")
+                .as_deref(),
+            Some("setup.exe")
+        );
+
+        let github_url = Url::parse(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1385946301/918bd0d3-5b7d-4ada-be50-36a02bba1023?rscd=attachment%3B+filename%3DStrata-0.2.32-windows-x64-setup.exe&response-content-disposition=attachment%3B%20filename%3DStrata-0.2.32-windows-x64-setup.exe",
+        )
+        .unwrap();
+        assert_eq!(
+            filename_from_url_query(&github_url).as_deref(),
+            Some("Strata-0.2.32-windows-x64-setup.exe")
+        );
+
+        let qiniu_url = Url::parse("https://cdn.example.com/blob123?attname=report.pdf").unwrap();
+        assert_eq!(
+            filename_from_url_query(&qiniu_url).as_deref(),
+            Some("report.pdf")
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_suggested_filename_from_content_disposition_header() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/918bd0d3-5b7d-4ada-be50-36a02bba1023",
+            listener.local_addr().unwrap()
+        );
+        let payload = b"installer-bytes";
+        let server_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Disposition: attachment; filename=Strata-0.2.32-windows-x64-setup.exe\r\nContent-Length: {}\r\n\r\n",
+                payload.len()
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(payload).await.unwrap();
+        });
+
+        let part = TempFile::new();
+        let (_pause, mut cancelled) = watch::channel(false);
+        let mut suggested = None;
+
+        download(&url, "", &part.0, None, 1, 0, &mut cancelled, |progress| {
+            if suggested.is_none() {
+                suggested = progress.suggested_filename;
+            }
+            ready(Ok(()))
+        })
+        .await
+        .unwrap();
+
+        server_task.await.unwrap();
+        assert_eq!(
+            suggested.as_deref(),
+            Some("Strata-0.2.32-windows-x64-setup.exe")
+        );
+        assert_eq!(std::fs::read(&part.0).unwrap(), payload);
     }
 }

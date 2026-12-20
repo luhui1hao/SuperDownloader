@@ -7,6 +7,7 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SETTINGS_STORAGE_KEY = "sd_extension_settings";
   const TWITTER_DOWNLOADED_STORAGE_KEY = "sd_twitter_downloaded_posts";
+  const DOWNLOADED_MEDIA_STORAGE_KEY = "sd_downloaded_media_keys";
   const BUTTON_HOST_ATTR = "data-sd-button-host";
   const TWITTER_POST_ID_ATTR = "data-sd-twitter-post-id";
   const FLOATING_HOST_ID = "sd-ext-floating-host";
@@ -53,24 +54,42 @@
       add("path", { d: "M21 15v3.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5V15" });
       add("polyline", { points: "7.5 10 12 14.5 16.5 10" });
       add("line", { x1: "12", y1: "14.5", x2: "12", y2: "3.5" });
+    } else if (kind === "solid-idle") {
+      svg.setAttribute("viewBox", "0 0 28 28");
+      svg.setAttribute("class", "sd-icon");
+      svg.setAttribute("fill", "currentColor");
+      svg.setAttribute("stroke", "none");
+      add("path", {
+        d: "M14 18.8c-.45 0-.88-.19-1.18-.53l-4.7-5.3c-.68-.77-.13-1.97.9-1.97H12V5.2c0-1.1.9-2 2-2s2 .9 2 2V11h2.98c1.03 0 1.58 1.2.9 1.97l-4.7 5.3c-.3.34-.73.53-1.18.53Z",
+      });
+      add("path", {
+        d: "M23.1 16.5c.94 0 1.7.76 1.7 1.7v3.3c0 1.93-1.57 3.5-3.5 3.5H6.7c-1.93 0-3.5-1.57-3.5-3.5v-3.3c0-.94.76-1.7 1.7-1.7s1.7.76 1.7 1.7v2.4c0 .55.45 1 1 1h12.8c.55 0 1-.45 1-1v-2.4c0-.94.76-1.7 1.7-1.7Z",
+      });
+    } else if (kind === "youtube-idle") {
+      svg.setAttribute("class", "sd-icon sd-yt-icon");
+      svg.setAttribute("data-sd-icon", "youtube-double-chevron");
+      svg.setAttribute("stroke-width", "2.1");
+      add("path", { d: "M7.75 5.25 12 9.5l4.25-4.25", opacity: "0.62" });
+      add("path", { d: "M7.25 10.75 12 15.5l4.75-4.75" });
+      add("path", { d: "M6 19.25h12" });
     } else if (kind === "loading") {
       svg.setAttribute("class", "sd-icon sd-spin");
-      svg.setAttribute("stroke-width", "2.2");
-      add("path", { d: "M21 12a9 9 0 1 1-6.219-8.56" });
+      add("circle", { cx: "12", cy: "12", r: "8.5", "stroke-width": "2.2", opacity: "0.22" });
+      add("path", { d: "M12 3.5a8.5 8.5 0 0 1 8.5 8.5", "stroke-width": "2.2" });
     } else if (kind === "success") {
       svg.setAttribute("class", "sd-icon");
-      svg.setAttribute("stroke-width", "2.4");
-      add("polyline", { points: "20 6 9 17 4 12" });
+      svg.setAttribute("stroke-width", "2.2");
+      add("path", { d: "M5 12.5 9.5 17 19 7.5" });
     } else if (kind === "close") {
-      svg.setAttribute("stroke-width", "2.4");
-      add("line", { x1: "18", y1: "6", x2: "6", y2: "18" });
-      add("line", { x1: "6", y1: "6", x2: "18", y2: "18" });
+      svg.setAttribute("stroke-width", "2");
+      add("line", { x1: "6.5", y1: "6.5", x2: "17.5", y2: "17.5" });
+      add("line", { x1: "17.5", y1: "6.5", x2: "6.5", y2: "17.5" });
     } else {
-      svg.setAttribute("class", "sd-icon");
-      svg.setAttribute("stroke-width", "2.1");
-      add("path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" });
-      add("polyline", { points: "7 10 12 15 17 10" });
-      add("line", { x1: "12", y1: "15", x2: "12", y2: "3" });
+      svg.setAttribute("class", "sd-icon sd-dl-icon");
+      svg.setAttribute("stroke-width", "1.85");
+      add("path", { d: "M20 15.5v2.75A2.75 2.75 0 0 1 17.25 21H6.75A2.75 2.75 0 0 1 4 18.25V15.5" });
+      add("path", { d: "M12 3.75v10.75" });
+      add("path", { d: "M7.5 10.5 12 15l4.5-4.5" });
     }
 
     return svg;
@@ -83,6 +102,7 @@
       vertical-align: middle;
       flex-shrink: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
     button {
       all: unset;
@@ -94,84 +114,110 @@
       cursor: pointer;
       user-select: none;
       white-space: nowrap;
-      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease, opacity 140ms ease;
+      line-height: 1;
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
     }
     button:active { transform: scale(0.96); }
+    button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     button:disabled { opacity: 0.72; cursor: wait; }
-    .sd-icon { width: 17px; height: 17px; flex-shrink: 0; display: block; }
+    .sd-icon { width: 18px; height: 18px; flex-shrink: 0; display: block; }
+    .sd-dl-icon { stroke-width: var(--sd-icon-stroke, 1.85); }
     .sd-spin { animation: sd-spin 0.8s linear infinite; }
     @keyframes sd-spin { to { transform: rotate(360deg); } }
 
-    /* YouTube watch bar pill */
+    /* YouTube watch bar button — matches native circle or tonal pill dynamically */
+    :host([data-sd-button-host="youtube"]) {
+      height: var(--sd-yt-height, 36px);
+      align-items: flex-start;
+      align-self: var(--sd-yt-align-self, flex-start);
+    }
     .v-youtube {
-      height: 36px;
-      padding: 0 14px;
-      border-radius: 18px;
+      height: var(--sd-yt-height, 36px);
+      margin-left: var(--sd-yt-gap, 8px);
+      padding: 0 16px 0 12px;
+      border-radius: var(--sd-yt-radius, 18px);
+      font-family: var(--sd-yt-font, "Roboto", "Arial", -apple-system, BlinkMacSystemFont, sans-serif);
       font-size: 14px;
       font-weight: 500;
-      margin-left: 8px;
-      background: rgba(0, 0, 0, 0.05);
-      color: #0f0f0f;
+      letter-spacing: 0;
+      gap: 6px;
+      background: var(--sd-yt-bg, rgba(0, 0, 0, 0.05));
+      color: var(--sd-yt-color, #0f0f0f);
     }
-    .v-youtube:hover { background: rgba(0, 0, 0, 0.1); }
+    .v-youtube.is-icon-only {
+      width: var(--sd-yt-height, 36px);
+      padding: 0;
+      border-radius: 9999px;
+      gap: 0;
+    }
+    .v-youtube.is-icon-only .sd-label { display: none; }
+    .v-youtube:hover { background: var(--sd-yt-hover-bg, rgba(196, 90, 54, 0.14)); }
     .v-youtube.dark {
-      background: rgba(255, 255, 255, 0.1);
-      color: #f1f1f1;
+      background: var(--sd-yt-bg, rgba(255, 255, 255, 0.1));
+      color: var(--sd-yt-color, #f1f1f1);
     }
-    .v-youtube.dark:hover { background: rgba(255, 255, 255, 0.2); }
+    .v-youtube.dark:hover { background: var(--sd-yt-hover-bg, rgba(223, 125, 91, 0.22)); }
+    .v-youtube .sd-icon { width: 21px; height: 21px; color: #c45a36; }
+    .v-youtube.dark .sd-icon { color: #df7d5b; }
+    .v-youtube.is-success .sd-icon { color: inherit; }
 
-    /* YouTube Shorts circular rail button */
-    :host([data-sd-button-host="youtube-shorts"]) {
-      display: flex;
-      justify-content: center;
-      width: 48px;
-      margin: 0 0 8px 0;
-    }
+    /* YouTube Shorts circular rail button — matches native reel-action-bar-view-model rhythm */
     .v-youtube-shorts {
-      width: 48px;
+      width: var(--sd-yts-size, 48px);
       flex-direction: column;
       gap: 4px;
-      color: #0f0f0f;
-      font-size: 12px;
+      color: var(--sd-yts-label-color, #0f0f0f);
+      font-family: "Roboto", "Arial", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 13px;
       line-height: 18px;
       font-weight: 500;
       text-align: center;
+      text-shadow: var(--sd-yts-shadow, none);
     }
     .v-youtube-shorts .sd-circle {
-      width: 48px;
-      height: 48px;
-      border-radius: 999px;
+      width: var(--sd-yts-size, 48px);
+      height: var(--sd-yts-size, 48px);
+      border-radius: 9999px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: rgba(0, 0, 0, 0.05);
-      transition: background-color 140ms ease;
+      color: var(--sd-yts-color, #0f0f0f);
+      background: var(--sd-yts-bg, rgba(0, 0, 0, 0.05));
+      backdrop-filter: var(--sd-yts-blur, none);
+      -webkit-backdrop-filter: var(--sd-yts-blur, none);
+      transition: background-color 150ms ease, transform 140ms ease;
     }
-    .v-youtube-shorts:hover .sd-circle { background: rgba(0, 0, 0, 0.1); }
-    .v-youtube-shorts.dark { color: #f1f1f1; }
-    .v-youtube-shorts.dark .sd-circle { background: rgba(255, 255, 255, 0.1); }
-    .v-youtube-shorts.dark:hover .sd-circle { background: rgba(255, 255, 255, 0.2); }
-    .v-youtube-shorts .sd-icon { width: 22px; height: 22px; }
+    .v-youtube-shorts:hover .sd-circle {
+      background: var(--sd-yts-hover-bg, rgba(0, 0, 0, 0.1));
+    }
+    .v-youtube-shorts.dark { color: var(--sd-yts-label-color, #f1f1f1); }
+    .v-youtube-shorts.dark .sd-circle {
+      color: var(--sd-yts-color, #f1f1f1);
+      background: var(--sd-yts-bg, rgba(255, 255, 255, 0.1));
+    }
+    .v-youtube-shorts.dark:hover .sd-circle {
+      background: var(--sd-yts-hover-bg, rgba(255, 255, 255, 0.2));
+    }
+    .v-youtube-shorts .sd-icon { width: 24px; height: 24px; }
 
-    /* Instagram action icon */
+    /* Instagram action icon — matches native 40x40 outline icon buttons */
     .v-instagram {
-      width: 36px;
-      height: 36px;
-      border-radius: 999px;
-      color: #262626;
+      width: var(--sd-ig-size, 40px);
+      height: var(--sd-ig-size, 40px);
+      margin-right: var(--sd-ig-mr, 4px);
+      border-radius: 9999px;
+      color: var(--sd-ig-color, #262626);
     }
-    .v-instagram:hover { opacity: 0.65; }
-    .v-instagram.dark { color: #f5f5f5; }
-    .v-instagram .sd-icon { width: 22px; height: 22px; }
+    .v-instagram:hover { opacity: 0.55; }
+    .v-instagram.dark { color: var(--sd-ig-color, #f5f5f5); }
+    .v-instagram.dark:hover { opacity: 0.65; }
+    .v-instagram .sd-icon { width: 24px; height: 24px; --sd-icon-stroke: 1.9; }
 
     /* X / Twitter tweet action icon */
-    :host([data-sd-button-host="twitter"]) {
-      margin-left: 2px;
-      order: 99;
-    }
     .v-twitter {
       width: var(--sd-x-btn-size, 36px);
       height: var(--sd-x-btn-size, 36px);
+      margin-left: 2px;
       border-radius: 9999px;
       color: var(--sd-x-color, rgb(83, 100, 113));
     }
@@ -207,95 +253,97 @@
       height: var(--sd-x-icon-size, 18.75px);
     }
 
-    /* Reddit pill button */
+    /* Reddit pill button — matches Shreddit 32px action pills */
     .v-reddit {
-      height: 30px;
-      padding: 0 11px;
-      border-radius: 999px;
+      height: var(--sd-reddit-height, 32px);
+      margin-left: var(--sd-reddit-gap, 8px);
+      padding: 0 12px;
+      border-radius: var(--sd-reddit-radius, 9999px);
       font-size: 12px;
       font-weight: 600;
-      background: rgba(0, 0, 0, 0.06);
-      color: #1c1c1c;
+      gap: 6px;
+      background: var(--sd-reddit-bg, #eaedef);
+      color: var(--sd-reddit-color, #0f1a1c);
     }
-    .v-reddit:hover { background: rgba(0, 0, 0, 0.12); }
+    .v-reddit:hover { background: #dce1e5; }
     .v-reddit.dark {
-      background: rgba(255, 255, 255, 0.1);
-      color: #eef1f3;
+      background: var(--sd-reddit-bg, rgba(255, 255, 255, 0.08));
+      color: var(--sd-reddit-color, #eef1f3);
     }
-    .v-reddit.dark:hover { background: rgba(255, 255, 255, 0.18); }
-    .v-reddit .sd-icon { width: 14px; height: 14px; }
+    .v-reddit.dark:hover { background: rgba(255, 255, 255, 0.16); }
+    .v-reddit .sd-icon { width: 16px; height: 16px; --sd-icon-stroke: 1.9; }
 
-    /* Douyin circular right rail button */
+    /* Douyin right rail button — matches native solid shadowed rail icons */
     .v-douyin {
       flex-direction: column;
-      gap: 3px;
+      gap: 2px;
+      margin: 8px 0;
       color: rgba(255, 255, 255, 0.92);
-      font-size: 12px;
+      font-size: 13px;
+      line-height: 18px;
       font-weight: 500;
-      margin: 6px 0;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
     }
     .v-douyin .sd-circle {
-      width: 40px;
-      height: 40px;
-      border-radius: 999px;
+      width: 38px;
+      height: 38px;
+      border-radius: 9999px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: rgba(255, 255, 255, 0.14);
-      backdrop-filter: blur(8px);
+      background: transparent;
+      transition: transform 150ms ease;
     }
-    .v-douyin:hover .sd-circle { background: rgba(254, 44, 85, 0.85); }
-    .v-douyin .sd-icon { width: 20px; height: 20px; }
-
-    /* Bilibili toolbar button */
-    .v-bilibili {
-      height: 32px;
-      padding: 0 12px;
-      border-radius: 6px;
-      font-size: 13px;
-      font-weight: 500;
-      color: #61666d;
-      margin-left: 8px;
-      background: rgba(0, 174, 236, 0.08);
-    }
-    .v-bilibili:hover {
-      color: #00aeec;
-      background: rgba(0, 174, 236, 0.16);
-    }
-    .v-bilibili.dark {
-      color: #d6dbe0;
-      background: rgba(0, 174, 236, 0.16);
-    }
-    .v-bilibili.dark:hover {
-      color: #3dc5f5;
-      background: rgba(0, 174, 236, 0.25);
-    }
-    .v-bilibili .sd-icon { width: 16px; height: 16px; }
-
-    /* Xiaohongshu interaction bar button */
-    .v-xiaohongshu {
+    .v-douyin:hover { color: #ffffff; }
+    .v-douyin:hover .sd-circle { transform: scale(1.08); }
+    .v-douyin .sd-icon {
+      width: 30px;
       height: 30px;
-      padding: 0 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 500;
-      color: #333333;
-      background: rgba(255, 36, 66, 0.08);
-      margin-left: 6px;
+      filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
     }
-    .v-xiaohongshu:hover {
-      color: #ff2442;
-      background: rgba(255, 36, 66, 0.15);
+
+    /* Bilibili toolbar item — matches native 28px solid filled icon + label */
+    .v-bilibili {
+      height: 36px;
+      padding: 0;
+      margin-left: var(--sd-bili-gap, 0px);
+      gap: 8px;
+      font-family: var(--sd-bili-font, inherit);
+      font-size: var(--sd-bili-font-size, 13px);
+      font-weight: var(--sd-bili-font-weight, 400);
+      line-height: 18px;
+      color: var(--sd-bili-color, #61666d);
+      background: transparent;
     }
+    .v-bilibili:hover { color: #00aeec; }
+    .v-bilibili.dark {
+      color: var(--sd-bili-color, #a2a7ae);
+      background: transparent;
+    }
+    .v-bilibili.dark:hover { color: #3dc5f5; }
+    .v-bilibili .sd-icon {
+      width: var(--sd-bili-icon-size, 28px);
+      height: var(--sd-bili-icon-size, 28px);
+    }
+
+    /* Xiaohongshu interaction bar item — matches minimalist monochrome outline icons */
+    .v-xiaohongshu {
+      height: 32px;
+      padding: 0;
+      margin-left: var(--sd-xhs-gap, 10px);
+      gap: 4px;
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--sd-xhs-color, rgba(51, 51, 51, 0.8));
+      background: transparent;
+    }
+    .v-xiaohongshu:hover { color: #ff2442; }
     .v-xiaohongshu.dark {
-      color: #f0f0f0;
-      background: rgba(255, 36, 66, 0.2);
+      color: var(--sd-xhs-color, rgba(255, 255, 255, 0.82));
+      background: transparent;
     }
-    .v-xiaohongshu.dark:hover {
-      color: #ff6b81;
-      background: rgba(255, 36, 66, 0.3);
-    }
-    .v-xiaohongshu .sd-icon { width: 15px; height: 15px; }
+    .v-xiaohongshu.dark:hover { color: #ff5c72; }
+    .v-xiaohongshu .sd-icon { width: 20px; height: 20px; --sd-icon-stroke: 1.8; }
 
     /* Status accents */
     button.is-success {
@@ -304,46 +352,82 @@
     button.dark.is-success, .v-douyin.is-success {
       color: #34d399 !important;
     }
+    .v-youtube-shorts.is-success .sd-circle {
+      color: #059669 !important;
+    }
+    .v-youtube-shorts.dark.is-success .sd-circle {
+      color: #34d399 !important;
+    }
   `;
 
   const TOAST_STYLES = `
     .toast {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      max-width: 320px;
-      padding: 10px 14px;
-      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 340px;
+      padding: 10px 15px;
+      border-radius: 12px;
       font-size: 13px;
       line-height: 1.4;
       font-weight: 500;
-      color: #ffffff;
-      background: rgba(17, 24, 39, 0.94);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #f8fafc;
+      background: rgba(20, 22, 27, 0.9);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.1);
       opacity: 0;
-      transform: translateY(8px);
-      transition: opacity 160ms ease, transform 160ms ease;
+      transform: translateY(8px) scale(0.98);
+      transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .toast.visible { opacity: 1; transform: translateY(0); }
-    .toast.error { background: rgba(185, 28, 28, 0.95); }
+    .toast::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+      background: #34d399;
+    }
+    .toast.visible { opacity: 1; transform: translateY(0) scale(1); }
+    .toast.error {
+      background: rgba(153, 27, 27, 0.92);
+      border-color: rgba(254, 202, 202, 0.2);
+    }
+    .toast.error::before { background: #fca5a5; }
   `;
 
   const FLOATING_STYLES = `
     .sd-fab-wrap {
       display: inline-flex;
       align-items: center;
-      border-radius: 999px;
-      background: rgba(17, 24, 39, 0.92);
-      color: #ffffff;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      backdrop-filter: blur(10px);
+      height: 36px;
+      padding: 3px;
+      gap: 2px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.9);
+      color: #0f172a;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+      border: 1px solid rgba(15, 23, 42, 0.09);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      overflow: hidden;
-      transition: transform 150ms ease, box-shadow 150ms ease;
+      -webkit-font-smoothing: antialiased;
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease, background-color 160ms ease;
     }
     .sd-fab-wrap:hover {
       transform: translateY(-1px);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
+      box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+    .sd-fab-wrap.dark {
+      background: rgba(22, 24, 29, 0.88);
+      color: #f8fafc;
+      border-color: rgba(255, 255, 255, 0.12);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36), 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    .sd-fab-wrap.dark:hover {
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.44);
     }
     button {
       all: unset;
@@ -353,29 +437,42 @@
       justify-content: center;
       cursor: pointer;
       user-select: none;
+      line-height: 1;
+      transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
     }
+    button:active { transform: scale(0.95); }
     .sd-fab-main {
-      gap: 7px;
-      padding: 9px 13px 9px 14px;
+      height: 30px;
+      gap: 6px;
+      padding: 0 12px 0 10px;
+      border-radius: 9999px;
       font-size: 13px;
-      font-weight: 600;
-      color: #ffffff;
+      font-weight: 500;
+      color: inherit;
     }
-    .sd-fab-main:hover { background: rgba(59, 130, 246, 0.22); }
+    .sd-fab-main:hover { background: rgba(15, 23, 42, 0.07); }
+    .sd-fab-wrap.dark .sd-fab-main:hover { background: rgba(255, 255, 255, 0.1); }
     .sd-fab-main:disabled { opacity: 0.7; cursor: wait; }
-    .sd-fab-main.is-success { color: #34d399; }
+    .sd-fab-main.is-success { color: #059669; }
+    .sd-fab-wrap.dark .sd-fab-main.is-success { color: #34d399; }
     .sd-fab-close {
-      width: 28px;
-      height: 36px;
-      border-left: 1px solid rgba(255, 255, 255, 0.12);
-      color: rgba(255, 255, 255, 0.65);
+      width: 26px;
+      height: 26px;
+      border-radius: 9999px;
+      color: rgba(15, 23, 42, 0.45);
     }
     .sd-fab-close:hover {
-      color: #ffffff;
-      background: rgba(255, 255, 255, 0.1);
+      color: #0f172a;
+      background: rgba(15, 23, 42, 0.08);
     }
-    .sd-fab-close svg { width: 13px; height: 13px; display: block; }
+    .sd-fab-wrap.dark .sd-fab-close { color: rgba(248, 250, 252, 0.5); }
+    .sd-fab-wrap.dark .sd-fab-close:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+    .sd-fab-close svg { width: 12px; height: 12px; display: block; }
     .sd-icon { width: 16px; height: 16px; flex-shrink: 0; display: block; }
+    .sd-dl-icon { stroke-width: 1.9; }
     .sd-spin { animation: sd-spin 0.8s linear infinite; }
     @keyframes sd-spin { to { transform: rotate(360deg); } }
   `;
@@ -387,6 +484,7 @@
     disabledHosts: [],
   };
   let downloadedTwitterPostIds = new Set();
+  let downloadedMediaKeys = new Set();
   let floatingDismissedForSession = false;
   let lastHref = location.href;
   let scanTimer = null;
@@ -487,12 +585,44 @@
     }, isError ? 4200 : 2400);
   }
 
+  function getMediaKey(url) {
+    if (!url || typeof Adapters.getDownloadedMediaKey !== "function") return null;
+    return Adapters.getDownloadedMediaKey(url);
+  }
+
+  function isMediaDownloaded(url) {
+    const key = getMediaKey(url);
+    return Boolean(key && downloadedMediaKeys.has(key));
+  }
+
+  function syncInlineButtonStates() {
+    document.querySelectorAll(`[${BUTTON_HOST_ATTR}]`).forEach((host) => {
+      if (typeof host.__sdSyncState === "function") {
+        host.__sdSyncState();
+      }
+    });
+    if (Adapters.detectSite(location.href) === "reddit") {
+      document.querySelectorAll("shreddit-post").forEach((post) => {
+        post.shadowRoot?.querySelectorAll(`[${BUTTON_HOST_ATTR}]`).forEach((host) => {
+          if (typeof host.__sdSyncState === "function") {
+            host.__sdSyncState();
+          }
+        });
+      });
+    }
+    const floatingHost = document.getElementById(FLOATING_HOST_ID);
+    if (typeof floatingHost?.__sdSyncState === "function") {
+      floatingHost.__sdSyncState();
+    }
+  }
+
   function createInlineButton({
     variant,
     source,
     label = "",
     title = "一键后台下载（按住 Option/Alt 点击可选画质）",
     circular = false,
+    iconStyle = null,
     resolveUrl,
     resolveTitle,
     dark = isDarkPage(),
@@ -510,16 +640,51 @@
     btn.setAttribute("aria-label", title);
     btn.className = `v-${variant}${dark ? " dark" : ""}`;
 
+    const safeResolveUrl = () => {
+      try {
+        return typeof resolveUrl === "function" ? resolveUrl() : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const titleForState = (state) => {
+      if (state === "loading") return "正在加入 SuperDownloader 下载队列...";
+      if (state === "success" || state === "completed") {
+        return "已下载（点击重新下载，按住 Option/Alt 可选画质）";
+      }
+      return title;
+    };
+
+    let currentState = isMediaDownloaded(safeResolveUrl()) ? "completed" : "idle";
+    let successResetTimer = null;
+
     const setVisual = (state) => {
-      const iconNode = createSvgIcon(state);
+      currentState = state;
+      const iconKind =
+        state === "loading"
+          ? "loading"
+          : state === "success" || state === "completed"
+            ? "success"
+            : iconStyle
+              ? `${iconStyle}-idle`
+              : "idle";
+      const iconNode = createSvgIcon(iconKind);
       const text =
         state === "loading"
           ? label ? "下载中..." : ""
           : state === "success"
             ? label ? "已加入" : ""
-            : label;
-      btn.classList.toggle("is-success", state === "success");
+            : state === "completed"
+              ? label ? "已下载" : ""
+              : label;
+      btn.classList.toggle("is-success", state === "success" || state === "completed");
+      btn.classList.toggle("is-completed", state === "completed");
+      btn.setAttribute("data-sd-state", state);
       btn.disabled = state === "loading";
+      const nextTitle = titleForState(state);
+      btn.title = nextTitle;
+      btn.setAttribute("aria-label", nextTitle);
 
       const children = [];
       if (circular) {
@@ -532,13 +697,22 @@
       }
       if (text) {
         const textSpan = document.createElement("span");
+        textSpan.className = "sd-label";
         textSpan.textContent = text;
         children.push(textSpan);
       }
       btn.replaceChildren(...children);
     };
 
-    setVisual("idle");
+    host.__sdSyncState = () => {
+      if (currentState === "loading" || currentState === "success") return;
+      const desired = isMediaDownloaded(safeResolveUrl()) ? "completed" : "idle";
+      if (currentState !== desired) {
+        setVisual(desired);
+      }
+    };
+
+    setVisual(currentState);
 
     const stopCardNavigation = (event) => {
       event.stopPropagation();
@@ -549,11 +723,18 @@
     btn.addEventListener("click", async (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const targetUrl = resolveUrl();
+      if (currentState === "loading") return;
+      const targetUrl = safeResolveUrl();
       if (!targetUrl) {
         showToast("未识别到可解析的媒体链接", true);
         return;
       }
+      if (successResetTimer) {
+        clearTimeout(successResetTimer);
+        successResetTimer = null;
+      }
+      const mediaKey = getMediaKey(targetUrl);
+      const wasDownloaded = Boolean(mediaKey && downloadedMediaKeys.has(mediaKey));
       const titleHint = typeof resolveTitle === "function" ? resolveTitle() : document.title;
       setVisual("loading");
       const result = await dispatchDownload(targetUrl, {
@@ -562,11 +743,22 @@
         forcePicker: Boolean(event.altKey),
       });
       if (result.ok) {
+        if (mediaKey) {
+          downloadedMediaKeys.add(mediaKey);
+        }
         setVisual("success");
-        showToast(result.message || "已加入后台下载队列");
-        setTimeout(() => setVisual("idle"), 1800);
+        syncInlineButtonStates();
+        showToast(
+          wasDownloaded
+            ? `重新下载：${result.message || "已加入后台下载队列"}`
+            : result.message || "已加入后台下载队列"
+        );
+        successResetTimer = setTimeout(() => {
+          successResetTimer = null;
+          setVisual(isMediaDownloaded(safeResolveUrl()) ? "completed" : "idle");
+        }, 1800);
       } else {
-        setVisual("idle");
+        setVisual(isMediaDownloaded(safeResolveUrl()) ? "completed" : "idle");
         showToast(result.message || "发送失败，请检查桌面端连接", true);
       }
     });
@@ -737,6 +929,255 @@
     }
   }
 
+  function parseCssPx(value) {
+    if (typeof value !== "string") return null;
+    const match = value.trim().match(/^(-?\d+(?:\.\d+)?)px$/);
+    if (!match) return null;
+    const num = Number(match[1]);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function isVisibleCssColor(color) {
+    return Boolean(
+      typeof color === "string" &&
+        color &&
+        color !== "transparent" &&
+        color !== "rgba(0, 0, 0, 0)"
+    );
+  }
+
+  function colorLuminance(color) {
+    if (typeof color !== "string") return null;
+    const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (!match) return null;
+    return 0.2126 * Number(match[1]) + 0.7152 * Number(match[2]) + 0.0722 * Number(match[3]);
+  }
+
+  function containerHasGap(container, axis = "column") {
+    try {
+      const style = getComputedStyle(container);
+      const display = String(style.display || "");
+      if (display && !display.includes("flex") && !display.includes("grid")) {
+        return false;
+      }
+      const raw =
+        axis === "row"
+          ? style.rowGap || style.gap
+          : style.columnGap || style.gap;
+      const px = parseCssPx(raw);
+      return px !== null && px >= 4;
+    } catch {
+      return false;
+    }
+  }
+
+  function setHostCssVar(host, name, value) {
+    if (!host?.style?.setProperty || !value) return;
+    host.style.setProperty(name, value);
+  }
+
+  function applyYouTubeWatchMetrics(host, container) {
+    const shareBtn = container.querySelector(
+      'button[aria-label*="Share"], button[aria-label*="分享"], button[aria-label*="共有"], button[aria-label*="Partager"], button[aria-label*="Teilen"]'
+    );
+    const nativeBtn =
+      shareBtn ||
+      container.querySelector(
+        "#top-level-buttons-computed yt-button-view-model button, #top-level-buttons-computed ytd-button-renderer button, yt-button-view-model button, ytd-button-renderer button, button.yt-spec-button-shape-next"
+      ) ||
+      container.querySelector("button");
+
+    let dark = isDarkPage();
+    let iconOnly = false;
+    let heightPx = "36px";
+    if (nativeBtn) {
+      try {
+        const rect = nativeBtn.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && rect.width <= rect.height + 10) {
+          iconOnly = true;
+        } else if (
+          nativeBtn.classList?.contains("yt-spec-button-shape-next--icon-button") ||
+          nativeBtn.classList?.contains("ytSpecButtonShapeNextIconButton")
+        ) {
+          iconOnly = true;
+        }
+        const cs = getComputedStyle(nativeBtn);
+        if (isVisibleCssColor(cs.color)) {
+          setHostCssVar(host, "--sd-yt-color", cs.color);
+          const lum = colorLuminance(cs.color);
+          if (lum !== null) dark = lum > 150;
+        }
+        if (isVisibleCssColor(cs.backgroundColor)) {
+          setHostCssVar(host, "--sd-yt-bg", cs.backgroundColor);
+        }
+        const h = parseCssPx(cs.height) ?? (rect.height > 0 ? rect.height : null);
+        if (h !== null && h >= 32 && h <= 44) {
+          heightPx = `${Math.round(h)}px`;
+          setHostCssVar(host, "--sd-yt-height", heightPx);
+        }
+        const br = parseCssPx(cs.borderRadius);
+        if (br !== null && br >= 8) {
+          setHostCssVar(host, "--sd-yt-radius", `${Math.round(br)}px`);
+        }
+        if (cs.fontFamily) {
+          setHostCssVar(host, "--sd-yt-font", cs.fontFamily);
+        }
+      } catch {
+        // Keep CSS fallbacks.
+      }
+    }
+
+    if (containerHasGap(container, "column")) {
+      setHostCssVar(host, "--sd-yt-gap", "0px");
+    } else {
+      let gapPx = "8px";
+      const nativeChildren = Array.from(container.children).filter(
+        (el) => !el.hasAttribute?.(BUTTON_HOST_ATTR) && el !== container.children[0]
+      );
+      for (let i = nativeChildren.length - 1; i >= 0; i -= 1) {
+        try {
+          const ml = parseCssPx(getComputedStyle(nativeChildren[i]).marginLeft);
+          if (ml !== null && ml >= 4 && ml <= 16) {
+            gapPx = `${Math.round(ml)}px`;
+            break;
+          }
+        } catch {
+          // Keep checking or fall back to default 8px gap.
+        }
+      }
+      setHostCssVar(host, "--sd-yt-gap", gapPx);
+    }
+
+    // ytd-menu-renderer[has-flexible-items][safe-area] gives .top-level-buttons
+    // margin-bottom: 8px and stretches sibling flex items to buttonHeight + 8px
+    // while native buttons stay top-aligned. Pin the host directly via inline
+    // styles (higher priority than any light-DOM rules) so it doesn't stretch
+    // and center the button downward by 4px.
+    const alignSelf = container.id === "top-level-buttons-computed" ? "center" : "flex-start";
+    setHostCssVar(host, "--sd-yt-align-self", alignSelf);
+    setHostCssVar(host, "align-self", alignSelf);
+    setHostCssVar(host, "align-items", "flex-start");
+    setHostCssVar(host, "height", heightPx);
+    setHostCssVar(host, "margin-top", "0px");
+    setHostCssVar(host, "margin-bottom", "0px");
+
+    const btn = host.shadowRoot?.querySelector("button");
+    if (btn) {
+      btn.classList.toggle("dark", dark);
+      btn.classList.toggle("is-icon-only", iconOnly);
+    }
+  }
+
+  function findYouTubeWatchActionBar() {
+    const menuRenderers = [
+      document.querySelector("ytd-watch-metadata #actions ytd-menu-renderer"),
+      document.querySelector("#above-the-fold #actions ytd-menu-renderer"),
+      document.querySelector("#menu-container ytd-menu-renderer"),
+    ].filter(Boolean);
+    const visibleMenu = pickMostVisibleElement(menuRenderers);
+    if (visibleMenu) return visibleMenu;
+
+    const topButtonBars = [
+      document.querySelector("ytd-watch-metadata #actions #top-level-buttons-computed"),
+      document.querySelector("#above-the-fold #actions #top-level-buttons-computed"),
+      document.querySelector("#menu-container #top-level-buttons-computed"),
+    ].filter(Boolean);
+    const visibleTopBar = pickMostVisibleElement(topButtonBars);
+    if (visibleTopBar) {
+      const parent = visibleTopBar.parentElement;
+      if (
+        parent &&
+        isVisibleElement(parent) &&
+        parent.querySelector("#flexible-item-buttons, #button-shape")
+      ) {
+        return parent;
+      }
+      return visibleTopBar;
+    }
+
+    return menuRenderers[0] || topButtonBars[0] || null;
+  }
+
+  function insertYouTubeWatchButton(container, host) {
+    if (host.parentElement !== container || host.nextElementSibling !== null) {
+      container.appendChild(host);
+    }
+  }
+
+  function applyYouTubeShortsMetrics(host, rail) {
+    const dark = isShortsRailDark(rail);
+    const nativeBtn =
+      rail.querySelector(
+        "like-button-view-model button, button.yt-spec-button-shape-next--icon-button, button"
+      );
+    let sizePx = 48;
+    let btnColor = null;
+    let btnBg = null;
+    let btnBlur = null;
+    if (nativeBtn) {
+      try {
+        const rect = nativeBtn.getBoundingClientRect();
+        if (rect.width >= 40 && rect.width <= 54) {
+          sizePx = Math.round(rect.width);
+        }
+        const cs = getComputedStyle(nativeBtn);
+        if (isVisibleCssColor(cs.color)) btnColor = cs.color;
+        if (isVisibleCssColor(cs.backgroundColor)) btnBg = cs.backgroundColor;
+        if (cs.backdropFilter && cs.backdropFilter !== "none") btnBlur = cs.backdropFilter;
+      } catch {
+        // Keep CSS defaults.
+      }
+    }
+
+    let labelColor = null;
+    let labelShadow = null;
+    const labelEl = rail.querySelector(
+      '.yt-spec-button-shape-with-label__label, span[role="text"], label'
+    );
+    if (labelEl) {
+      try {
+        const lcs = getComputedStyle(labelEl);
+        if (isVisibleCssColor(lcs.color)) labelColor = lcs.color;
+        if (lcs.textShadow && lcs.textShadow !== "none") labelShadow = lcs.textShadow;
+      } catch {
+        // Keep CSS defaults.
+      }
+    }
+
+    let marginBottom = "16px";
+    if (containerHasGap(rail, "row")) {
+      marginBottom = "0px";
+    } else {
+      const sibling = Array.from(rail.children).find(
+        (el) =>
+          !el.hasAttribute?.(BUTTON_HOST_ATTR) &&
+          !el.matches?.("pivot-button-view-model, #pivot-button")
+      );
+      if (sibling) {
+        try {
+          const mb = parseCssPx(getComputedStyle(sibling).marginBottom);
+          const pt = parseCssPx(getComputedStyle(sibling).paddingTop);
+          const spaced = mb && mb >= 4 ? mb : pt && pt >= 4 ? pt : null;
+          if (spaced !== null && spaced <= 24) {
+            marginBottom = `${Math.round(spaced)}px`;
+          }
+        } catch {
+          // Keep default 16px rhythm.
+        }
+      }
+    }
+
+    host.style.cssText = `display:flex;justify-content:center;align-items:center;width:${sizePx}px;margin:0 0 ${marginBottom} 0;flex-shrink:0;`;
+    setHostCssVar(host, "--sd-yts-size", `${sizePx}px`);
+    setHostCssVar(host, "--sd-yts-mb", marginBottom);
+    setHostCssVar(host, "--sd-yts-color", btnColor);
+    setHostCssVar(host, "--sd-yts-bg", btnBg);
+    setHostCssVar(host, "--sd-yts-blur", btnBlur);
+    setHostCssVar(host, "--sd-yts-label-color", labelColor);
+    setHostCssVar(host, "--sd-yts-shadow", labelShadow);
+    host.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+  }
+
   // --- Site 1: YouTube (Watch + Shorts) ---
   function injectYouTube() {
     const path = location.pathname;
@@ -744,22 +1185,36 @@
       document
         .querySelectorAll(`[${BUTTON_HOST_ATTR}="youtube-shorts"]`)
         .forEach((node) => node.remove());
-      const containers = [
-        document.querySelector("ytd-watch-metadata #actions #top-level-buttons-computed"),
-        document.querySelector("#above-the-fold #actions #top-level-buttons-computed"),
-        document.querySelector("#menu-container #top-level-buttons-computed"),
-      ].filter(Boolean);
-      const container = pickMostVisibleElement(containers) || containers[0];
-      if (container && !hasHostInside(container, "youtube")) {
-        const btn = createInlineButton({
-          variant: "youtube",
-          source: "youtube",
-          label: "下载",
-          title: "使用 SuperDownloader 解析下载此视频",
-          resolveUrl: () => Adapters.resolveYouTubeUrl(location.href),
-        });
-        container.appendChild(btn);
+      const container = findYouTubeWatchActionBar();
+      const existingHosts = Array.from(
+        document.querySelectorAll(`[${BUTTON_HOST_ATTR}="youtube"]`)
+      );
+      let existing = null;
+      for (const host of existingHosts) {
+        if (container && container.contains(host) && !existing) {
+          existing = host;
+        } else {
+          host.remove();
+        }
       }
+      if (!container) return;
+
+      if (existing) {
+        insertYouTubeWatchButton(container, existing);
+        applyYouTubeWatchMetrics(existing, container);
+        return;
+      }
+
+      const btn = createInlineButton({
+        variant: "youtube",
+        source: "youtube",
+        label: "下载",
+        iconStyle: "youtube",
+        title: "使用 SuperDownloader 下载此视频（按住 Option/Alt 可选画质）",
+        resolveUrl: () => Adapters.resolveYouTubeUrl(location.href),
+      });
+      insertYouTubeWatchButton(container, btn);
+      applyYouTubeWatchMetrics(btn, container);
       return;
     }
 
@@ -781,25 +1236,25 @@
       }
       if (!rail) return;
 
-      const dark = isShortsRailDark(rail);
       if (mountedHost) {
-        mountedHost.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+        applyYouTubeShortsMetrics(mountedHost, rail);
         insertYouTubeShortsButton(rail, mountedHost);
         return;
       }
 
+      const dark = isShortsRailDark(rail);
       const btn = createInlineButton({
         variant: "youtube-shorts",
         source: "youtube-shorts",
         label: "下载",
         circular: true,
+        iconStyle: "solid",
         dark,
-        title: "使用 SuperDownloader 解析下载此 Shorts",
+        title: "使用 SuperDownloader 下载此 Shorts（按住 Option/Alt 可选画质）",
         resolveUrl: () => Adapters.resolveYouTubeUrl(location.href),
       });
-      btn.style.cssText =
-        "display:flex;justify-content:center;align-items:center;width:48px;margin:0 0 8px 0;flex-shrink:0;";
       insertYouTubeShortsButton(rail, btn);
+      applyYouTubeShortsMetrics(btn, rail);
       return;
     }
 
@@ -833,33 +1288,68 @@
     return link?.getAttribute("href") || location.href;
   }
 
+  function applyInstagramMetrics(host, saveSvg) {
+    let dark = isDarkPage();
+    if (saveSvg) {
+      try {
+        const cs = getComputedStyle(saveSvg);
+        if (isVisibleCssColor(cs.color)) {
+          setHostCssVar(host, "--sd-ig-color", cs.color);
+          const lum = colorLuminance(cs.color);
+          if (lum !== null) dark = lum > 150;
+        }
+        const btnEl = saveSvg.closest('button, [role="button"]');
+        if (btnEl) {
+          const rect = btnEl.getBoundingClientRect();
+          if (rect.width >= 32 && rect.width <= 44) {
+            setHostCssVar(host, "--sd-ig-size", `${Math.round(rect.width)}px`);
+          }
+        }
+      } catch {
+        // Keep CSS defaults.
+      }
+    }
+    host.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+  }
+
   function injectInstagram() {
     const containers = Array.from(
       document.querySelectorAll('article, div[role="dialog"]')
     );
     for (const container of containers) {
-      if (hasHostInside(container, "instagram")) continue;
       const saveSvg = container.querySelector(
         'svg[aria-label*="Save"], svg[aria-label*="Remove"], svg[aria-label*="保存"], svg[aria-label*="收藏"]'
       );
+      const existing = container.querySelector(`[${BUTTON_HOST_ATTR}="instagram"]`);
+      if (existing) {
+        applyInstagramMetrics(existing, saveSvg);
+        continue;
+      }
+
       const section = saveSvg?.closest("section") || container.querySelector("section");
       if (!section) continue;
-      const actionBar =
-        saveSvg?.closest("div")?.parentElement ||
-        section.querySelector("div");
+
+      const saveControl = saveSvg?.closest('button, [role="button"]') || saveSvg?.closest("div");
+      const saveSlotParent = saveControl?.parentElement;
+      const actionBar = saveSlotParent || section.querySelector("div");
       if (!actionBar || hasHostInside(actionBar, "instagram")) continue;
 
       const btn = createInlineButton({
         variant: "instagram",
         source: "instagram",
-        title: "使用 SuperDownloader 解析下载此内容",
+        title: "使用 SuperDownloader 下载此内容（按住 Option/Alt 可选画质）",
         resolveUrl: () => {
           const href = findInstagramPermalink(container);
           const idx = detectInstagramCarouselIndex(container);
           return Adapters.resolveInstagramUrl(location.href, href, idx);
         },
       });
-      actionBar.appendChild(btn);
+      if (saveControl && saveControl.parentElement === actionBar) {
+        actionBar.insertBefore(btn, saveControl);
+      } else {
+        actionBar.appendChild(btn);
+      }
+      applyInstagramMetrics(btn, saveSvg);
     }
   }
 
@@ -1233,6 +1723,7 @@
     const host = document.createElement("span");
     host.setAttribute(BUTTON_HOST_ATTR, "twitter");
     host.setAttribute(TWITTER_POST_ID_ATTR, statusInfo.postId);
+    host.style.order = "99";
 
     const applyNativeMetrics = () => {
       const { color, btnSize, iconSize } = detectNativeTwitterMetrics(actionGroup, shareBtn);
@@ -1405,6 +1896,40 @@
     syncTwitterButtonStates();
   }
 
+  function applyRedditMetrics(host, target, isPostRoot) {
+    let dark = isDarkPage();
+    if (!isPostRoot) {
+      const siblingBtn = target.querySelector('button, a[role="button"]');
+      if (siblingBtn) {
+        try {
+          const cs = getComputedStyle(siblingBtn);
+          if (isVisibleCssColor(cs.color)) {
+            setHostCssVar(host, "--sd-reddit-color", cs.color);
+            const lum = colorLuminance(cs.color);
+            if (lum !== null) dark = lum > 150;
+          }
+          if (isVisibleCssColor(cs.backgroundColor)) {
+            setHostCssVar(host, "--sd-reddit-bg", cs.backgroundColor);
+          }
+          const h = parseCssPx(cs.height);
+          if (h !== null && h >= 28 && h <= 36) {
+            setHostCssVar(host, "--sd-reddit-height", `${Math.round(h)}px`);
+          }
+        } catch {
+          // Keep CSS defaults.
+        }
+      }
+      setHostCssVar(
+        host,
+        "--sd-reddit-gap",
+        containerHasGap(target, "column") ? "0px" : "8px"
+      );
+    } else {
+      host.style.margin = "8px 0 8px 16px";
+    }
+    host.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+  }
+
   // --- Site 4: Reddit (New Shreddit + Old Reddit) ---
   function injectReddit() {
     const posts = document.querySelectorAll("shreddit-post[permalink]");
@@ -1420,24 +1945,23 @@
       if (!hasMedia) continue;
 
       const shadowActionRow = post.shadowRoot?.querySelector(
-        'div[data-testid="action-row"], .shreddit-post-container > div:last-child'
+        'div[data-testid="action-row"], .shreddit-post-container [data-testid="action-row"], .shreddit-post-container > div:last-child'
       );
-      const target = shadowActionRow || post.querySelector('[slot="credit-bar"]') || post;
+      const target =
+        shadowActionRow ||
+        post.querySelector('[slot="action-row"], [slot="credit-bar"]') ||
+        post;
       if (!target || hasHostInside(target, "reddit") || hasHostInside(post, "reddit")) continue;
 
       const btn = createInlineButton({
         variant: "reddit",
         source: "reddit",
         label: "下载",
-        title: "使用 SuperDownloader 解析下载此 Reddit 帖子",
+        title: "使用 SuperDownloader 下载此 Reddit 帖子（按住 Option/Alt 可选画质）",
         resolveUrl: () => Adapters.resolveRedditUrl(location.href, permalink),
       });
-      if (target === post) {
-        btn.style.margin = "6px 0 6px 12px";
-      } else {
-        btn.style.marginLeft = "8px";
-      }
       target.appendChild(btn);
+      applyRedditMetrics(btn, target, target === post);
     }
 
     const oldThings = document.querySelectorAll(".thing .flat-list.buttons");
@@ -1457,6 +1981,7 @@
         title: "使用 SuperDownloader 解析下载",
         resolveUrl: () => Adapters.resolveRedditUrl(location.href, permalink),
       });
+      setHostCssVar(btn, "--sd-reddit-gap", "0px");
       li.appendChild(btn);
       list.appendChild(li);
     }
@@ -1478,6 +2003,7 @@
         source: "douyin",
         label: "下载",
         circular: true,
+        iconStyle: "solid",
         dark: true,
         title: "使用 SuperDownloader 解析下载此抖音内容",
         resolveUrl: () => {
@@ -1485,11 +2011,60 @@
           return Adapters.resolveDouyinUrl(location.href, itemId, isNote);
         },
       });
+      btn.style.cssText = "display:flex;justify-content:center;width:100%;";
       rail.appendChild(btn);
     }
   }
 
   // --- Site 6: Bilibili ---
+  function applyBilibiliMetrics(host, toolbar) {
+    let dark = isDarkPage();
+    const nativeItem = toolbar.querySelector(
+      '.video-toolbar-left-item, .video-like, .video-coin, .video-fav, [class*="toolbar"] span'
+    );
+    const nativeText = toolbar.querySelector(
+      ".video-toolbar-item-text, .video-like-info, .video-coin-info, .video-fav-info"
+    );
+    const nativeSvg = toolbar.querySelector(
+      ".video-toolbar-item-icon, .video-toolbar-left-item svg, .video-like svg"
+    );
+    const textTarget = nativeText || nativeItem;
+    if (textTarget) {
+      try {
+        const cs = getComputedStyle(textTarget);
+        if (isVisibleCssColor(cs.color)) {
+          setHostCssVar(host, "--sd-bili-color", cs.color);
+          const lum = colorLuminance(cs.color);
+          if (lum !== null) dark = lum > 150;
+        }
+        const fs = parseCssPx(cs.fontSize);
+        if (fs !== null && fs >= 12 && fs <= 16) {
+          setHostCssVar(host, "--sd-bili-font-size", `${Math.round(fs)}px`);
+        }
+        if (cs.fontWeight) {
+          setHostCssVar(host, "--sd-bili-font-weight", cs.fontWeight);
+        }
+        if (cs.fontFamily) {
+          setHostCssVar(host, "--sd-bili-font", cs.fontFamily);
+        }
+      } catch {
+        // Keep CSS defaults.
+      }
+    }
+    if (nativeSvg) {
+      try {
+        const rect = nativeSvg.getBoundingClientRect();
+        if (rect.width >= 20 && rect.width <= 32) {
+          setHostCssVar(host, "--sd-bili-icon-size", `${Math.round(rect.width)}px`);
+        }
+      } catch {
+        // Keep 28px default.
+      }
+    }
+    setHostCssVar(host, "--sd-bili-gap", "0px");
+    host.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+  }
+
   function injectBilibili() {
     if (!Adapters.isDedicatedDetailPage("bilibili", location.href)) return;
     const toolbar =
@@ -1497,33 +2072,69 @@
       document.querySelector("#arc_toolbar_report .video-toolbar-left") ||
       document.querySelector(".video-toolbar-left") ||
       document.querySelector('[class*="mediainfo_mediaToolbar"]');
-    if (!toolbar || hasHostInside(toolbar, "bilibili")) return;
+    if (!toolbar) return;
+
+    const existing = toolbar.querySelector(`[${BUTTON_HOST_ATTR}="bilibili"]`);
+    if (existing) {
+      applyBilibiliMetrics(existing, toolbar);
+      return;
+    }
 
     const btn = createInlineButton({
       variant: "bilibili",
       source: "bilibili",
-      label: "SuperDownloader 下载",
-      title: "使用 SuperDownloader 解析下载此 B站视频",
+      label: "下载",
+      iconStyle: "solid",
+      title: "使用 SuperDownloader 下载此 B站视频（按住 Option/Alt 可选画质）",
       resolveUrl: () => Adapters.resolveBilibiliUrl(location.href),
     });
     toolbar.appendChild(btn);
+    applyBilibiliMetrics(btn, toolbar);
   }
 
   // --- Site 7: Xiaohongshu ---
+  function applyXiaohongshuMetrics(host, bar) {
+    let dark = isDarkPage();
+    const nativeEl = bar.querySelector(".like-wrapper, .collect-wrapper, .chat-wrapper, span");
+    if (nativeEl) {
+      try {
+        const cs = getComputedStyle(nativeEl);
+        if (isVisibleCssColor(cs.color)) {
+          setHostCssVar(host, "--sd-xhs-color", cs.color);
+          const lum = colorLuminance(cs.color);
+          if (lum !== null) dark = lum > 150;
+        }
+      } catch {
+        // Keep CSS defaults.
+      }
+    }
+    setHostCssVar(
+      host,
+      "--sd-xhs-gap",
+      containerHasGap(bar, "column") ? "0px" : "6px"
+    );
+    host.shadowRoot?.querySelector("button")?.classList.toggle("dark", dark);
+  }
+
   function injectXiaohongshu() {
     const bars = document.querySelectorAll(
       ".interact-container .buttons .left, .engage-bar-style .interactions .left, .engage-bar-style .buttons"
     );
     for (const bar of bars) {
-      if (hasHostInside(bar, "xiaohongshu")) continue;
+      const existing = bar.querySelector(`[${BUTTON_HOST_ATTR}="xiaohongshu"]`);
+      if (existing) {
+        applyXiaohongshuMetrics(existing, bar);
+        continue;
+      }
       const btn = createInlineButton({
         variant: "xiaohongshu",
         source: "xiaohongshu",
         label: "下载",
-        title: "使用 SuperDownloader 解析下载此小红书笔记",
+        title: "使用 SuperDownloader 下载此小红书笔记（按住 Option/Alt 可选画质）",
         resolveUrl: () => Adapters.resolveXiaohongshuUrl(location.href),
       });
       bar.appendChild(btn);
+      applyXiaohongshuMetrics(btn, bar);
     }
   }
 
@@ -1563,7 +2174,16 @@
       removeFloatingButton();
       return;
     }
-    if (document.getElementById(FLOATING_HOST_ID)) return;
+    const existingHost = document.getElementById(FLOATING_HOST_ID);
+    if (existingHost) {
+      existingHost.shadowRoot
+        ?.querySelector(".sd-fab-wrap")
+        ?.classList.toggle("dark", isDarkPage());
+      if (typeof existingHost.__sdSyncState === "function") {
+        existingHost.__sdSyncState();
+      }
+      return;
+    }
 
     const host = document.createElement("div");
     host.id = FLOATING_HOST_ID;
@@ -1575,7 +2195,7 @@
     style.textContent = FLOATING_STYLES;
 
     const wrap = document.createElement("div");
-    wrap.className = "sd-fab-wrap";
+    wrap.className = `sd-fab-wrap${isDarkPage() ? " dark" : ""}`;
 
     const mainBtn = document.createElement("button");
     mainBtn.type = "button";
@@ -1589,22 +2209,63 @@
     closeBtn.setAttribute("aria-label", "隐藏悬浮按钮");
     closeBtn.appendChild(createSvgIcon("close"));
 
+    const resolveFloatingUrl = () => {
+      const currentSite = Adapters.detectSite(location.href);
+      return Adapters.resolveCurrentPageUrl(currentSite, location.href);
+    };
+
+    let fabState = isMediaDownloaded(resolveFloatingUrl()) ? "completed" : "idle";
+    let fabResetTimer = null;
+
     const setFabState = (state) => {
+      fabState = state;
       const text =
-        state === "loading" ? "发送中..." : state === "success" ? "已发送" : "下载";
+        state === "loading"
+          ? "发送中..."
+          : state === "success"
+            ? "已发送"
+            : state === "completed"
+              ? "已下载"
+              : "下载";
+      const iconKind =
+        state === "loading"
+          ? "loading"
+          : state === "success" || state === "completed"
+            ? "success"
+            : "idle";
       mainBtn.disabled = state === "loading";
-      mainBtn.classList.toggle("is-success", state === "success");
+      mainBtn.classList.toggle("is-success", state === "success" || state === "completed");
+      mainBtn.setAttribute("data-sd-state", state);
+      mainBtn.title =
+        state === "completed" || state === "success"
+          ? "已下载此页面媒体（点击重新下载，按住 Option/Alt 可选画质）"
+          : "使用 SuperDownloader 解析当前页面";
       const labelEl = document.createElement("span");
       labelEl.className = "sd-fab-label";
       labelEl.textContent = text;
-      mainBtn.replaceChildren(createSvgIcon(state), labelEl);
+      mainBtn.replaceChildren(createSvgIcon(iconKind), labelEl);
     };
 
-    setFabState("idle");
+    host.__sdSyncState = () => {
+      if (fabState === "loading" || fabState === "success") return;
+      const desired = isMediaDownloaded(resolveFloatingUrl()) ? "completed" : "idle";
+      if (fabState !== desired) {
+        setFabState(desired);
+      }
+    };
+
+    setFabState(fabState);
 
     mainBtn.addEventListener("click", async (event) => {
+      if (fabState === "loading") return;
+      if (fabResetTimer) {
+        clearTimeout(fabResetTimer);
+        fabResetTimer = null;
+      }
       const currentSite = Adapters.detectSite(location.href);
       const targetUrl = Adapters.resolveCurrentPageUrl(currentSite, location.href);
+      const mediaKey = getMediaKey(targetUrl);
+      const wasDownloaded = Boolean(mediaKey && downloadedMediaKeys.has(mediaKey));
       setFabState("loading");
       const result = await dispatchDownload(targetUrl, {
         source: `${currentSite}-floating`,
@@ -1612,11 +2273,22 @@
         forcePicker: Boolean(event.altKey),
       });
       if (result.ok) {
+        if (mediaKey) {
+          downloadedMediaKeys.add(mediaKey);
+        }
         setFabState("success");
-        showToast(result.message || "已加入后台下载队列");
-        setTimeout(() => setFabState("idle"), 1800);
+        syncInlineButtonStates();
+        showToast(
+          wasDownloaded
+            ? `重新下载：${result.message || "已加入后台下载队列"}`
+            : result.message || "已加入后台下载队列"
+        );
+        fabResetTimer = setTimeout(() => {
+          fabResetTimer = null;
+          setFabState(isMediaDownloaded(resolveFloatingUrl()) ? "completed" : "idle");
+        }, 1800);
       } else {
-        setFabState("idle");
+        setFabState(isMediaDownloaded(resolveFloatingUrl()) ? "completed" : "idle");
         showToast(result.message || "发送失败，请检查桌面端连接", true);
       }
     });
@@ -1697,6 +2369,7 @@
     } else {
       removeFloatingButton();
     }
+    syncInlineButtonStates();
   }
 
   function scheduleScan(delay = 180) {
@@ -1743,6 +2416,13 @@
       return false;
     });
 
+    chrome.runtime.sendMessage({ type: "getDownloadedMediaKeys" }, (response) => {
+      if (!chrome.runtime.lastError && response?.ok && Array.isArray(response.keys)) {
+        downloadedMediaKeys = new Set(response.keys);
+        syncInlineButtonStates();
+      }
+    });
+
     if (Adapters.detectSite(location.href) === "twitter") {
       chrome.runtime.sendMessage({ type: "getTwitterDownloadedPosts" }, (response) => {
         if (!chrome.runtime.lastError && response?.ok && Array.isArray(response.postIds)) {
@@ -1758,6 +2438,13 @@
         settings = changes[SETTINGS_STORAGE_KEY].newValue;
         floatingDismissedForSession = false;
         scanAndInject();
+      }
+      if (changes[DOWNLOADED_MEDIA_STORAGE_KEY]?.newValue) {
+        const nextKeys = changes[DOWNLOADED_MEDIA_STORAGE_KEY].newValue;
+        if (Array.isArray(nextKeys)) {
+          downloadedMediaKeys = new Set(nextKeys);
+          syncInlineButtonStates();
+        }
       }
       if (changes[TWITTER_DOWNLOADED_STORAGE_KEY]?.newValue) {
         const nextIds = changes[TWITTER_DOWNLOADED_STORAGE_KEY].newValue;
@@ -1781,6 +2468,7 @@
 
     window.addEventListener("popstate", handleUrlChange);
     window.addEventListener("hashchange", handleUrlChange);
+    window.addEventListener("resize", () => scheduleScan(160));
     window.addEventListener("yt-navigate-finish", () => {
       lastHref = "";
       handleUrlChange();
@@ -1794,7 +2482,11 @@
       setInterval(() => {
         if (!document.hidden) {
           handleUrlChange();
-          if (initialSite === "twitter" || location.pathname.startsWith("/shorts/")) {
+          if (
+            initialSite === "twitter" ||
+            location.pathname === "/watch" ||
+            location.pathname.startsWith("/shorts/")
+          ) {
             scanAndInject();
           }
         }

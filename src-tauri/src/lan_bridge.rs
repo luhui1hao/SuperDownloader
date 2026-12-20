@@ -469,6 +469,16 @@ fn handle_remote_push_conn(
             } else {
                 let selected_browser = (!config.preferred_browser.is_empty())
                     .then_some(config.preferred_browser.clone());
+                let browser_cookie_file = crate::browser_cookies::existing_cookie_file_for_browser(
+                    &url,
+                    selected_browser.as_deref(),
+                )
+                .map(|path| path.to_string_lossy().to_string());
+                let fallback_browser = if browser_cookie_file.is_some() {
+                    None
+                } else {
+                    selected_browser
+                };
                 let _ = manager
                     .start_download(
                         &app_clone,
@@ -476,8 +486,8 @@ fn handle_remote_push_conn(
                         None,
                         None,
                         None,
-                        selected_browser,
-                        None,
+                        fallback_browser,
+                        browser_cookie_file,
                         &config.default_format,
                         false,
                         crate::downloader::MediaDownloadOptions::default(),

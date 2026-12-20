@@ -7,6 +7,11 @@ stack, then exposes every note image as an ordinary image playlist entry.
 
 from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.utils import ExtractorError, determine_ext, int_or_none, url_or_none
+from yt_dlp_plugins.extractor.superdownloader_douyin import (
+    DOUYIN_AID,
+    ensure_douyin_cookies,
+    sign_douyin_query,
+)
 
 
 class SuperDownloaderDouyinNoteIE(InfoExtractor):
@@ -16,14 +21,20 @@ class SuperDownloaderDouyinNoteIE(InfoExtractor):
     def _real_extract(self, url):
         note_id = self._match_id(url)
         webpage_url = f"https://www.douyin.com/note/{note_id}"
+        ensure_douyin_cookies(self, note_id)
+        query = sign_douyin_query(
+            self,
+            {
+                "aweme_id": note_id,
+                "aid": DOUYIN_AID,
+                "device_platform": "webapp",
+            },
+            video_id=note_id,
+        )
         response = self._download_json(
             "https://www.douyin.com/aweme/v1/web/aweme/detail/",
             note_id,
-            query={
-                "aweme_id": note_id,
-                "aid": "6383",
-                "device_platform": "webapp",
-            },
+            query=query,
             headers={"Referer": webpage_url},
         )
 

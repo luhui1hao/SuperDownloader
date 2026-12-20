@@ -478,6 +478,8 @@ pub struct DownloadTask {
     pub temp_filepath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     direct_file_validator: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    direct_file_auto_filename: bool,
     #[serde(default)]
     pub aria2_gid: Option<String>,
     #[serde(default)]
@@ -843,17 +845,81 @@ fn append_download_item_args(args: &mut Vec<String>, playlist_index: Option<u32>
     args.push(index.to_string());
 }
 
-fn append_cookie_args(args: &mut Vec<String>, source: Option<CookieSource<'_>>) {
+struct TempCookieSnapshot {
+    path: PathBuf,
+}
+
+impl TempCookieSnapshot {
+    fn from_source(source: &Path) -> std::io::Result<Self> {
+        let dir = std::env::temp_dir().join("superdownloader-cookies");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("cookies-{}.txt", uuid::Uuid::new_v4()));
+        let bytes = std::fs::read(source)?;
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path)?;
+            file.write_all(&bytes)?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&path, &bytes)?;
+        }
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempCookieSnapshot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn resolve_browser_cookie_file(
+    url: &str,
+    browser: Option<&str>,
+    existing_cookie_file: Option<String>,
+) -> Option<String> {
+    existing_cookie_file
+        .filter(|path| Path::new(path).is_file())
+        .or_else(|| {
+            crate::browser_cookies::existing_cookie_file_for_browser(url, browser)
+                .map(|path| path.to_string_lossy().to_string())
+        })
+}
+
+fn append_cookie_args(
+    args: &mut Vec<String>,
+    source: Option<CookieSource<'_>>,
+) -> Option<TempCookieSnapshot> {
     match source {
         Some(CookieSource::Browser(browser)) => {
             args.push("--cookies-from-browser".to_string());
             args.push(browser.to_string());
+            None
         }
-        Some(CookieSource::File(path)) => {
-            args.push("--cookies".to_string());
-            args.push(path.to_string_lossy().to_string());
-        }
-        None => {}
+        Some(CookieSource::File(path)) => match TempCookieSnapshot::from_source(path) {
+            Ok(snapshot) => {
+                args.push("--cookies".to_string());
+                args.push(snapshot.path().to_string_lossy().to_string());
+                Some(snapshot)
+            }
+            Err(_) => {
+                args.push("--cookies".to_string());
+                args.push(path.to_string_lossy().to_string());
+                None
+            }
+        },
+        None => None,
     }
 }
 
@@ -953,6 +1019,7 @@ impl DownloadManager {
             );
         }
 
+        crate::sidecar::cleanup_stale_staged_files(&self.runtime.ytdlp_path);
         let staged =
             crate::sidecar::stage_file(&self.runtime.ytdlp_path, &self.runtime.ytdlp_path)?;
         let mut command = hidden_command(&staged);
@@ -975,7 +1042,12 @@ impl DownloadManager {
                 let _ = std::fs::remove_file(&staged);
                 "Updated yt-dlp failed its version check".to_string()
             })?;
-            crate::sidecar::activate_staged_file(&staged, &self.runtime.ytdlp_path)?;
+            if let Err(error) =
+                crate::sidecar::activate_staged_file(&staged, &self.runtime.ytdlp_path)
+            {
+                let _ = std::fs::remove_file(&staged);
+                return Err(error);
+            }
             Ok(if stdout.is_empty() { version } else { stdout })
         } else {
             let _ = std::fs::remove_file(&staged);
@@ -1064,6 +1136,7 @@ impl DownloadManager {
             fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
+            direct_file_auto_filename: false,
             aria2_gid: None,
             torrent_engine: TorrentEngine::default(),
             options: MediaDownloadOptions::default(),
@@ -1465,7 +1538,7 @@ impl DownloadManager {
             args.push(referer.to_string());
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
-        append_cookie_args(&mut args, cookie_source);
+        let _cookie_snapshot = append_cookie_args(&mut args, cookie_source);
         args.push("--".to_string());
         args.push(url.to_string());
 
@@ -2166,6 +2239,17 @@ impl DownloadManager {
             group_count: original_task.group_count,
         };
 
+        let selected_browser = original_task.browser.as_deref().or((!config
+            .preferred_browser
+            .is_empty())
+        .then_some(config.preferred_browser.as_str()));
+        let browser_cookie_file = resolve_browser_cookie_file(
+            &original_task.url,
+            selected_browser,
+            original_task.browser_cookie_file,
+        );
+        let resolved_proxy = config.resolve_proxy_for_url(&original_task.url);
+
         let mut ids = self
             .enqueue_ytdlp_batch(
                 app,
@@ -2174,7 +2258,7 @@ impl DownloadManager {
                     title: Some(original_task.title),
                     thumbnail: original_task.thumbnail,
                     browser: original_task.browser,
-                    browser_cookie_file: original_task.browser_cookie_file,
+                    browser_cookie_file,
                     format_id: original_task.format_id,
                     task_type: original_task.task_type,
                     is_playlist: original_task.is_playlist,
@@ -2183,7 +2267,7 @@ impl DownloadManager {
                     group,
                     download_path: target_dir,
                     filename_template,
-                    proxy: config.proxy.clone(),
+                    proxy: resolved_proxy,
                     video_fragment_concurrency: if is_image {
                         1
                     } else {
@@ -2273,7 +2357,8 @@ impl DownloadManager {
         let _gate = self.ytdlp_gate.read().await;
         let browser_cookie_path = browser_cookie_file
             .map(PathBuf::from)
-            .filter(|path| path.is_file());
+            .filter(|path| path.is_file())
+            .or_else(|| crate::browser_cookies::existing_cookie_file_for_browser(url, browser));
         let douyin_cookie_path =
             if browser_cookie_path.is_none() && crate::douyin_cookies::is_douyin_url(url) {
                 crate::douyin_cookies::ensure_cookie_file(
@@ -2305,13 +2390,14 @@ impl DownloadManager {
             args.push(proxy.to_string());
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
-        if let Some(cookie_path) = browser_cookie_path.as_deref() {
-            append_cookie_args(&mut args, Some(CookieSource::File(cookie_path)));
+        let cookie_source = if let Some(cookie_path) = browser_cookie_path.as_deref() {
+            Some(CookieSource::File(cookie_path))
         } else if let Some(cookie_path) = douyin_cookie_path.as_deref() {
-            append_cookie_args(&mut args, Some(CookieSource::File(cookie_path)));
-        } else if let Some(browser) = browser {
-            append_cookie_args(&mut args, Some(CookieSource::Browser(browser)));
-        }
+            Some(CookieSource::File(cookie_path))
+        } else {
+            browser.map(CookieSource::Browser)
+        };
+        let _cookie_snapshot = append_cookie_args(&mut args, cookie_source);
         args.push("--".to_string());
         args.push(url.to_string());
 
@@ -2418,6 +2504,7 @@ impl DownloadManager {
                 fragments: None,
                 temp_filepath: None,
                 direct_file_validator: None,
+                direct_file_auto_filename: false,
                 aria2_gid: None,
                 torrent_engine: TorrentEngine::Aria2,
                 options: options.clone(),
@@ -2499,11 +2586,12 @@ impl DownloadManager {
         validate_direct_file_url(url)?;
         self.limiter.set_limit(max_concurrent).await;
 
-        let filename = filename
+        let explicit_filename = filename
             .as_deref()
             .map(sanitize_filename)
-            .filter(|filename| !filename.is_empty())
-            .unwrap_or_else(|| filename_from_url(url));
+            .filter(|filename| !filename.is_empty());
+        let auto_resolve_filename = explicit_filename.is_none();
+        let filename = explicit_filename.unwrap_or_else(|| filename_from_url(url));
         let mut tasks = self.tasks.lock().await;
         let (filepath, temp_filepath) =
             allocate_direct_file_paths(download_path, &filename, &tasks)?;
@@ -2540,6 +2628,7 @@ impl DownloadManager {
             fragments: None,
             temp_filepath: Some(temp_filepath.to_string_lossy().to_string()),
             direct_file_validator: None,
+            direct_file_auto_filename: auto_resolve_filename,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
             options: MediaDownloadOptions::default(),
@@ -2665,6 +2754,7 @@ impl DownloadManager {
                     fragments: None,
                     temp_filepath: Some(temp_filepath.to_string_lossy().to_string()),
                     direct_file_validator: None,
+                    direct_file_auto_filename: false,
                     aria2_gid: None,
                     torrent_engine: TorrentEngine::default(),
                     options: MediaDownloadOptions::default(),
@@ -2741,6 +2831,7 @@ impl DownloadManager {
             fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
+            direct_file_auto_filename: false,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
             options: MediaDownloadOptions::default(),
@@ -2862,6 +2953,7 @@ impl DownloadManager {
             fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
+            direct_file_auto_filename: false,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
             options: MediaDownloadOptions::default(),
@@ -3472,21 +3564,24 @@ impl DownloadManager {
             args.push(config.proxy);
         }
         append_js_runtime_args(&mut args, self.runtime.deno_path.as_deref());
-        if let Some(cookie_path) = task
+        let recover_browser_cookie = task
             .browser_cookie_file
             .as_deref()
             .map(PathBuf::from)
-            .filter(|path| path.is_file())
-        {
-            args.push("--cookies".to_string());
-            args.push(cookie_path.to_string_lossy().to_string());
-        } else if let Some(cookie_path) = crate::douyin_cookies::existing_cookie_file(&task.url) {
-            args.push("--cookies".to_string());
-            args.push(cookie_path.to_string_lossy().to_string());
-        } else if let Some(browser) = task.browser.as_deref() {
-            args.push("--cookies-from-browser".to_string());
-            args.push(browser.to_string());
-        }
+            .filter(|path| path.is_file());
+        let recover_douyin_cookie = if recover_browser_cookie.is_none() {
+            crate::douyin_cookies::existing_cookie_file(&task.url)
+        } else {
+            None
+        };
+        let cookie_source = if let Some(cookie_path) = recover_browser_cookie.as_deref() {
+            Some(CookieSource::File(cookie_path))
+        } else if let Some(cookie_path) = recover_douyin_cookie.as_deref() {
+            Some(CookieSource::File(cookie_path))
+        } else {
+            task.browser.as_deref().map(CookieSource::Browser)
+        };
+        let _cookie_snapshot = append_cookie_args(&mut args, cookie_source);
         args.push("--".to_string());
         args.push(source.url);
 
@@ -4169,15 +4264,23 @@ impl DownloadManager {
                 .await
                 .map(|_| ())
             } else {
+                let selected_browser = (!config.preferred_browser.is_empty())
+                    .then_some(config.preferred_browser.as_str());
+                let browser_cookie_file =
+                    resolve_browser_cookie_file(&url, selected_browser, None);
+                let fallback_browser = if browser_cookie_file.is_some() {
+                    None
+                } else {
+                    selected_browser.map(ToString::to_string)
+                };
                 self.start_download(
                     app,
                     &url,
                     None,
                     None,
                     None,
-                    (!config.preferred_browser.is_empty())
-                        .then(|| config.preferred_browser.clone()),
-                    None,
+                    fallback_browser,
+                    browser_cookie_file,
                     &effective_format,
                     false,
                     options.clone(),
@@ -4315,6 +4418,13 @@ impl DownloadManager {
                 effective_quick_format(&config.default_format, self.runtime.ffmpeg_path.is_some());
             let mut downloaded_now = 0u32;
             if is_currently_live && download_latest_count > 0 {
+                let browser_cookie_file =
+                    resolve_browser_cookie_file(&normalized_url, selected_browser, None);
+                let fallback_browser = if browser_cookie_file.is_some() {
+                    None
+                } else {
+                    selected_browser.map(ToString::to_string)
+                };
                 if self
                     .start_download(
                         app,
@@ -4322,8 +4432,8 @@ impl DownloadManager {
                         Some(title.clone()),
                         None,
                         thumbnail.clone(),
-                        selected_browser.map(ToString::to_string),
-                        None,
+                        fallback_browser,
+                        browser_cookie_file,
                         &format_id,
                         false,
                         options.clone(),
@@ -4398,6 +4508,13 @@ impl DownloadManager {
             let format_id =
                 effective_quick_format(&config.default_format, self.runtime.ffmpeg_path.is_some());
             for entry in flat.entries.iter().take(initial_download_count) {
+                let browser_cookie_file =
+                    resolve_browser_cookie_file(&entry.url, selected_browser, None);
+                let fallback_browser = if browser_cookie_file.is_some() {
+                    None
+                } else {
+                    selected_browser.map(ToString::to_string)
+                };
                 if self
                     .start_download(
                         app,
@@ -4405,8 +4522,8 @@ impl DownloadManager {
                         Some(entry.title.clone()),
                         Some(flat.title.clone()),
                         entry.thumbnail.clone(),
-                        selected_browser.map(ToString::to_string),
-                        None,
+                        fallback_browser,
+                        browser_cookie_file,
                         &format_id,
                         false,
                         options.clone(),
@@ -4524,8 +4641,8 @@ impl DownloadManager {
                             Some(info.title),
                             info.uploader,
                             info.thumbnail.or_else(|| sub.thumbnail.clone()),
-                            selected_browser.map(ToString::to_string),
-                            None,
+                            info.browser_used,
+                            info.browser_cookie_file,
                             &sub.format_id,
                             false,
                             sub.options.clone(),
@@ -4583,6 +4700,13 @@ impl DownloadManager {
 
                 let mut queued = 0usize;
                 for entry in &new_entries {
+                    let browser_cookie_file =
+                        resolve_browser_cookie_file(&entry.url, selected_browser, None);
+                    let fallback_browser = if browser_cookie_file.is_some() {
+                        None
+                    } else {
+                        selected_browser.map(ToString::to_string)
+                    };
                     if self
                         .start_download(
                             app,
@@ -4590,8 +4714,8 @@ impl DownloadManager {
                             Some(entry.title.clone()),
                             Some(sub.title.clone()),
                             entry.thumbnail.clone().or_else(|| sub.thumbnail.clone()),
-                            selected_browser.map(ToString::to_string),
-                            None,
+                            fallback_browser,
+                            browser_cookie_file,
                             &sub.format_id,
                             false,
                             sub.options.clone(),
@@ -5478,7 +5602,15 @@ async fn download_direct_file(
                 transfer_lanes: progress.transfer_lanes,
                 fragments: None,
             };
-            report_direct_file_progress(app, tasks, history_path, event, progress.validator).await
+            report_direct_file_progress(
+                app,
+                tasks,
+                history_path,
+                event,
+                progress.validator,
+                progress.suggested_filename,
+            )
+            .await
         },
     )
     .await;
@@ -5494,10 +5626,14 @@ async fn report_direct_file_progress(
     app: &AppHandle,
     tasks: &Arc<Mutex<HashMap<String, DownloadTask>>>,
     history_path: &Path,
-    event: DownloadProgress,
+    mut event: DownloadProgress,
     validator: Option<String>,
+    suggested_filename: Option<String>,
 ) -> Result<(), String> {
     let mut tasks = tasks.lock().await;
+    let filename_updated = suggested_filename
+        .as_deref()
+        .is_some_and(|name| apply_suggested_direct_filename(&mut tasks, &event.task_id, name));
     let Some(task) = tasks.get_mut(&event.task_id) else {
         return Ok(());
     };
@@ -5510,6 +5646,10 @@ async fn report_direct_file_progress(
     task.progress = event.percent;
     task.speed.clone_from(&event.speed);
     task.eta.clone_from(&event.eta);
+    if filename_updated {
+        event.filepath = task.filepath.clone();
+    }
+    let updated_task = filename_updated.then(|| task.clone());
     let previous_validator =
         std::mem::replace(&mut task.direct_file_validator, validator.clone());
     if let Err(error) = persist_tasks_to_path(history_path, &tasks) {
@@ -5519,6 +5659,9 @@ async fn report_direct_file_progress(
             }
             return Err(error);
         }
+    }
+    if let Some(updated_task) = updated_task {
+        let _ = app.emit("download-task-added", updated_task);
     }
     let _ = app.emit("download-progress", event);
     Ok(())
@@ -5533,6 +5676,27 @@ async fn finalize_direct_file_task(
 ) {
     let (status, progress, speed, eta, downloaded_bytes, total_bytes, filepath) = {
         let mut tasks = tasks.lock().await;
+        let resolved_target = if matches!(outcome, DirectFileOutcome::Completed) {
+            tasks.get(&job.task_id).and_then(|task| {
+                if !is_direct_transfer_task(task) || task.status != TaskStatus::Downloading {
+                    return None;
+                }
+                let candidate = task
+                    .filepath
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| job.filepath.clone());
+                if candidate.exists() && candidate != job.temp_filepath {
+                    let parent = candidate.parent()?;
+                    let name = candidate.file_name().and_then(|value| value.to_str())?;
+                    allocate_direct_target_filepath(parent, name, &tasks, Some(&job.task_id)).ok()
+                } else {
+                    Some(candidate)
+                }
+            })
+        } else {
+            None
+        };
         let details = {
             let Some(task) = tasks.get_mut(&job.task_id) else {
                 return;
@@ -5545,10 +5709,27 @@ async fn finalize_direct_file_task(
                 let _ = tokio::fs::remove_file(&job.temp_filepath).await;
             }
             if task.status == TaskStatus::Downloading {
+                let target_filepath = resolved_target.unwrap_or_else(|| {
+                    task.filepath
+                        .as_deref()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| job.filepath.clone())
+                });
                 let outcome = match outcome {
                     DirectFileOutcome::Completed => {
-                        match tokio::fs::rename(&job.temp_filepath, &job.filepath).await {
-                            Ok(()) => DirectFileOutcome::Completed,
+                        match tokio::fs::rename(&job.temp_filepath, &target_filepath).await {
+                            Ok(()) => {
+                                task.filepath =
+                                    Some(target_filepath.to_string_lossy().to_string());
+                                if task.task_type == TaskType::File {
+                                    if let Some(name) =
+                                        target_filepath.file_name().and_then(|value| value.to_str())
+                                    {
+                                        task.title = name.to_string();
+                                    }
+                                }
+                                DirectFileOutcome::Completed
+                            }
                             Err(error) => DirectFileOutcome::Failed(format!(
                                 "Failed to finish download: {error}"
                             )),
@@ -5567,6 +5748,7 @@ async fn finalize_direct_file_task(
                         task.error = None;
                         task.temp_filepath = None;
                         task.direct_file_validator = None;
+                        task.direct_file_auto_filename = false;
                     }
                     DirectFileOutcome::Interrupted => {
                         task.status = TaskStatus::Paused;
@@ -5589,7 +5771,8 @@ async fn finalize_direct_file_task(
                 task.downloaded_bytes,
                 task.total_bytes,
                 (task.status == TaskStatus::Completed)
-                    .then(|| job.filepath.to_string_lossy().to_string()),
+                    .then(|| task.filepath.clone())
+                    .flatten(),
             )
         };
         let _ = persist_tasks_to_path(history_path, &tasks);
@@ -5646,15 +5829,74 @@ fn filename_from_url(url: &str) -> String {
     let filename = url::Url::parse(url)
         .ok()
         .and_then(|parsed| {
-            parsed
-                .path_segments()
-                .and_then(|mut segments| segments.next_back())
-                .filter(|segment| !segment.is_empty())
-                .map(str::to_string)
-        })
-        .map(|filename| sanitize_filename(&filename))
-        .filter(|filename| !filename.is_empty());
+            direct_file::filename_from_url_query(&parsed)
+                .map(|filename| sanitize_filename(&filename))
+                .filter(|filename| !filename.is_empty())
+                .or_else(|| {
+                    parsed
+                        .path_segments()
+                        .and_then(|mut segments| segments.next_back())
+                        .filter(|segment| !segment.is_empty())
+                        .map(direct_file::percent_decode_utf8)
+                        .map(|filename| sanitize_filename(&filename))
+                        .filter(|filename| !filename.is_empty())
+                })
+        });
     filename.unwrap_or_else(|| "download".to_string())
+}
+
+fn apply_suggested_direct_filename(
+    tasks: &mut HashMap<String, DownloadTask>,
+    task_id: &str,
+    suggested_filename: &str,
+) -> bool {
+    let Some((parent_dir, current_name)) = tasks.get(task_id).and_then(|task| {
+        if task.task_type != TaskType::File
+            || task.status != TaskStatus::Downloading
+            || !task.direct_file_auto_filename
+        {
+            return None;
+        }
+        let current_filepath = task.filepath.as_deref().map(PathBuf::from)?;
+        let parent_dir = current_filepath.parent()?.to_path_buf();
+        let current_name = current_filepath
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_string();
+        Some((parent_dir, current_name))
+    }) else {
+        return false;
+    };
+
+    let sanitized = sanitize_filename(suggested_filename);
+    if sanitized.is_empty() {
+        return false;
+    }
+    if current_name == sanitized {
+        if let Some(task) = tasks.get_mut(task_id) {
+            task.direct_file_auto_filename = false;
+        }
+        return false;
+    }
+
+    let Ok(new_filepath) =
+        allocate_direct_target_filepath(&parent_dir, &sanitized, tasks, Some(task_id))
+    else {
+        return false;
+    };
+    let new_title = new_filepath
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(&sanitized)
+        .to_string();
+    let Some(task) = tasks.get_mut(task_id) else {
+        return false;
+    };
+    task.direct_file_auto_filename = false;
+    task.filepath = Some(new_filepath.to_string_lossy().to_string());
+    task.title = new_title;
+    true
 }
 
 fn sanitize_filename(filename: &str) -> String {
@@ -5680,7 +5922,18 @@ fn allocate_direct_file_paths(
     tasks: &HashMap<String, DownloadTask>,
 ) -> Result<(PathBuf, PathBuf), String> {
     let directory = PathBuf::from(download_path);
-    std::fs::create_dir_all(&directory)
+    let filepath = allocate_direct_target_filepath(&directory, filename, tasks, None)?;
+    let temp_filepath = direct_part_path(&filepath);
+    Ok((filepath, temp_filepath))
+}
+
+fn allocate_direct_target_filepath(
+    directory: &Path,
+    filename: &str,
+    tasks: &HashMap<String, DownloadTask>,
+    exclude_task_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(directory)
         .map_err(|error| format!("Failed to create download directory: {error}"))?;
     for suffix in 0..10_000_u32 {
         let candidate_name = if suffix == 0 {
@@ -5691,7 +5944,8 @@ fn allocate_direct_file_paths(
         let filepath = directory.join(candidate_name);
         let temp_filepath = direct_part_path(&filepath);
         let reserved = tasks.values().any(|task| {
-            is_direct_transfer_task(task)
+            exclude_task_id != Some(task.id.as_str())
+                && is_direct_transfer_task(task)
                 && task.status != TaskStatus::Completed
                 && [task.filepath.as_deref(), task.temp_filepath.as_deref()]
                     .into_iter()
@@ -5700,7 +5954,7 @@ fn allocate_direct_file_paths(
                     .any(|path| path == filepath || path == temp_filepath)
         });
         if !reserved && !filepath.exists() && !temp_filepath.exists() {
-            return Ok((filepath, temp_filepath));
+            return Ok(filepath);
         }
     }
     Err("Could not find an available filename in the download directory".to_string())
@@ -5772,7 +6026,7 @@ async fn run_download(
     ytdlp_gate: Arc<RwLock<()>>,
     runtime: DownloadRuntime,
     history_path: PathBuf,
-    job: DownloadJob,
+    mut job: DownloadJob,
     mut cancelled: watch::Receiver<bool>,
 ) {
     if !limiter.acquire(&mut cancelled).await {
@@ -5834,6 +6088,101 @@ async fn run_download(
             &mut cancelled,
         )
         .await;
+    }
+
+    if !outcome.success && !outcome.cancelled && !*cancelled.borrow() {
+        let error_text = outcome.error.as_deref().unwrap_or_default();
+        if job.browser_cookie_file.is_none() && is_authentication_error(error_text) {
+            let preferred_browser = AppConfig::load().preferred_browser;
+            let selected_browser = job.browser.as_deref().or((!preferred_browser.is_empty())
+                .then_some(preferred_browser.as_str()));
+            if let Some(cookie_path) =
+                crate::browser_cookies::existing_cookie_file_for_browser(&job.url, selected_browser)
+            {
+                let cookie_file = cookie_path.to_string_lossy().to_string();
+                job.browser_cookie_file = Some(cookie_file.clone());
+                {
+                    let mut tasks = tasks.lock().await;
+                    if let Some(task) = tasks.get_mut(&job.task_id) {
+                        task.browser_cookie_file = Some(cookie_file);
+                    }
+                }
+                outcome = execute_download(
+                    &app,
+                    &tasks,
+                    &active_processes,
+                    &runtime,
+                    &job,
+                    &mut cancelled,
+                )
+                .await;
+            }
+        } else if job.browser_cookie_file.is_some()
+            && crate::browser_cookies::CookieSite::from_url(&job.url)
+                == Some(crate::browser_cookies::CookieSite::YouTube)
+            && error_text
+                .to_ascii_lowercase()
+                .contains("the page needs to be reloaded")
+        {
+            let mut anon_job = job.clone();
+            anon_job.browser_cookie_file = None;
+            anon_job.browser = None;
+            let anon_outcome = execute_download(
+                &app,
+                &tasks,
+                &active_processes,
+                &runtime,
+                &anon_job,
+                &mut cancelled,
+            )
+            .await;
+            if anon_outcome.success || anon_outcome.cancelled {
+                job = anon_job;
+                {
+                    let mut tasks = tasks.lock().await;
+                    if let Some(task) = tasks.get_mut(&job.task_id) {
+                        task.browser_cookie_file = None;
+                        task.browser = None;
+                    }
+                }
+                outcome = anon_outcome;
+            }
+        } else if job.browser_cookie_file.is_none()
+            && job.browser.is_some()
+            && (is_browser_cookie_encryption_error(error_text)
+                || is_browser_cookie_error(error_text))
+        {
+            let mut fallback_job = job.clone();
+            if let Some(cookie_path) =
+                crate::browser_cookies::existing_cookie_file_for_browser(&job.url, None)
+            {
+                let cookie_file = cookie_path.to_string_lossy().to_string();
+                fallback_job.browser_cookie_file = Some(cookie_file);
+                fallback_job.browser = None;
+            } else {
+                fallback_job.browser = None;
+            }
+            let fallback_outcome = execute_download(
+                &app,
+                &tasks,
+                &active_processes,
+                &runtime,
+                &fallback_job,
+                &mut cancelled,
+            )
+            .await;
+            if fallback_outcome.success || fallback_outcome.cancelled {
+                {
+                    let mut tasks = tasks.lock().await;
+                    if let Some(task) = tasks.get_mut(&job.task_id) {
+                        task.browser_cookie_file = fallback_job.browser_cookie_file.clone();
+                        task.browser = fallback_job.browser.clone();
+                    }
+                }
+                job = fallback_job;
+                outcome = fallback_outcome;
+            }
+        }
     }
 
     limiter.release().await;
@@ -6072,7 +6421,7 @@ async fn execute_download(
         .filter(|path| path.is_file());
     let douyin_cookie_path =
         if browser_cookie_path.is_none() && crate::douyin_cookies::is_douyin_url(&job.url) {
-            match crate::douyin_cookies::ensure_cookie_file(
+            crate::douyin_cookies::ensure_cookie_file(
                 &job.url,
                 &job.proxy,
                 runtime.deno_path.as_deref(),
@@ -6080,16 +6429,7 @@ async fn execute_download(
                 false,
             )
             .await
-            {
-                Ok(path) => Some(path),
-                Err(error) => {
-                    return DownloadOutcome {
-                        success: false,
-                        cancelled: *cancelled.borrow(),
-                        error: Some(error),
-                    };
-                }
-            }
+            .ok()
         } else {
             None
         };
@@ -6164,16 +6504,14 @@ async fn execute_download(
         args.push("--proxy".to_string());
         args.push(job.proxy.clone());
     }
-    if let Some(cookie_path) = browser_cookie_path.as_deref() {
-        args.push("--cookies".to_string());
-        args.push(cookie_path.to_string_lossy().to_string());
+    let cookie_source = if let Some(cookie_path) = browser_cookie_path.as_deref() {
+        Some(CookieSource::File(cookie_path))
     } else if let Some(cookie_path) = douyin_cookie_path.as_deref() {
-        args.push("--cookies".to_string());
-        args.push(cookie_path.to_string_lossy().to_string());
-    } else if let Some(browser) = job.browser.as_deref() {
-        args.push("--cookies-from-browser".to_string());
-        args.push(browser.to_string());
-    }
+        Some(CookieSource::File(cookie_path))
+    } else {
+        job.browser.as_deref().map(CookieSource::Browser)
+    };
+    let _cookie_snapshot = append_cookie_args(&mut args, cookie_source);
     args.push("--".to_string());
     args.push(source.url);
 
@@ -7608,6 +7946,7 @@ mod tests {
             fragments: None,
             temp_filepath: None,
             direct_file_validator: None,
+            direct_file_auto_filename: false,
             aria2_gid: None,
             torrent_engine: TorrentEngine::Aria2,
             options: MediaDownloadOptions::default(),
@@ -7778,6 +8117,30 @@ mod tests {
 
         assert_eq!(args[0], "--plugin-dirs");
         assert_eq!(Path::new(&args[1]), plugin_dir);
+    }
+
+    #[test]
+    fn bundles_the_win_fs_plugin() {
+        let plugin_dir = crate::sidecar::find_ytdlp_plugin_dir().unwrap();
+        let plugin = plugin_dir
+            .join("superdownloader")
+            .join("yt_dlp_plugins")
+            .join("extractor")
+            .join("superdownloader_win_fs.py");
+
+        assert!(plugin.is_file());
+    }
+
+    #[test]
+    fn bundles_the_douyin_extractor() {
+        let plugin_dir = crate::sidecar::find_ytdlp_plugin_dir().unwrap();
+        let extractor = plugin_dir
+            .join("superdownloader")
+            .join("yt_dlp_plugins")
+            .join("extractor")
+            .join("superdownloader_douyin.py");
+
+        assert!(extractor.is_file());
     }
 
     #[test]
@@ -8178,12 +8541,87 @@ mod tests {
             filename_from_url("https://example.com/releases/app.exe?source=home"),
             "app.exe"
         );
+        assert_eq!(
+            filename_from_url(
+                "https://release-assets.githubusercontent.com/github-production-release-asset/1385946301/918bd0d3-5b7d-4ada-be50-36a02bba1023?rscd=attachment%3B+filename%3DStrata-0.2.32-windows-x64-setup.exe&response-content-disposition=attachment%3B%20filename%3DStrata-0.2.32-windows-x64-setup.exe"
+            ),
+            "Strata-0.2.32-windows-x64-setup.exe"
+        );
+        assert_eq!(
+            filename_from_url("https://example.com/files/%E5%AE%89%E8%A3%85%E5%8C%85%201.exe"),
+            "安装包 1.exe"
+        );
         assert_eq!(filename_from_url("https://example.com/"), "download");
         assert_eq!(
             direct_part_path(Path::new("C:/Downloads/archive.zip")),
             PathBuf::from("C:/Downloads/archive.zip.superdownloader.part")
         );
         assert_eq!(suffixed_filename("archive.zip", 2), "archive (2).zip");
+    }
+
+    #[test]
+    fn updates_auto_resolved_direct_file_target_from_suggested_filename() {
+        let directory =
+            std::env::temp_dir().join(format!("super-downloader-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let existing_target = directory.join("Strata-0.2.32-windows-x64-setup.exe");
+        std::fs::write(&existing_target, b"existing").unwrap();
+
+        let uuid_path = directory.join("918bd0d3-5b7d-4ada-be50-36a02bba1023");
+        let mut auto_task = download_task(TaskStatus::Downloading);
+        auto_task.id = "auto".to_string();
+        auto_task.task_type = TaskType::File;
+        auto_task.format_id = "direct".to_string();
+        auto_task.title = "918bd0d3-5b7d-4ada-be50-36a02bba1023".to_string();
+        auto_task.filepath = Some(uuid_path.to_string_lossy().into_owned());
+        auto_task.direct_file_auto_filename = true;
+
+        let mut explicit_task = download_task(TaskStatus::Downloading);
+        explicit_task.id = "explicit".to_string();
+        explicit_task.task_type = TaskType::File;
+        explicit_task.format_id = "direct".to_string();
+        explicit_task.title = "custom-name.exe".to_string();
+        explicit_task.filepath = Some(
+            directory
+                .join("custom-name.exe")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        explicit_task.direct_file_auto_filename = false;
+
+        let mut tasks = HashMap::from([
+            ("auto".to_string(), auto_task),
+            ("explicit".to_string(), explicit_task),
+        ]);
+
+        assert!(apply_suggested_direct_filename(
+            &mut tasks,
+            "auto",
+            "Strata-0.2.32-windows-x64-setup.exe"
+        ));
+        assert_eq!(
+            tasks["auto"].title,
+            "Strata-0.2.32-windows-x64-setup (1).exe"
+        );
+        assert_eq!(
+            tasks["auto"].filepath.as_deref(),
+            Some(
+                directory
+                    .join("Strata-0.2.32-windows-x64-setup (1).exe")
+                    .to_string_lossy()
+                    .as_ref()
+            )
+        );
+        assert!(!tasks["auto"].direct_file_auto_filename);
+
+        assert!(!apply_suggested_direct_filename(
+            &mut tasks,
+            "explicit",
+            "Strata-0.2.32-windows-x64-setup.exe"
+        ));
+        assert_eq!(tasks["explicit"].title, "custom-name.exe");
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -9282,5 +9720,47 @@ mod tests {
             ..MediaDownloadOptions::default()
         };
         assert!(invalid.normalized().is_err());
+    }
+
+    #[test]
+    fn isolates_cookie_file_per_ytdlp_invocation_and_cleans_up_snapshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "superdownloader-cookie-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("youtube-browser-cookies.txt");
+        let original = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n";
+        std::fs::write(&source, original).unwrap();
+
+        let snapshot_path = {
+            let mut args = Vec::new();
+            let snapshot = append_cookie_args(&mut args, Some(CookieSource::File(&source)));
+            let snapshot = snapshot.expect("expected isolated temp cookie snapshot");
+            assert_eq!(args.len(), 2);
+            assert_eq!(args[0], "--cookies");
+            let passed = PathBuf::from(&args[1]);
+            assert_ne!(passed, source);
+            assert_eq!(passed, snapshot.path());
+            assert_eq!(std::fs::read_to_string(&passed).unwrap(), original);
+
+            // Simulate yt-dlp overwriting/truncating its --cookies file on exit.
+            std::fs::write(&passed, "# truncated by yt-dlp\n").unwrap();
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), original);
+            passed
+        };
+
+        assert!(!snapshot_path.exists());
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recognizes_youtube_age_restriction_as_authentication_error() {
+        let stderr = "WARNING: [youtube+superdownloader] HA1YJSt3fFs: This video is age-restricted; some (or all) formats may be missing without authentication.\nERROR: [youtube+superdownloader] HA1YJSt3fFs: Sign in to confirm your age. This video may be inappropriate for some users.";
+        assert!(is_authentication_error(stderr));
+        assert!(classify_media_access_error(stderr)
+            .as_deref()
+            .is_some_and(|msg| msg.starts_with(AUTH_REQUIRED_MARKER)));
     }
 }
