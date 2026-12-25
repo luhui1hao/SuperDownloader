@@ -15,8 +15,8 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.4.2-d97757?style=flat-square" alt="App Version v0.4.2" />
-    <img src="https://img.shields.io/badge/Extension-v2.3.1-3f7d58?style=flat-square" alt="Browser Extension v2.3.1" />
+    <img src="https://img.shields.io/badge/App-v0.4.3-d97757?style=flat-square" alt="App Version v0.4.3" />
+    <img src="https://img.shields.io/badge/Extension-v2.3.3-3f7d58?style=flat-square" alt="Browser Extension v2.3.3" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
     <img src="https://img.shields.io/badge/UniFFI-Android%20%7C%20iOS-7c3aed?style=flat-square" alt="UniFFI Mobile" />
@@ -121,13 +121,16 @@ SuperDownloader/
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Desktop App** | `v0.4.2` | Signed Windows (`x64` NSIS), macOS (`aarch64` `.dmg`), and Linux (`.deb` / `AppImage`) |
-| **Shared Rust Core & CLI** | `v0.4.2` | `crates/sd-core`, `crates/sd-ffi` (UniFFI Swift / Kotlin), and `crates/sd-cli` (`sd`) |
+| **Desktop App** | `v0.4.3` | Signed Windows (`x64` NSIS), macOS (`aarch64` `.dmg`), and Linux (`.deb` / `AppImage`) |
+| **Shared Rust Core & CLI** | `v0.4.3` | `crates/sd-core`, `crates/sd-ffi` (UniFFI Swift / Kotlin), and `crates/sd-cli` (`sd`) |
 | **Mobile Apps** | `v0.4.0` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
-| **Browser Extension** | `v2.3.1` | Bundled in `browser-extension/`, synced automatically via Settings |
+| **Browser Extension** | `v2.3.3` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
+
+- **`v0.4.3`**:
+  - Fixed the browser extension (`v2.3.3`) download button on X stretching the post action row, which left the Grok icon out of line with the other icons.
 
 - **`v0.4.2`**:
   - Added Douyin Argus extraction and Windows file access retries, with improvements to direct download filenames and cookie isolation.
