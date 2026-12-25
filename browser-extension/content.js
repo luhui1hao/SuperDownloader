@@ -213,11 +213,19 @@
     .v-instagram.dark:hover { opacity: 0.65; }
     .v-instagram .sd-icon { width: 24px; height: 24px; --sd-icon-stroke: 1.9; }
 
-    /* X / Twitter tweet action icon */
+    /* X / Twitter tweet action icon.
+       The native action row is only ~20px tall and may use align-items: stretch, so the
+       host takes no vertical space; otherwise the 36px hit area stretches the row and
+       pushes every icon except Grok down. */
+    :host([data-sd-button-host="twitter"]) {
+      height: 0;
+      align-self: center;
+      overflow: visible;
+    }
     .v-twitter {
       width: var(--sd-x-btn-size, 36px);
       height: var(--sd-x-btn-size, 36px);
-      margin-left: 2px;
+      flex-shrink: 0;
       border-radius: 9999px;
       color: var(--sd-x-color, rgb(83, 100, 113));
     }
