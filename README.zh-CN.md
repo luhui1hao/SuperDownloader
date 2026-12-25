@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="最新版本" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.4.1-d97757?style=flat-square" alt="桌面端版本 v0.4.1" />
+    <img src="https://img.shields.io/badge/App-v0.4.2-d97757?style=flat-square" alt="桌面端版本 v0.4.2" />
     <img src="https://img.shields.io/badge/Extension-v2.3.1-3f7d58?style=flat-square" alt="浏览器扩展版本 v2.3.1" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="支持平台" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -121,13 +121,17 @@ SuperDownloader/
 
 | 组件 | 当前版本 | 说明 |
 | --- | --- | --- |
-| **桌面客户端** | `v0.4.1` | 提供 Windows (`x64` NSIS)、macOS (`aarch64` `.dmg`) 与 Linux (`.deb` / `AppImage`) |
-| **共享 Rust 核心与 CLI** | `v0.4.1` | `crates/sd-core`、`crates/sd-ffi`（UniFFI Swift / Kotlin）与 `crates/sd-cli`（`sd`） |
+| **桌面客户端** | `v0.4.2` | 提供 Windows (`x64` NSIS)、macOS (`aarch64` `.dmg`) 与 Linux (`.deb` / `AppImage`) |
+| **共享 Rust 核心与 CLI** | `v0.4.2` | `crates/sd-core`、`crates/sd-ffi`（UniFFI Swift / Kotlin）与 `crates/sd-cli`（`sd`） |
 | **移动端原生工程** | `v0.4.0` | Android（`mobile/android`，16KB 页对齐）与 iOS（`mobile/ios`，XcodeGen） |
 | **浏览器扩展** | `v2.3.1` | 位于 `browser-extension/`，随桌面端自动同步 |
 | **发布渠道** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | 自动更新源（`latest.json`） |
 
 ### 近期更新日志
+
+- **`v0.4.2`**：
+  - 新增抖音 Argus 解析与 Windows 文件访问重试，改进直链文件名识别和 Cookie 隔离。
+  - 改进浏览器扩展的站点处理、下载控件和历史记录。
 
 - **`v0.4.1`**：
   - 修复浏览器扩展（`v2.3.1`）在 YouTube 新版 Shorts（`extract-action-bar` / `reel-action-bar-view-model`）页面的按钮注入，使圆形下载按钮直接挂载在右侧操作纵列（音频封面上方），不再错误回退至右下角悬浮按钮。

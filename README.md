@@ -15,7 +15,7 @@
     <a href="https://github.com/luhui1hao/SuperDownloader/releases/latest">
       <img src="https://img.shields.io/github/v/release/luhui1hao/SuperDownloader?label=Release&color=c96442&style=flat-square" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/App-v0.4.1-d97757?style=flat-square" alt="App Version v0.4.1" />
+    <img src="https://img.shields.io/badge/App-v0.4.2-d97757?style=flat-square" alt="App Version v0.4.2" />
     <img src="https://img.shields.io/badge/Extension-v2.3.1-3f7d58?style=flat-square" alt="Browser Extension v2.3.1" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4b5563?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Tauri-2.0-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
@@ -121,13 +121,17 @@ SuperDownloader/
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Desktop App** | `v0.4.1` | Signed Windows (`x64` NSIS), macOS (`aarch64` `.dmg`), and Linux (`.deb` / `AppImage`) |
-| **Shared Rust Core & CLI** | `v0.4.1` | `crates/sd-core`, `crates/sd-ffi` (UniFFI Swift / Kotlin), and `crates/sd-cli` (`sd`) |
+| **Desktop App** | `v0.4.2` | Signed Windows (`x64` NSIS), macOS (`aarch64` `.dmg`), and Linux (`.deb` / `AppImage`) |
+| **Shared Rust Core & CLI** | `v0.4.2` | `crates/sd-core`, `crates/sd-ffi` (UniFFI Swift / Kotlin), and `crates/sd-cli` (`sd`) |
 | **Mobile Apps** | `v0.4.0` | Native Android (`mobile/android`, 16 KB aligned) & iOS (`mobile/ios`, XcodeGen) |
 | **Browser Extension** | `v2.3.1` | Bundled in `browser-extension/`, synced automatically via Settings |
 | **Release Channel** | [GitHub Releases](https://github.com/luhui1hao/SuperDownloader/releases/latest) | Auto-update endpoint (`latest.json`) |
 
 ### Recent Changelog
+
+- **`v0.4.2`**:
+  - Added Douyin Argus extraction and Windows file access retries, with improvements to direct download filenames and cookie isolation.
+  - Improved browser extension site handling, download controls, and history.
 
 - **`v0.4.1`**:
   - Fixed YouTube Shorts browser extension (`v2.3.1`) button injection for the updated `extract-action-bar` / `reel-action-bar-view-model` UI so the circular download button mounts directly inside the right-hand vertical action column (above the sound thumbnail) instead of falling back to the bottom-right floating button.
